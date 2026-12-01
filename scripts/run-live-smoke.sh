@@ -6,7 +6,7 @@
 # that profile, so without this the smoke test can skip and a release looks live-validated when
 # no live call was made.
 #
-# Run: npm run live-smoke (after `npm run build`)
+# Run: pnpm run live-smoke (after `pnpm run build`)
 # Opt out of the zsh re-exec with COOLHAND_EXAMPLES_NO_ZSH=1.
 set -uo pipefail
 

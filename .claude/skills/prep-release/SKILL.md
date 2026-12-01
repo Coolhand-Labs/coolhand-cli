@@ -170,10 +170,11 @@ freshly synced `main` and do all of the following as commits on that branch
    fixes, docs, or internal changes → `patch`; any change documented as
    breaking (removed/renamed command, flag, or config field) → `major`. Run
    `npm version <patch|minor|major> --no-git-tag-version` (updates
-   `package.json` and `package-lock.json`; `--no-git-tag-version` is
+   `package.json`, the only file that carries the version since
+   `pnpm-lock.yaml` has none; `--no-git-tag-version` is
    required since tagging stays a manual, post-merge step per
    `RELEASING.md`). `src/version.ts` is gitignored and regenerated from
-   `package.json` by `npm run build`'s `sync-version` step (Phase 4.1) —
+   `package.json` by `pnpm run build`'s `sync-version` step (Phase 4.1) —
    never edit or commit it directly.
 
 ### Red-team
@@ -218,14 +219,14 @@ same "hand it to a human" rule `/loop-review` uses for stuck findings.
 ## Phase 4: Validate the release branch
 
 1. Run the project's standard verify pass on `release/vX.Y.Z`, per
-   `AGENTS.md`: `npm run build && npm run lint && npm run typecheck && npm
-   test`, plus `npm audit` for known dependency vulnerabilities. Everything
+   `AGENTS.md`: `pnpm run build && pnpm run lint && pnpm run typecheck && pnpm
+   test`, plus `pnpm audit --prod` for known dependency vulnerabilities. Everything
    must be clean before continuing — a release doesn't ship on a red build
    or an unaudited dependency tree. If anything fails, stop here and report
    it; fixing genuine bugs takes priority over the rest of this phase and
    Phase 5.
 
-2. If Phase 4.1 is green, run `npm run live-smoke` (after the build in 4.1
+2. If Phase 4.1 is green, run `pnpm run live-smoke` (after the build in 4.1
    has already produced `dist/`). It re-runs `examples/live-smoke-test.sh`
    under `zsh -ic` when zsh is installed, so credentials exported from the
    developer's zsh profile are visible even from your non-interactive tool
@@ -272,7 +273,7 @@ same "hand it to a human" rule `/loop-review` uses for stuck findings.
 ## Safety
 
 - Bumping `package.json`'s version, finalizing the CHANGELOG heading, and
-  running `npm install` for the lockfile are all in scope and don't need a
+  running `pnpm install` for the lockfile are all in scope and don't need a
   stop-and-ask — they're mechanical, reversible, and gated on Phase 4
   already being green before the PR opens.
 - Squash-merging PRs the user explicitly chose in Phase 1 (with `--admin`, per
@@ -309,6 +310,6 @@ same "hand it to a human" rule `/loop-review` uses for stuck findings.
   instead of running it."* Run it anyway — the script itself decides
   whether to skip, and its skip message is part of what Phase 5 reports.
   Silently omitting the step hides that decision from the user. Run it via
-  `npm run live-smoke`, not bare `bash`, so a key exported from the
+  `pnpm run live-smoke`, not bare `bash`, so a key exported from the
   developer's zsh profile isn't missed just because your shell is
   non-interactive.
