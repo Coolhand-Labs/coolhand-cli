@@ -582,7 +582,7 @@ With `--repo` or `--repo-auto`, an item the server has not matched to any repo y
 `(not yet matched to a repo)`, and a line at the top says that claiming, completing or dismissing it from
 this repo (with `--repo-auto` or `--repo`) teaches Coolhand which repo it belongs to. A server that
 predates `include_unmapped` rejects it with a generic error; triage then retries once without it and lists
-only the matched items, with a line saying so.
+only the matched items, with a line saying so (and how many were left out, when the server reports `unmapped_count`).
 
 `--json` prints `{ "ok": true, "result": {...}, "stale_ids": [...], "unmapped_ids": [...], "guidance": "..." }`. `result` is the
 server's response (`optimizations`, `total_count`, `returned`, `filters_applied`; each optimization has

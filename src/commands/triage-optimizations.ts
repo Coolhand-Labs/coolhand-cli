@@ -16,7 +16,7 @@ const UNMAPPED_HINT =
   'Some of these are not yet matched to a repo. Claiming, completing or dismissing one from this repo with --repo-auto (or --repo) teaches Coolhand which repo it belongs to.';
 
 const UNMAPPED_UNSUPPORTED =
-  'This Coolhand server cannot list optimizations that are not yet matched to a repo, so only matched ones are shown.';
+  'This Coolhand server cannot list optimizations that are not yet matched to a repo, so only matched ones are shown';
 
 // A server that does not know include_unmapped rejects it with a generic "Internal error", so a read-only
 // triage retries once without it and simply lists the mapped items.
@@ -78,7 +78,8 @@ export async function run(opts: TriageOptimizationsOptions): Promise<number> {
       logger.info(`${staleIds.length} stale ${staleIds.length === 1 ? 'assignment' : 'assignments'}. ${STALE_ASSIGNMENT_GUIDANCE}\n`);
     }
     if (unmappedUnsupported) {
-      logger.info(`${UNMAPPED_UNSUPPORTED}\n`);
+      const left = (result as { unmapped_count?: unknown } | null)?.unmapped_count;
+      logger.info(`${UNMAPPED_UNSUPPORTED}${typeof left === 'number' && left > 0 ? ` (${left} not yet matched were left out)` : ''}.\n`);
     }
     if (unmappedIds.length > 0) {
       logger.info(`${UNMAPPED_HINT}\n`);

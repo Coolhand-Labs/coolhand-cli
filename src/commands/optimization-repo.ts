@@ -44,7 +44,7 @@ export function repoFlagHint(opts: RepoOptions, repo: string | undefined): strin
   if (repo === undefined) {
     return '';
   }
-  return opts.repoAuto ? ' --repo-auto' : ` --repo '${repo}'`;
+  return opts.repoAuto ? ' --repo-auto' : ` --repo '${repo.replace(/'/g, "'\\''")}'`;
 }
 
 /** True for the generic JSON-RPC failure a server that does not know an argument returns (it reports `Internal error` only). */

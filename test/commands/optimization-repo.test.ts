@@ -1,5 +1,5 @@
 import { CliError } from '../../src/errors.js';
-import { mcpCallWithRepo, resolveRepo } from '../../src/commands/optimization-repo.js';
+import { mcpCallWithRepo, repoFlagHint, resolveRepo } from '../../src/commands/optimization-repo.js';
 
 jest.mock('../../src/commands/mcp-call.js', () => ({
   mcpCall: jest.fn(),
@@ -21,6 +21,12 @@ describe('optimization repo helpers', () => {
   beforeEach(() => {
     (mcpCall as jest.Mock).mockReset();
     (execFile as unknown as jest.Mock).mockReset();
+  });
+
+  test('repoFlagHint repeats the flag, escaping quotes, and is empty without a repo', () => {
+    expect(repoFlagHint({ repoAuto: true }, 'x')).toBe(' --repo-auto');
+    expect(repoFlagHint({ repo: "a'b" }, "a'b")).toBe(" --repo 'a'\\''b'");
+    expect(repoFlagHint({}, undefined)).toBe('');
   });
 
   test('resolveRepo returns undefined, and does not run git, when neither flag is given', async () => {

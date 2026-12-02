@@ -250,6 +250,36 @@ describe('triage-optimizations command', () => {
       json.mockRestore();
     });
 
+    test('the unsupported note says how many unmapped items were left out when the server reports it', async () => {
+      (mcpCall as jest.Mock)
+        .mockRejectedValueOnce(new CliError('MCP_ERROR', 'MCP error: Internal error'))
+        .mockResolvedValueOnce({ ...triage, unmapped_count: 4 });
+      const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      await run({ repo: 'git@github.com:acme/app.git' });
+      expect(spy.mock.calls.map(([m]) => m as string).join('\n')).toMatch(/only matched ones are shown \(4 not yet matched were left out\)\./);
+      spy.mockRestore();
+    });
+
+    test('a successful repo call has no unmapped_supported key', async () => {
+      const spy = jest.spyOn(logger, 'json').mockImplementation(() => undefined);
+      await run({ repo: 'git@github.com:acme/app.git', json: true });
+      expect(spy.mock.calls[0][0]).not.toHaveProperty('unmapped_supported');
+      spy.mockRestore();
+    });
+
+    test('a failing retry exits non-zero without the unsupported note', async () => {
+      (mcpCall as jest.Mock)
+        .mockRejectedValueOnce(new CliError('MCP_ERROR', 'MCP error: Internal error'))
+        .mockRejectedValueOnce(new CliError('MCP_ERROR', 'Not authorized'));
+      const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      const code = await run({ repo: 'git@github.com:acme/app.git' });
+      expect(code).not.toBe(0);
+      const out = spy.mock.calls.map(([m]) => m as string).join('\n');
+      expect(out).toContain('Not authorized');
+      expect(out).not.toMatch(/cannot list/);
+      spy.mockRestore();
+    });
+
     test('a tool-level error that merely mentions an internal error is not retried', async () => {
       (mcpCall as jest.Mock).mockRejectedValue(new CliError('MCP_ERROR', 'An internal error occurred'));
       const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
