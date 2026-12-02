@@ -155,7 +155,7 @@ export async function resolveCoolhandCommand(binPath: string | undefined = proce
     throw new CliError('PAPERCLIP_ERROR', 'Cannot tell where the coolhand command is installed.');
   }
   const real = await fs.realpath(binPath);
-  if (/[\\/](_npx|dlx|dlx-[^\\/]+)[\\/]/.test(real)) {
+  if (/[\\/](_npx|dlx|dlx-[^\\/]+|bunx-[^\\/]+)[\\/]/.test(real)) {
     throw new CliError(
       'PAPERCLIP_ERROR',
       'coolhand is running from a temporary npx/dlx cache. Install it globally first (npm install -g coolhand-cli), then run `coolhand paperclip install` again.'
@@ -338,6 +338,11 @@ async function waitUntilReady(client: PaperclipClient, companyId: string, agent:
   }
 }
 
+/** Paperclip treats agent names as taken regardless of case. */
+function isNamedCoolhand(agent: AgentRecord): boolean {
+  return agent.name.toLowerCase() === AGENT_NAME.toLowerCase() && agent.status !== 'terminated';
+}
+
 /** The live agent this command created, found by its mark (not its name, which someone may have changed). */
 function liveManagedAgent(agents: AgentRecord[], savedId: string | undefined): AgentRecord | undefined {
   const managed = agents.filter((a) => isManaged(a) && a.status !== 'terminated');
@@ -347,7 +352,7 @@ function liveManagedAgent(agents: AgentRecord[], savedId: string | undefined): A
 /** Like `liveManagedAgent`, but refuses (before anything is written) when another agent already has the Coolhand name. */
 function findManagedAgent(agents: AgentRecord[], savedId: string | undefined): AgentRecord | undefined {
   const managed = liveManagedAgent(agents, savedId);
-  if (!managed && agents.some((a) => a.name === AGENT_NAME && a.status !== 'terminated')) {
+  if (!managed && agents.some(isNamedCoolhand)) {
     throw new CliError('PAPERCLIP_ERROR', `An agent named "${AGENT_NAME}" already exists that this command did not create; rename it before installing.`);
   }
   return managed;
@@ -374,6 +379,9 @@ async function ensureAgent(
     if (agentMatches(existing, desired)) {
       addAction(report, { resource: 'agent', action: 'unchanged', name: AGENT_NAME, id: existing.id });
     } else {
+      if (existing.status === 'pending_approval') {
+        throw new CliError('PAPERCLIP_ERROR', `The "${AGENT_NAME}" agent is waiting for board approval, and Paperclip does not allow changing its configuration until then. Approve it in Paperclip, then run install again.`);
+      }
       // The name is only set on create: a person may have renamed the agent since.
       const changes = { ...desired };
       delete changes.name;
@@ -647,7 +655,7 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
     await terminateAndDelete(client, agent, report);
   } else {
     addAction(report, { resource: 'agent', action: 'absent', name: AGENT_NAME });
-    if (agents.some((a) => a.name === AGENT_NAME && a.status !== 'terminated')) {
+    if (agents.some(isNamedCoolhand)) {
       report.warnings.push(`An agent named "${AGENT_NAME}" exists that this command did not create; it was left alone.`);
     }
   }

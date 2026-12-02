@@ -76,6 +76,11 @@ describe('coolhand paperclip install flags', () => {
     expect(runPaperclipInstall).not.toHaveBeenCalled();
   });
 
+  test('install-only flags are rejected together with --uninstall', async () => {
+    expect(await run(['paperclip', 'install', '--uninstall', '--project', 'X', '--webhook'])).toBe(1);
+    expect(runPaperclipInstall).not.toHaveBeenCalled();
+  });
+
   test('an unknown subcommand is rejected', async () => {
     expect(await run(['paperclip', 'frobnicate'])).toBe(1);
     expect(await run(['paperclip'])).toBe(1);

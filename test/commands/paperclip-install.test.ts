@@ -77,6 +77,7 @@ describe('paperclip install', () => {
       });
       expect(agent.adapterConfig.timeoutSec).toBeGreaterThan(0);
       expect(JSON.stringify(agent)).not.toContain(PRIVATE_KEY);
+      expect(await fs.readFile(paperclipConfigPath(), 'utf8')).not.toContain(PRIVATE_KEY);
 
       expect(fake.state.skillImports).toBe(1);
       expect(fake.state.skillSyncs).toEqual([{ agentId: fake.leadId, mode: 'add', desiredSkills: ['coolhand-labs/skills/coolhand-triage'] }]);
@@ -204,6 +205,13 @@ describe('paperclip install', () => {
       expect(fake.writes()).toEqual([]);
     });
 
+    test('asks to delete a saved settings file that is not usable', async () => {
+      await fs.writeFile(paperclipConfigPath(), JSON.stringify({ version: 1 }));
+      await expect(install()).rejects.toThrow(/not usable \(missing paperclip_url\).*Delete the file/);
+      await fs.writeFile(paperclipConfigPath(), '{nope');
+      await expect(install()).rejects.toThrow(/not usable \(not valid JSON/);
+    });
+
     test('requires --lead-agent and a lead that exists', async () => {
       await expect(run({ paperclipUrl: fake.url }, { binPath: BIN })).rejects.toThrow(/--lead-agent is required/);
       await expect(install({ leadAgent: 'Nobody' })).rejects.toThrow(/No agent "Nobody"/);
@@ -224,6 +232,18 @@ describe('paperclip install', () => {
       expect(fake.writes()).toEqual([]);
     });
 
+    test('treats an agent called coolhand in any case as a name clash', async () => {
+      fake.state.agents.push({ id: 'x', name: 'COOLHAND', status: 'idle', adapterType: 'claude_local', adapterConfig: {} });
+      await expect(install()).rejects.toThrow(/did not create/);
+    });
+
+    test('says to approve a pending agent instead of failing on Paperclip\'s frozen config', async () => {
+      await install();
+      coolhandAgents()[0].status = 'pending_approval';
+      coolhandAgents()[0].adapterConfig.timeoutSec = 1;
+      await expect(install()).rejects.toThrow(/waiting for board approval.*Approve it in Paperclip/s);
+    });
+
     test('rejects the Coolhand agent as the lead, even after it was renamed', async () => {
       await install();
       await expect(install({ leadAgent: 'Coolhand' })).rejects.toThrow(/not the "Coolhand" agent itself/);
@@ -231,8 +251,8 @@ describe('paperclip install', () => {
       await expect(install({ leadAgent: 'Optimization Sync' })).rejects.toThrow(/not the "Coolhand" agent itself/);
     });
 
-    test('a lead that happens to be called coolhand-something is fine, and a renamed agent is not renamed back by a drift fix', async () => {
-      fake.state.agents.push({ id: 'l2', name: 'coolhand', status: 'idle', adapterType: 'claude_local', adapterConfig: {} });
+    test('a lead whose name merely starts with coolhand is fine, and a renamed agent is not renamed back by a drift fix', async () => {
+      fake.state.agents.push({ id: 'l2', name: 'coolhand-lead', status: 'idle', adapterType: 'claude_local', adapterConfig: {} });
       await install({ leadAgent: 'l2' });
       const [agent] = coolhandAgents();
       agent.name = 'Optimization Sync';

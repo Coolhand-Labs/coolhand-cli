@@ -15,7 +15,7 @@ coolhand paperclip install --lead-agent "Engineering Lead" --dry-run   # review 
 coolhand paperclip install --lead-agent "Engineering Lead"
 ```
 
-Run it on the machine that runs Paperclip, as the user that runs Paperclip. The agent command is the absolute path of the `coolhand` you ran (its `#!/usr/bin/env node` line needs `node` on the Paperclip server's PATH), and the saved settings live in that user's `~/.coolhand`. One machine tracks one Paperclip company; installing into a second company works, but the saved settings then point at the new one (use `--uninstall --company` to remove the first).
+Run it on the machine that runs Paperclip, as the user that runs Paperclip. The agent command is the absolute path of the `coolhand` you ran (its `#!/usr/bin/env node` line needs `node` on the Paperclip server's PATH), and the saved settings live in that user's `~/.coolhand`. Run install again after moving or upgrading the CLI or Node: the recorded path is checked as drift and updated. One machine tracks one Paperclip company; installing into a second company works, but the saved settings then point at the new one (use `--uninstall --company` to remove the first).
 
 Re-running is safe: it updates what drifted and creates nothing twice. The one thing every run does is write a new version of the secret, because Paperclip cannot return the stored value to compare with.
 
@@ -23,13 +23,13 @@ Re-running is safe: it updates what drifted and creates nothing twice. The one t
 
 | Flag | Meaning |
 |---|---|
-| `--lead-agent AGENT` | Required. The agent (id or name) that implements optimizations. It gets the `coolhand-triage` skill, and the Coolhand agent reports to it. |
+| `--lead-agent AGENT` | Required. The agent (id or name) that implements optimizations. It gets the imported skills (see `--skill`), and the Coolhand agent reports to it. |
 | `--paperclip-url URL` | Paperclip server. Default `http://127.0.0.1:3100`, or the URL from a previous install. `http` is only accepted for localhost, because a board key is sent to it. |
 | `--company ID\|NAME` | Company to install into. Optional when the server has only one. |
 | `--project ID\|NAME` | Project for the routine and its issues. Default: create (or reuse) an open project named "Coolhand optimizations". Use an open project: the heartbeat cannot read the issues of a private one. |
 | `--daily-cap N` | Most implementation issues the heartbeat opens per day. Saved for it. Default 3. |
 | `--webhook` | Also add a webhook trigger to the routine. Its URL and secret are printed once. |
-| `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable). Default `coolhand-triage`. |
+| `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable; replaces the default, `coolhand-triage`). |
 | `--dry-run` | Print every planned change and API call. Secret values are redacted. Nothing is written. |
 | `--uninstall` | Remove what install created (see below). |
 | `--allow-untested-version` | Continue on a Paperclip version outside the tested range. |

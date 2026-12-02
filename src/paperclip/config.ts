@@ -44,11 +44,20 @@ export async function loadPaperclipConfig(): Promise<PaperclipConfig | null> {
     }
     throw new CliError('CONFIG_READ_FAILED', `Failed to read ${filePath}: ${(err as Error).message}`);
   }
+  const corrupt = (why: string): CliError =>
+    new CliError('CONFIG_READ_FAILED', `Paperclip config at ${filePath} is not usable (${why}). Delete the file and run the command again.`);
+  let parsed: Partial<PaperclipConfig>;
   try {
-    return JSON.parse(raw) as PaperclipConfig;
+    parsed = JSON.parse(raw) as Partial<PaperclipConfig>;
   } catch (err) {
-    throw new CliError('CONFIG_READ_FAILED', `Paperclip config at ${filePath} is not valid JSON (${(err as Error).message}). Delete the file and run the command again.`);
+    throw corrupt(`not valid JSON: ${(err as Error).message}`);
   }
+  const required = ['paperclip_url', 'company_id', 'project_id', 'lead_agent_id', 'agent_id', 'routine_id'] as const;
+  const missing = required.find((k) => typeof parsed?.[k] !== 'string');
+  if (parsed?.version !== 1 || missing) {
+    throw corrupt(parsed?.version !== 1 ? 'unknown version' : `missing ${missing}`);
+  }
+  return parsed as PaperclipConfig;
 }
 
 export async function savePaperclipConfig(cfg: PaperclipConfig): Promise<void> {

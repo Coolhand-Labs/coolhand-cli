@@ -939,6 +939,14 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
       opts[key] = true;
     }
   }
+  if (opts.uninstall) {
+    const installOnly = [['--lead-agent', opts.leadAgent], ['--project', opts.project], ['--daily-cap', opts.dailyCap], ['--skill', opts.skills], ['--webhook', opts.webhook]]
+      .filter(([, value]) => value !== undefined)
+      .map(([flag]) => flag);
+    if (installOnly.length > 0) {
+      throw new CliError('INVALID_ARGS', `${installOnly.join(', ')} ${installOnly.length > 1 ? 'have' : 'has'} no effect with --uninstall.`);
+    }
+  }
   return opts;
 }
 

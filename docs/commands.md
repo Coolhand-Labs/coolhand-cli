@@ -1002,13 +1002,13 @@ Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret ho
 
 | Flag | Description |
 |---|---|
-| `--lead-agent AGENT` | Agent (id or name) that implements optimizations; it gets the skill and the Coolhand agent reports to it. Required to install. |
+| `--lead-agent AGENT` | Agent (id or name) that implements optimizations; it gets the imported skills and the Coolhand agent reports to it. Required to install. |
 | `--paperclip-url URL` | Paperclip server (default `http://127.0.0.1:3100`, or the URL of the last install). `http` only for localhost. |
 | `--company ID\|NAME` | Paperclip company. Optional when there is only one. |
 | `--project ID\|NAME` | Project for the routine and its issues. Default: an open project named "Coolhand optimizations", created if missing. |
 | `--daily-cap N` | Most implementation issues the heartbeat opens per day, saved for it. Default 3. |
 | `--webhook` | Also add a webhook trigger; its URL and secret are shown once. |
-| `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable). Default `coolhand-triage`. |
+| `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable; replaces the default, `coolhand-triage`). |
 | `--uninstall` | Remove the agent, routine and secret. Issues, the project and skills are left alone. |
 | `--dry-run` | Print the planned changes and API calls (secrets redacted) without changing anything. |
 | `--allow-untested-version` | Continue on a Paperclip version this CLI was not tested with. |
