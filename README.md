@@ -63,8 +63,13 @@ coolhand search-optimizations --status proposed --sort-by impact_desc
 # Inspect one in full (human-readable by default; add --json for scripting)
 coolhand get-optimization opt-123
 
-# Apply the fix, then close it out with a reason
-coolhand close-optimization opt-123 "Added the suggested index; verified query latency dropped from 800ms to 120ms in staging."
+# Coding agents: list what to work on (review stale assignments first), claim one, then report back
+coolhand triage-optimizations --repo-auto
+coolhand claim-optimization opt-123 --work-item-url https://github.com/acme/app/issues/42
+coolhand complete-optimization opt-123 --note "Added the suggested index; query latency dropped from 800ms to 120ms in staging." --pr-url https://github.com/acme/app/pull/57
+
+# Or turn one down with a reason code
+coolhand close-optimization opt-123 --reason-code not_relevant "We no longer use that endpoint."
 ```
 
 `get-optimization` prints a scannable summary by default — title, status, impact/complexity, analysis, and plan — not a raw JSON dump. Internal agent transcript data (`orchestrator_messages`) is only included with `--full`. See [docs/commands.md](./docs/commands.md) for the full flag reference, including `update-optimization` for editing an optimization's fields in place.
@@ -95,7 +100,10 @@ coolhand close-optimization opt-123 "Added the suggested index; verified query l
 | `coolhand search-optimizations` | List and filter optimization records |
 | `coolhand get-optimization` | Fetch a single optimization by ID |
 | `coolhand update-optimization` | Update an optimization's fields |
-| `coolhand close-optimization` | Close an optimization with a reason |
+| `coolhand triage-optimizations` | List optimizations to work on next, with assignments and stale ones marked |
+| `coolhand claim-optimization` | Assign an optimization to yourself (metadata only; never conflicts) |
+| `coolhand complete-optimization` | Report that you implemented an optimization |
+| `coolhand close-optimization` | Dismiss an optimization with a reason code |
 | `coolhand search-feedback` | Search and filter feedback records |
 | `coolhand get-feedback` | Fetch a single feedback record by ID |
 | `coolhand link-feedback` | Link feedback records to an optimization in bulk |

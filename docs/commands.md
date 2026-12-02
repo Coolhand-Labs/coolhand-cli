@@ -521,9 +521,13 @@ coolhand get-optimization <id> [--full] [--client-id ID] [--json]
 
 Fetches a single optimization by ID. Default output is a human-readable summary (ID, title,
 status, type, category, impact, complexity, client, template, workload, created date, dismissal
-reason, analysis, and plan, when present), followed by PR information (`PR: #N <url>`) and a
-`--- Coding Prompt ---` block when present, and a "Next steps" footer pointing to
-`close-optimization`/`update-optimization`.
+reason, analysis, and plan, when present), followed by the assignment (`Assignment: assigned to NAME
+N days ago`, marked `[STALE]` after 7 days), PR information (`PR: #N <url>`), a `--- Coding Prompt ---`
+block when present, the `--- Agent Instructions ---` brief while the optimization is proposed, and a
+"Next steps" footer pointing to `claim-optimization`, `complete-optimization`,
+`close-optimization` and `update-optimization`. `--json` carries the same data (`assignment` and
+`agent_instructions` are inside `result`) and adds a top-level `guidance` string when the assignment is
+stale. See [Triage flow](#triage-flow) for what to do with a stale one.
 
 The backend response also includes an internal `orchestrator_messages` field — the full
 tool-call transcript from the agent that produced the optimization, including raw model
@@ -553,18 +557,108 @@ Updates an existing optimization. Only the flags you provide are changed.
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
 
-### close-optimization
+### triage-optimizations
 
 ```bash
-coolhand close-optimization <id> <reason> [--client-id ID] [--json]
+coolhand triage-optimizations [--repo REMOTE | --repo-auto] [--limit N] [--client-id ID] [--json]
 ```
 
-Closes an optimization. The reason is a free-text positional argument (quote it if it contains spaces).
+Lists the optimizations an agent could work on next, most valuable first (high impact, then low complexity),
+with each item's assignment. Read-only.
 
 | Flag | Description |
 |------|-------------|
+| `--repo REMOTE` | Your git remote URL (SSH or HTTPS), sent to the server as `repo` (with any `user:token@` credentials removed). The server only filters by it once repository mapping is available; before that it is ignored |
+| `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo` |
+| `--limit N` | How many to list (default: 10, max: 50) |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
+
+Text output prints one line per optimization (`ID  title  (impact, complexity)`), then an indented
+`assigned to NAME N days ago` line for assigned ones, marked `[STALE]` when the assignment has gone
+unresolved for 7 days or more. When any are stale, the first line is the review guidance below.
+
+`--json` prints `{ "ok": true, "result": {...}, "stale_ids": [...], "guidance": "..." }`. `result` is the
+server's response (`optimizations`, `total_count`, `returned`, `filters_applied`; each optimization has
+its `agent_instructions` brief, cut at 4,000 characters with `truncated: true`, and an `assignment` when
+assigned). `stale_ids` lists the ids whose assignment is stale (empty when none) and `guidance` always
+carries the stale-assignment instructions.
+
+### claim-optimization
+
+```bash
+coolhand claim-optimization <id> [--work-item-url URL] [--client-id ID] [--json]
+```
+
+Assigns a proposed optimization to you, so other users and agents can see someone is working on it. The
+assignment is metadata only: the optimization stays `proposed`, the call never conflicts (if it was
+assigned to someone else you take over, and their work item link is dropped unless you pass a new one),
+and claiming again as the same assignee refreshes the timestamp (and keeps the work item link if you
+leave `--work-item-url` out). A draft, queued, completed or dismissed optimization cannot be claimed.
+
+| Flag | Description |
+|------|-------------|
+| `--work-item-url URL` | http(s) URL of the issue or pull request tracking the work |
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output (`{ "ok": true, "result": { "success": true, "optimization": {...} } }`) |
+
+### complete-optimization
+
+```bash
+coolhand complete-optimization <id> --note TEXT [--pr-url URL] [--client-id ID] [--json]
+```
+
+Reports that you implemented a proposed optimization, assigned or not. It becomes `completed` as fixed by
+the client, recorded against you. Repeating the call on one already completed this way changes nothing.
+Put `Coolhand-Optimization: <id>` (the last line of the `agent_instructions` brief) in the pull request
+description so the pull request can be traced back to the optimization.
+
+| Flag | Description |
+|------|-------------|
+| `--note TEXT` | What was changed and where (required, max 5,000 characters; use `--note=TEXT` if it starts with a dash) |
+| `--pr-url URL` | http(s) URL of the pull request with the change; kept as the work item link |
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output |
+
+### close-optimization
+
+```bash
+coolhand close-optimization <id> --reason-code CODE [note] [--client-id ID] [--json]
+```
+
+Dismisses an optimization. `--reason-code` is required: `not_relevant`, `already_done`, `wrong_analysis`,
+`insufficient_context`, `too_risky`, `not_now` or `other`. The positional note is optional free text that
+explains the dismissal (quote it if it contains spaces); it is what the command took as its only reason
+before reason codes existed, so existing `close-optimization <id> "<reason>"` calls now need
+`--reason-code` added, and fail with `INVALID_ARGS` without it.
+
+| Flag | Description |
+|------|-------------|
+| `--reason-code CODE` | Why it is dismissed (required) |
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output |
+
+### Triage flow
+
+These commands use the client's private key (the same stored key or `COOLHAND_PRIVATE_KEY` as the other
+optimization commands); there is no separate triage key. A typical agent run:
+
+```bash
+coolhand triage-optimizations --repo-auto --json   # pick one; review any stale assignment first
+coolhand get-optimization <id>                     # the full brief (agent_instructions)
+coolhand claim-optimization <id> --work-item-url <issue-or-pr-url>
+# ...implement it, with "Coolhand-Optimization: <id>" in the pull request description...
+coolhand complete-optimization <id> --note "<what changed>" --pr-url <pr-url>
+# or, to turn it down:
+coolhand close-optimization <id> --reason-code not_relevant "<why>"
+```
+
+**Review stale assignments first.** An assignment is only a hint that someone said they would work on it,
+not proof of work. When one has been unresolved for 7 days or more it is marked `[STALE]` (and listed in
+`stale_ids` and `guidance` in `--json` output). Before skipping that optimization or relying on the
+assignment, check whether the work is real (an open pull request or work item at its `work_item_url`),
+then take it over with `claim-optimization`, finish it with `complete-optimization`, or dismiss it with
+`close-optimization --reason-code`, and say what you found in the note or work item URL.
 
 ## Feedback
 
