@@ -222,8 +222,8 @@ const COMMANDS: CommandMeta[] = [
   },
   {
     name: 'paperclip',
-    oneLiner: 'Connect Coolhand to a Paperclip company (install | install --uninstall)',
-    usage: 'coolhand paperclip install --lead-agent AGENT [options]',
+    oneLiner: 'Connect Coolhand to a Paperclip company (paperclip install)',
+    usage: 'coolhand paperclip install --lead-agent AGENT [options]\n  coolhand paperclip install --uninstall [--company ID|NAME] [options]',
     options: [
       { flag: 'install', description: 'Create or update the Coolhand agent, secret, skills and daily routine (safe to re-run)' },
       { flag: '--lead-agent AGENT', description: 'Agent (id or name) that implements optimizations; it gets the coolhand-triage skill (required)' },
@@ -907,6 +907,9 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
     const value = parsed.flags[flag];
     if (value === undefined) {
       continue;
+    }
+    if (Array.isArray(value)) {
+      throw new CliError('INVALID_ARGS', `--${flag} can only be given once`);
     }
     if (typeof value !== 'string' || value === '') {
       throw new CliError('INVALID_ARGS', `--${flag} requires a value`);

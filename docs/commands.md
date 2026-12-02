@@ -998,7 +998,22 @@ capture (`monitor`/`claude`/`analyze-claude-sessions`) 401s on `client_files`.
 coolhand paperclip install --lead-agent AGENT [--paperclip-url URL] [--company ID|NAME] [--project ID|NAME] [--daily-cap N] [--webhook] [--skill NAME] [--dry-run] [--uninstall] [--allow-untested-version] [--client-id ID] [--json]
 ```
 
-Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret holding the client's private key, a skill import, and a daily routine. Idempotent: a second run creates nothing twice. `--dry-run` prints every planned API call with secrets redacted; `--uninstall` removes the agent, routine and secret and leaves issues alone. Uses the stored client's private key (`--client-id` selects the client); a non-`local_trusted` Paperclip needs a board key in `COOLHAND_PAPERCLIP_BOARD_KEY`. Full flag table, what gets created and known limits: [paperclip.md](./paperclip.md).
+Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret holding the client's private key, a skill import, and a daily routine. Idempotent: a second run creates nothing twice. A non-`local_trusted` Paperclip needs a board key in `COOLHAND_PAPERCLIP_BOARD_KEY`. Full details, what gets created and known limits: [paperclip.md](./paperclip.md).
+
+| Flag | Description |
+|---|---|
+| `--lead-agent AGENT` | Agent (id or name) that implements optimizations; it gets the skill and the Coolhand agent reports to it. Required to install. |
+| `--paperclip-url URL` | Paperclip server (default `http://127.0.0.1:3100`, or the URL of the last install). `http` only for localhost. |
+| `--company ID\|NAME` | Paperclip company. Optional when there is only one. |
+| `--project ID\|NAME` | Project for the routine and its issues. Default: an open project named "Coolhand optimizations", created if missing. |
+| `--daily-cap N` | Most implementation issues the heartbeat opens per day, saved for it. Default 3. |
+| `--webhook` | Also add a webhook trigger; its URL and secret are shown once. |
+| `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable). Default `coolhand-triage`. |
+| `--uninstall` | Remove the agent, routine and secret. Issues, the project and skills are left alone. |
+| `--dry-run` | Print the planned changes and API calls (secrets redacted) without changing anything. |
+| `--allow-untested-version` | Continue on a Paperclip version this CLI was not tested with. |
+| `--client-id ID` | Stored client whose private key is stored in Paperclip. |
+| `--json` | Emit JSON output instead of human-readable text. |
 
 ## Agent Integration
 

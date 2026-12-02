@@ -9,8 +9,10 @@ export interface FakePaperclipOptions {
   deploymentMode?: string;
   /** When set, every /api request except /api/health must carry `Authorization: Bearer <token>`. */
   requireToken?: string;
-  /** Agents fail verification (lifecycleError) as when the command is not executable. */
+  /** Agents fail verification (lifecycleError) as when the command is not executable. Mutable through `behavior`. */
   failVerify?: boolean;
+  /** Extra companies listed by GET /api/companies, so a caller has to choose. */
+  extraCompanies?: number;
   /** Skills the import endpoint knows; anything else imports nothing and warns. */
   knownSkills?: string[];
   /** DELETE /api/agents/:id answers 500, as when issues still reference the agent. */
@@ -20,6 +22,8 @@ export interface FakePaperclipOptions {
 
 export interface FakePaperclip {
   url: string;
+  /** Flip while a test runs, e.g. `behavior.failVerify = false` after the user fixed the command. */
+  behavior: { failVerify: boolean };
   companyId: string;
   leadId: string;
   state: {
@@ -62,8 +66,9 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
     skillSyncs: [],
   };
   const calls: FakePaperclip['calls'] = [];
+  const behavior = { failVerify: options.failVerify === true };
 
-  const agentView = (a: Obj): Obj => ({ ...a, lifecycleError: options.failVerify && a.adapterType === 'process' ? 'The lifecycle step failed. Retry the operation.' : null });
+  const agentView = (a: Obj): Obj => ({ ...a, lifecycleError: a.stuck ? 'The lifecycle step failed. Retry the operation.' : null });
   const secretView = ({ value: _value, ...rest }: Obj): Obj => rest;
   const routineView = (r: Obj): Obj => ({ ...r, triggers: r.triggers.map((t: Obj) => ({ ...t })) });
 
@@ -73,7 +78,8 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
       return [200, { status: 'ok', version: options.version ?? '2026.1023.0', deploymentMode: options.deploymentMode ?? 'local_trusted' }];
     }
     if (method === 'GET' && path === '/api/companies') {
-      return [200, [{ id: companyId, name: options.companyName ?? 'Acme', status: 'active' }]];
+      const others = Array.from({ length: options.extraCompanies ?? 0 }, (_, i) => ({ id: randomUUID(), name: `Other ${i}`, status: 'active' }));
+      return [200, [{ id: companyId, name: options.companyName ?? 'Acme', status: 'active' }, ...others]];
     }
     if ((m = /^\/api\/companies\/[^/]+\/(agents|projects|secrets|routines|skills)$/.exec(path))) {
       const kind = m[1] as 'agents' | 'projects' | 'secrets' | 'routines' | 'skills';
@@ -82,7 +88,7 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
         return [200, list.map((i) => (kind === 'secrets' ? secretView(i) : kind === 'agents' ? agentView(i) : kind === 'routines' ? routineView(i) : i))];
       }
       if (kind === 'agents') {
-        const agent = { id: randomUUID(), companyId, status: 'idle', lifecycleState: 'ready', ...body };
+        const agent = { id: randomUUID(), companyId, status: 'idle', lifecycleState: 'ready', stuck: behavior.failVerify, ...body };
         state.agents.push(agent);
         return [201, agentView(agent)];
       }
@@ -113,9 +119,11 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
       return [201, { imported: [skill], warnings: [] }];
     }
     if (method === 'POST' && /^\/api\/companies\/[^/]+\/adapters\/process\/test-environment$/.test(path)) {
-      return [200, { status: 'fail', checks: [{ level: 'error', message: 'Command is not executable: "/x"' }] }];
+      return behavior.failVerify
+        ? [200, { status: 'fail', checks: [{ level: 'error', message: 'Command is not executable: "/x"' }] }]
+        : [200, { status: 'pass', checks: [] }];
     }
-    if ((m = /^\/api\/agents\/([^/]+)(?:\/(terminate|skills\/sync))?$/.exec(path))) {
+    if ((m = /^\/api\/agents\/([^/]+)(?:\/(terminate|skills\/sync|lifecycle\/retry))?$/.exec(path))) {
       const agent = state.agents.find((a) => a.id === m![1]);
       if (!agent) {
         return [404, { error: 'Agent not found' }];
@@ -123,6 +131,10 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
       if (m[2] === 'skills/sync') {
         state.skillSyncs.push({ agentId: agent.id, ...body });
         return [200, { warnings: [] }];
+      }
+      if (m[2] === 'lifecycle/retry') {
+        agent.stuck = behavior.failVerify;
+        return [200, agentView(agent)];
       }
       if (m[2] === 'terminate') {
         agent.status = 'terminated';
@@ -208,6 +220,7 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
 
   return {
     url: `http://127.0.0.1:${port}`,
+    behavior,
     companyId,
     leadId,
     state,

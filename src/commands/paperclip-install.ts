@@ -3,7 +3,7 @@ import * as os from 'os';
 import { CliError, ExitCode } from '../errors.js';
 import { logger, stripAnsiEscapes } from '../logger.js';
 import { loadConfig, resolveClientForDryRun } from '../config.js';
-import { PaperclipClient, redactBody, type PaperclipHealth, type PlannedCall } from '../paperclip/client.js';
+import { PaperclipClient, type PaperclipHealth, type PlannedCall } from '../paperclip/client.js';
 import {
   deletePaperclipConfig,
   loadPaperclipConfig,
@@ -17,6 +17,7 @@ const DEFAULT_PAPERCLIP_URL = 'http://127.0.0.1:3100';
 const BOARD_KEY_ENV = 'COOLHAND_PAPERCLIP_BOARD_KEY';
 
 const AGENT_NAME = 'Coolhand';
+const MANAGED_BY = 'coolhand-cli';
 const AGENT_TITLE = 'Coolhand optimization sync';
 const ROUTINE_TITLE = 'Coolhand optimization sync';
 const PROJECT_NAME = 'Coolhand optimizations';
@@ -33,6 +34,8 @@ const DEFAULT_DAILY_CAP = 3;
 const AGENT_TIMEOUT_SEC = 600;
 const READY_TIMEOUT_MS = 30_000;
 const READY_POLL_MS = 1_000;
+/** skills/import makes Paperclip fetch from GitHub, which can be slow. */
+const REQUEST_TIMEOUT_MS = 120_000;
 
 interface Named {
   id: string;
@@ -45,6 +48,8 @@ interface AgentRecord extends Named {
   adapterConfig?: Record<string, unknown>;
   title?: string | null;
   reportsTo?: string | null;
+  metadata?: { managed_by?: string } | null;
+  runtimeConfig?: { heartbeat?: { enabled?: boolean } } | null;
   lifecycleState?: string;
   lifecycleError?: string | null;
 }
@@ -65,6 +70,11 @@ interface RoutineRecord {
   concurrencyPolicy?: string;
   catchUpPolicy?: string;
   triggers?: TriggerRecord[];
+}
+
+/** The agent this command created (not a user's own agent that happens to share the name). */
+function isManaged(agent: AgentRecord): boolean {
+  return agent.adapterType === 'process' && agent.metadata?.managed_by === MANAGED_BY;
 }
 
 interface SkillRecord {
@@ -119,12 +129,17 @@ function pick<T extends Named>(items: T[], ref: string, what: string): T {
   throw new CliError('INVALID_ARGS', `No ${what} "${ref}" found in this Paperclip.`);
 }
 
-async function resolveCompany(client: PaperclipClient, ref: string | undefined): Promise<Named> {
+/** `ref` is what the user passed (an error if missing); `savedId` is from the last install and is dropped quietly if it is gone. */
+async function resolveCompany(client: PaperclipClient, ref: string | undefined, savedId: string | undefined): Promise<Named> {
   const companies = await client.get<Named[]>('/api/companies');
   if (ref) {
     return pick(companies, ref, 'company');
   }
   const live = companies.filter((c) => c.status !== 'archived');
+  const saved = live.find((c) => c.id === savedId);
+  if (saved) {
+    return saved;
+  }
   if (live.length === 1) {
     return live[0];
   }
@@ -138,10 +153,10 @@ export async function resolveCoolhandCommand(binPath: string | undefined = proce
     throw new CliError('PAPERCLIP_ERROR', 'Cannot tell where the coolhand command is installed.');
   }
   const real = await fs.realpath(binPath);
-  if (/[\\/]_npx[\\/]/.test(real)) {
+  if (/[\\/](_npx|dlx|dlx-[^\\/]+)[\\/]/.test(real)) {
     throw new CliError(
       'PAPERCLIP_ERROR',
-      'coolhand is running from a temporary npx cache. Install it globally first (npm install -g coolhand-cli), then run `coolhand paperclip install` again.'
+      'coolhand is running from a temporary npx/dlx cache. Install it globally first (npm install -g coolhand-cli), then run `coolhand paperclip install` again.'
     );
   }
   return real;
@@ -176,6 +191,7 @@ async function connect(opts: PaperclipInstallOptions, url: string): Promise<{ cl
     baseUrl: url,
     token,
     dryRun: opts.dryRun,
+    timeoutMs: REQUEST_TIMEOUT_MS,
     allowUntestedVersion: opts.allowUntestedVersion,
   });
   const health = await client.checkVersion();
@@ -192,7 +208,14 @@ function addAction(report: Report, action: Action): void {
   report.actions.push(action);
 }
 
-async function ensureProject(client: PaperclipClient, companyId: string, ref: string | undefined, report: Report): Promise<Named> {
+/** `ref` is what the user passed (an error if missing); `savedId` is from the last install and is dropped quietly if it is gone. */
+async function ensureProject(
+  client: PaperclipClient,
+  companyId: string,
+  ref: string | undefined,
+  savedId: string | undefined,
+  report: Report
+): Promise<Named> {
   const projects = await client.get<Array<Named & { visibility?: string; archivedAt?: string | null }>>(`/api/companies/${companyId}/projects`);
   const live = projects.filter((p) => !p.archivedAt);
   if (ref) {
@@ -204,7 +227,7 @@ async function ensureProject(client: PaperclipClient, companyId: string, ref: st
     addAction(report, { resource: 'project', action: 'unchanged', name: project.name, id: project.id });
     return project;
   }
-  const existing = live.find((p) => p.name === PROJECT_NAME);
+  const existing = live.find((p) => p.id === savedId) ?? live.find((p) => p.name === PROJECT_NAME);
   if (existing) {
     addAction(report, { resource: 'project', action: 'unchanged', name: existing.name, id: existing.id });
     return existing;
@@ -254,32 +277,54 @@ function desiredAgent(command: string, secretId: string, leadId: string): Record
     },
     // The routine drives the agent, not Paperclip's own timer.
     runtimeConfig: { heartbeat: { enabled: false } },
-    metadata: { managed_by: 'coolhand-cli', cli_version: PACKAGE_VERSION },
+    metadata: { managed_by: MANAGED_BY, cli_version: PACKAGE_VERSION },
   };
 }
 
 function agentMatches(agent: AgentRecord, desired: Record<string, unknown>): boolean {
   const want = desired.adapterConfig as Record<string, unknown>;
   const have = agent.adapterConfig ?? {};
-  const ref = (have.env as Record<string, { secretId?: string }> | undefined)?.[SECRET_ENV];
-  const wantRef = (want.env as Record<string, { secretId?: string }>)[SECRET_ENV];
+  const ref = (have.env as Record<string, { secretId?: string; version?: string }> | undefined)?.[SECRET_ENV];
+  const wantRef = (want.env as Record<string, { secretId?: string; version?: string }>)[SECRET_ENV];
   return (
     have.command === want.command &&
     JSON.stringify(have.args) === JSON.stringify(want.args) &&
     have.cwd === want.cwd &&
     have.timeoutSec === want.timeoutSec &&
     ref?.secretId === wantRef.secretId &&
+    ref?.version === wantRef.version &&
+    agent.runtimeConfig?.heartbeat?.enabled === false &&
     agent.title === desired.title &&
     agent.reportsTo === desired.reportsTo
   );
 }
 
+/** Paperclip's own check of a process command, as readable text (errors and warnings only). */
+async function commandProblems(client: PaperclipClient, companyId: string, config: unknown): Promise<{ failed: boolean; detail: string }> {
+  const test = await client.post<{ status?: string; checks?: Array<{ level: string; message: string }> }>(
+    `/api/companies/${companyId}/adapters/process/test-environment`,
+    { adapterConfig: config }
+  );
+  const detail = (test.checks ?? [])
+    .filter((c) => c.level === 'error' || c.level === 'warn')
+    .map((c) => ` ${stripAnsiEscapes(c.message)}`)
+    .join('');
+  return { failed: test.status === 'fail', detail };
+}
+
+const COMMAND_HINT = 'The command must be executable by the user running Paperclip, and `node` must be on that user\'s PATH.';
+
+/** A new or retried agent is verified by Paperclip in the background; wait for it, and explain a failure. */
 async function waitUntilReady(client: PaperclipClient, companyId: string, agent: AgentRecord, config: unknown): Promise<AgentRecord> {
   const deadline = Date.now() + READY_TIMEOUT_MS;
   for (;;) {
     const current = await client.get<AgentRecord>(`/api/agents/${agent.id}`);
     if (current.lifecycleError) {
-      throw await verifyFailure(client, companyId, current, config);
+      const { detail } = await commandProblems(client, companyId, config).catch(() => ({ detail: '' }));
+      throw new CliError(
+        'PAPERCLIP_ERROR',
+        `Paperclip could not verify the "${AGENT_NAME}" agent (${stripAnsiEscapes(current.lifecycleError)}).${detail} ${COMMAND_HINT}`
+      );
     }
     if (!current.lifecycleState || current.lifecycleState === 'ready') {
       return current;
@@ -291,61 +336,61 @@ async function waitUntilReady(client: PaperclipClient, companyId: string, agent:
   }
 }
 
-async function verifyFailure(client: PaperclipClient, companyId: string, agent: AgentRecord, config: unknown): Promise<CliError> {
-  let detail = '';
-  try {
-    const test = await client.post<{ checks?: Array<{ level: string; message: string }> }>(
-      `/api/companies/${companyId}/adapters/process/test-environment`,
-      { adapterConfig: config }
-    );
-    detail = (test.checks ?? [])
-      .filter((c) => c.level === 'error' || c.level === 'warn')
-      .map((c) => ` ${c.message}`)
-      .join('');
-  } catch {
-    // the diagnostic is best effort
+/** The Coolhand agent install created earlier, if any. Refuses (before anything is written) to adopt another agent of that name. */
+function findManagedAgent(agents: AgentRecord[]): AgentRecord | undefined {
+  const existing = agents.find((a) => a.name === AGENT_NAME && a.status !== 'terminated');
+  if (existing && !isManaged(existing)) {
+    throw new CliError('PAPERCLIP_ERROR', `An agent named "${AGENT_NAME}" already exists that this command did not create; rename it before installing.`);
   }
-  return new CliError(
-    'PAPERCLIP_ERROR',
-    `Paperclip could not verify the "${AGENT_NAME}" agent (${agent.lifecycleError}).${detail} The command must be executable by the user running Paperclip.`
-  );
+  return existing;
 }
 
 async function ensureAgent(
   client: PaperclipClient,
   companyId: string,
+  existing: AgentRecord | undefined,
   command: string,
   secretId: string,
   leadId: string,
   report: Report
 ): Promise<AgentRecord> {
-  const agents = await client.get<AgentRecord[]>(`/api/companies/${companyId}/agents`);
-  const existing = agents.find((a) => a.name === AGENT_NAME && a.status !== 'terminated');
   const desired = desiredAgent(command, secretId, leadId);
-  if (existing && existing.adapterType !== 'process') {
-    throw new CliError('PAPERCLIP_ERROR', `An agent named "${AGENT_NAME}" already exists and is not a process agent; rename it before installing.`);
-  }
   let agent: AgentRecord;
+  let verifying = false;
   if (!existing) {
-    const created = await client.post<AgentRecord>(`/api/companies/${companyId}/agents`, desired);
-    addAction(report, { resource: 'agent', action: 'create', name: AGENT_NAME, id: created.id });
-    agent = created;
-  } else if (agentMatches(existing, desired)) {
-    addAction(report, { resource: 'agent', action: 'unchanged', name: AGENT_NAME, id: existing.id });
-    agent = existing;
+    agent = await client.post<AgentRecord>(`/api/companies/${companyId}/agents`, desired);
+    verifying = true;
+    addAction(report, { resource: 'agent', action: 'create', name: AGENT_NAME, id: agent.id });
   } else {
-    await client.patch(`/api/agents/${existing.id}`, { ...desired, replaceAdapterConfig: true });
-    addAction(report, { resource: 'agent', action: 'update', name: AGENT_NAME, id: existing.id });
     agent = existing;
+    if (existing.lifecycleError) {
+      // An earlier run left it stuck in verification; Paperclip only re-verifies on request.
+      await client.post(`/api/agents/${existing.id}/lifecycle/retry`, {});
+      verifying = true;
+    }
+    if (agentMatches(existing, desired)) {
+      addAction(report, { resource: 'agent', action: 'unchanged', name: AGENT_NAME, id: existing.id });
+    } else {
+      await client.patch(`/api/agents/${existing.id}`, { ...desired, replaceAdapterConfig: true });
+      addAction(report, { resource: 'agent', action: 'update', name: AGENT_NAME, id: existing.id });
+    }
   }
   if (client.dryRun) {
     return agent;
   }
-  const ready = await waitUntilReady(client, companyId, agent, desired.adapterConfig);
-  if (ready.status === 'pending_approval') {
+  if (verifying) {
+    agent = await waitUntilReady(client, companyId, agent, desired.adapterConfig);
+  } else {
+    // Paperclip does not re-verify an agent whose config was edited, so check the command here.
+    const { failed, detail } = await commandProblems(client, companyId, desired.adapterConfig);
+    if (failed) {
+      throw new CliError('PAPERCLIP_ERROR', `Paperclip cannot run the "${AGENT_NAME}" command.${detail} ${COMMAND_HINT}`);
+    }
+  }
+  if (agent.status === 'pending_approval') {
     report.warnings.push(`The "${AGENT_NAME}" agent is waiting for board approval in Paperclip; approve it so the routine can run.`);
   }
-  return ready;
+  return agent;
 }
 
 /** Short commit for the report; a full 40-hex string would be masked by the logger as a token. */
@@ -395,7 +440,19 @@ function routineMatches(routine: RoutineRecord, projectId: string, agentId: stri
   );
 }
 
-async function ensureRoutine(client: PaperclipClient, companyId: string, projectId: string, agentId: string, report: Report): Promise<{ id: string }> {
+interface RoutineState {
+  id: string;
+  created: boolean;
+  triggers: TriggerRecord[];
+}
+
+async function ensureRoutine(
+  client: PaperclipClient,
+  companyId: string,
+  projectId: string,
+  agentId: string,
+  report: Report
+): Promise<RoutineState> {
   const routines = await client.get<RoutineRecord[]>(`/api/companies/${companyId}/routines`);
   const existing = routines.find((r) => r.title === ROUTINE_TITLE && r.status !== 'archived');
   const desired = {
@@ -413,7 +470,7 @@ async function ensureRoutine(client: PaperclipClient, companyId: string, project
       ...desired,
     });
     addAction(report, { resource: 'routine', action: 'create', name: ROUTINE_TITLE, id: created.id });
-    return created;
+    return { id: created.id, created: true, triggers: [] };
   }
   if (routineMatches(existing, projectId, agentId)) {
     addAction(report, { resource: 'routine', action: 'unchanged', name: ROUTINE_TITLE, id: existing.id });
@@ -421,19 +478,18 @@ async function ensureRoutine(client: PaperclipClient, companyId: string, project
     await client.patch(`/api/routines/${existing.id}`, desired);
     addAction(report, { resource: 'routine', action: 'update', name: ROUTINE_TITLE, id: existing.id });
   }
-  return existing;
+  return { id: existing.id, created: false, triggers: existing.triggers ?? [] };
 }
 
-async function ensureTriggers(client: PaperclipClient, routineId: string, webhook: boolean, isNewRoutine: boolean, report: Report): Promise<void> {
-  const triggers = isNewRoutine ? [] : ((await client.get<RoutineRecord>(`/api/routines/${routineId}`)).triggers ?? []);
-  const has = (label: string): TriggerRecord | undefined => triggers.find((t) => t.label === label && !t.archived);
+async function ensureTriggers(client: PaperclipClient, routine: RoutineState, webhook: boolean, report: Report): Promise<void> {
+  const has = (label: string): TriggerRecord | undefined => routine.triggers.find((t) => t.label === label && !t.archived);
 
   const schedule = has(SCHEDULE_LABEL);
   if (schedule) {
     addAction(report, { resource: 'trigger', action: 'unchanged', name: SCHEDULE_LABEL, id: schedule.id });
   } else {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    const created = await client.post<{ trigger?: { id: string } }>(`/api/routines/${routineId}/triggers`, {
+    const created = await client.post<{ trigger?: { id: string } }>(`/api/routines/${routine.id}/triggers`, {
       kind: 'schedule',
       label: SCHEDULE_LABEL,
       cronExpression: DAILY_CRON,
@@ -451,13 +507,15 @@ async function ensureTriggers(client: PaperclipClient, routineId: string, webhoo
     return;
   }
   const created = await client.post<{ trigger?: { id: string }; secretMaterial?: { webhookUrl?: string; webhookSecret?: string } | null }>(
-    `/api/routines/${routineId}/triggers`,
+    `/api/routines/${routine.id}/triggers`,
     { kind: 'webhook', label: WEBHOOK_LABEL, signingMode: 'bearer' }
   );
   addAction(report, { resource: 'trigger', action: 'create', name: WEBHOOK_LABEL, id: created.trigger?.id });
   const material = created.secretMaterial;
   if (material?.webhookUrl && material.webhookSecret) {
     report.webhook = { url: material.webhookUrl, secret: material.webhookSecret };
+  } else if (!client.dryRun) {
+    report.warnings.push('Paperclip did not return the webhook URL and secret; rotate the trigger\'s secret in Paperclip to get new ones.');
   }
 }
 
@@ -473,15 +531,25 @@ async function install(opts: PaperclipInstallOptions, deps: InstallDeps): Promis
   const { client, health } = await connect(opts, url);
   const report: Report = { actions: [], warnings: [] };
 
-  const company = await resolveCompany(client, opts.company ?? saved?.company_id);
-  const agents = await client.get<Named[]>(`/api/companies/${company.id}/agents`);
+  // Saved ids are only meaningful on the server and company they came from.
+  const sameServer = saved?.paperclip_url === client.baseUrl;
+  const company = await resolveCompany(client, opts.company, sameServer ? saved?.company_id : undefined);
+  const sameCompany = sameServer && saved?.company_id === company.id;
+  if (saved && !sameCompany) {
+    report.warnings.push(`Saved settings pointed at another Paperclip company (${saved.company_id}) and now point at this one; that install is still in place (remove it with --uninstall --company ${saved.company_id}).`);
+  }
+  const agents = await client.get<AgentRecord[]>(`/api/companies/${company.id}/agents`);
   const lead = pick(agents, opts.leadAgent, 'agent');
-  const project = await ensureProject(client, company.id, opts.project ?? saved?.project_id, report);
+  if (lead.name.toLowerCase() === AGENT_NAME.toLowerCase()) {
+    throw new CliError('INVALID_ARGS', `--lead-agent must be the agent that implements optimizations, not the "${AGENT_NAME}" agent itself.`);
+  }
+  const existingAgent = findManagedAgent(agents);
+  const project = await ensureProject(client, company.id, opts.project, sameCompany ? saved?.project_id : undefined, report);
   const secretId = await ensureSecret(client, company.id, key, report);
-  const agent = await ensureAgent(client, company.id, command, secretId, lead.id, report);
+  const agent = await ensureAgent(client, company.id, existingAgent, command, secretId, lead.id, report);
   await ensureSkills(client, company.id, lead.id, opts.skills ?? DEFAULT_SKILLS, report);
   const routine = await ensureRoutine(client, company.id, project.id, agent.id, report);
-  await ensureTriggers(client, routine.id, opts.webhook === true, report.actions.some((a) => a.resource === 'routine' && a.action === 'create'), report);
+  await ensureTriggers(client, routine, opts.webhook === true, report);
 
   if (!opts.dryRun) {
     await savePaperclipConfig({
@@ -537,13 +605,13 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
   const url = opts.paperclipUrl ?? saved?.paperclip_url ?? DEFAULT_PAPERCLIP_URL;
   const { client } = await connect(opts, url);
   const report: Report = { actions: [], warnings: [] };
-  const company = await resolveCompany(client, opts.company ?? saved?.company_id);
+  const sameServer = saved?.paperclip_url === client.baseUrl;
+  const company = await resolveCompany(client, opts.company, sameServer ? saved?.company_id : undefined);
 
   const routines = await client.get<RoutineRecord[]>(`/api/companies/${company.id}/routines`);
   const routine = routines.find((r) => r.title === ROUTINE_TITLE && r.status !== 'archived');
   if (routine) {
-    const full = await client.get<RoutineRecord>(`/api/routines/${routine.id}`);
-    for (const trigger of full.triggers ?? []) {
+    for (const trigger of routine.triggers ?? []) {
       await client.delete(`/api/routine-triggers/${trigger.id}`);
     }
     // Paperclip has no routine delete: archiving (and unassigning, so the agent can be deleted) is the removal.
@@ -554,15 +622,19 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
   }
 
   const agents = await client.get<AgentRecord[]>(`/api/companies/${company.id}/agents`);
-  const agent = agents.find((a) => a.name === AGENT_NAME && a.status !== 'terminated');
+  const named = agents.filter((a) => a.name === AGENT_NAME && a.status !== 'terminated');
+  const agent = named.find(isManaged);
   if (agent) {
     await terminateAndDelete(client, agent, report);
   } else {
     addAction(report, { resource: 'agent', action: 'absent', name: AGENT_NAME });
+    if (named.length > 0) {
+      report.warnings.push(`An agent named "${AGENT_NAME}" exists that this command did not create; it was left alone.`);
+    }
   }
 
-  const secrets = await client.get<Array<{ id: string; key: string }>>(`/api/companies/${company.id}/secrets`);
-  const secret = secrets.find((s) => s.key === SECRET_KEY);
+  const secrets = await client.get<Array<{ id: string; key: string; status?: string }>>(`/api/companies/${company.id}/secrets`);
+  const secret = secrets.find((s) => s.key === SECRET_KEY && s.status !== 'deleted');
   if (secret) {
     await client.delete(`/api/secrets/${secret.id}`);
     addAction(report, { resource: 'secret', action: 'remove', name: SECRET_KEY, id: secret.id });
@@ -570,7 +642,8 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
     addAction(report, { resource: 'secret', action: 'absent', name: SECRET_KEY });
   }
 
-  if (!opts.dryRun) {
+  // Only the install in the saved company is tracked; removing a different one leaves the saved settings alone.
+  if (!opts.dryRun && saved && sameServer && saved.company_id === company.id) {
     await deletePaperclipConfig();
   }
   return { report, client };
@@ -596,7 +669,7 @@ function printReport(opts: PaperclipInstallOptions, report: Report, calls: Plann
   if (opts.dryRun) {
     logger.info('Planned API calls:');
     for (const c of calls) {
-      logger.info(`  ${c.method} ${c.path}${c.body === undefined ? '' : ` ${JSON.stringify(redactBody(c.body))}`}`);
+      logger.info(`  ${c.method} ${c.path}${c.body === undefined ? '' : ` ${JSON.stringify(c.body)}`}`);
     }
   }
   for (const w of report.warnings) {
@@ -604,7 +677,7 @@ function printReport(opts: PaperclipInstallOptions, report: Report, calls: Plann
   }
   if (report.webhook) {
     // Shown once: Paperclip cannot return the secret again. Written directly because logger.info masks long hex strings.
-    process.stdout.write(`Webhook URL: ${report.webhook.url}\nWebhook secret (shown once; send as "Authorization: Bearer <secret>"): ${report.webhook.secret}\n`);
+    process.stdout.write(`Webhook URL: ${stripAnsiEscapes(report.webhook.url)}\nWebhook secret (shown once; send as "Authorization: Bearer <secret>"): ${stripAnsiEscapes(report.webhook.secret)}\n`);
   }
   if (!opts.dryRun && !opts.uninstall) {
     logger.info(`Saved settings to ${paperclipConfigPath()}.`);

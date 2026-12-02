@@ -65,6 +65,11 @@ describe('coolhand paperclip install flags', () => {
     expect(runPaperclipInstall).not.toHaveBeenCalled();
   });
 
+  test('a value flag given twice is rejected with a clear message', async () => {
+    expect(await run(['paperclip', 'install', '--project', 'A', '--project', 'B'])).toBe(1);
+    expect(runPaperclipInstall).not.toHaveBeenCalled();
+  });
+
   test('an unknown subcommand is rejected', async () => {
     expect(await run(['paperclip', 'frobnicate'])).toBe(1);
     expect(await run(['paperclip'])).toBe(1);

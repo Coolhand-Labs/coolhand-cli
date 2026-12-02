@@ -2,7 +2,7 @@
 
 `coolhand paperclip install` adds Coolhand to a [Paperclip](https://docs.paperclip.ing) company as a non-LLM agent. A daily routine runs a command on your own machine, so the Paperclip server never has to be reachable from the internet. The command (`coolhand paperclip heartbeat`) turns Coolhand optimizations into issues for the coding agents you already run in Paperclip; your agents do the triage and the implementation.
 
-This page covers `install`. It needs a Coolhand private key (`coolhand login --scope private`) and the [`coolhand-triage` skill](https://github.com/Coolhand-Labs/skills).
+`heartbeat` is delivered separately (#252); until it ships, the routine the installer creates fails on every run. This page covers `install`. It needs a Coolhand private key (`coolhand login --scope private`) and the [`coolhand-triage` skill](https://github.com/Coolhand-Labs/skills).
 
 ## Install
 
@@ -15,9 +15,9 @@ coolhand paperclip install --lead-agent "Engineering Lead" --dry-run   # review 
 coolhand paperclip install --lead-agent "Engineering Lead"
 ```
 
-Run it on the machine that runs Paperclip, as the user that runs Paperclip. The agent command is the absolute path of the `coolhand` you ran, and the saved settings live in that user's `~/.coolhand`.
+Run it on the machine that runs Paperclip, as the user that runs Paperclip. The agent command is the absolute path of the `coolhand` you ran (its `#!/usr/bin/env node` line needs `node` on the Paperclip server's PATH), and the saved settings live in that user's `~/.coolhand`. One machine tracks one Paperclip company; installing into a second company works, but the saved settings then point at the new one (use `--uninstall --company` to remove the first).
 
-Re-running is safe: it updates what drifted and creates nothing twice.
+Re-running is safe: it updates what drifted and creates nothing twice. The one thing every run does is write a new version of the secret, because Paperclip cannot return the stored value to compare with.
 
 ### Flags
 
@@ -48,7 +48,7 @@ Creating agents and secrets is board-only in Paperclip; an agent cannot do eithe
 | Object | Details |
 |---|---|
 | Secret `coolhand_private_key` | The private key above. Re-running replaces its value from the stored client. |
-| Agent "Coolhand" | `process` adapter, no model. Command: the absolute path of this CLI, args `paperclip heartbeat`, working directory your home, 10 minute timeout. Reports to the lead agent. Paperclip's own timer heartbeat is off; the routine drives it. Install waits until Paperclip has verified the command and reports a clear error if it cannot run it. |
+| Agent "Coolhand" | `process` adapter, no model. Command: the absolute path of this CLI, args `paperclip heartbeat`, working directory your home, 10 minute timeout. Reports to the lead agent. Paperclip's own timer heartbeat is off; the routine drives it. Install waits until Paperclip has verified the command and reports a clear error if it cannot run it; on a re-run it checks the command again and retries an agent left stuck in verification. The agent is found by its name and the `managed_by: coolhand-cli` mark: an agent of that name that install did not create is never touched. |
 | Project | "Coolhand optimizations" (open), unless `--project` names one. |
 | Skills | Imported from `Coolhand-Labs/skills/<name>`. Paperclip records the commit at import time, so the skill does not move with `main`; update it explicitly in Paperclip. An already-imported skill is left alone. Attached to the lead agent, not to the Coolhand agent (it runs no model). |
 | Routine "Coolhand optimization sync" | Assigned to the Coolhand agent, `coalesce_if_active`, `skip_missed`. A daily schedule trigger at 09:00 in your machine's time zone, plus a webhook trigger with `--webhook`. |

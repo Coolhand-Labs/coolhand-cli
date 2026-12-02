@@ -14,7 +14,7 @@
  *                                    throws CliError('PAPERCLIP_ERROR') with the status in the message.
  *   client.plannedCalls              Writes recorded instead of sent when `dryRun` is on.
  *
- * Auth: `token` is sent as `Authorization: Bearer`. It is a board key for install (a loopback
+ * Auth: `token` is sent as `Authorization: Bearer`. Redirects are refused. It is a board key for install (a loopback
  * `local_trusted` server needs none) or the run JWT (`PAPERCLIP_API_KEY`) inside a heartbeat. `runId`
  * is sent as `X-Paperclip-Run-Id` on every write, which Paperclip requires for cross-issue writes
  * from a run. A token is only ever sent over https, or http to a loopback host, and is never logged.
@@ -32,13 +32,15 @@ import { redact } from '../logger.js';
 export const PAPERCLIP_TESTED_MIN_VERSION = '2026.1023.0';
 export const PAPERCLIP_TESTED_MAX_VERSION = '2026.1023.0';
 
-const REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_TIMEOUT_MS = 30_000;
 
 export interface PaperclipClientOptions {
   baseUrl: string;
   token?: string;
   runId?: string;
   dryRun?: boolean;
+  /** Per-request timeout; default 30s. */
+  timeoutMs?: number;
   /** Proceed on a Paperclip version outside the tested range. */
   allowUntestedVersion?: boolean;
 }
@@ -111,6 +113,7 @@ export class PaperclipClient {
   private readonly token?: string;
   private readonly runId?: string;
   private readonly allowUntestedVersion: boolean;
+  private readonly timeoutMs: number;
 
   constructor(opts: PaperclipClientOptions) {
     let url: URL;
@@ -128,11 +131,13 @@ export class PaperclipClient {
     if (url.username || url.password) {
       throw new CliError('INVALID_ARGS', 'Paperclip URL must not contain credentials.');
     }
-    this.baseUrl = url.origin;
+    // A reverse-proxied Paperclip may live under a path prefix; keep it.
+    this.baseUrl = url.origin + url.pathname.replace(/\/+$/, '');
     this.token = opts.token || undefined;
     this.runId = opts.runId;
     this.dryRun = opts.dryRun === true;
     this.allowUntestedVersion = opts.allowUntestedVersion === true;
+    this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
   async checkVersion(): Promise<PaperclipHealth> {
@@ -191,7 +196,9 @@ export class PaperclipClient {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        // The token and bodies (a secret value among them) must not follow a redirect to another origin.
+        redirect: 'error',
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (err) {
       throw new CliError('PAPERCLIP_ERROR', `Could not reach Paperclip at ${this.baseUrl}: ${redact((err as Error).message)}`);

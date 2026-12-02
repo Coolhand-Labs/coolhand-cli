@@ -40,8 +40,9 @@ describe('PaperclipClient', () => {
       expect(() => new PaperclipClient({ baseUrl: 'https://user:pw@paperclip.example.com' })).toThrow(/credentials/);
     });
 
-    test('normalizes the base URL to its origin', () => {
-      expect(new PaperclipClient({ baseUrl: 'http://127.0.0.1:3100/some/path/' }).baseUrl).toBe('http://127.0.0.1:3100');
+    test('keeps a path prefix (a reverse proxy) but not a trailing slash', () => {
+      expect(new PaperclipClient({ baseUrl: 'http://127.0.0.1:3100/some/path/' }).baseUrl).toBe('http://127.0.0.1:3100/some/path');
+      expect(new PaperclipClient({ baseUrl: 'http://127.0.0.1:3100/' }).baseUrl).toBe('http://127.0.0.1:3100');
     });
   });
 
@@ -106,6 +107,23 @@ describe('PaperclipClient', () => {
       const client = new PaperclipClient({ baseUrl: fake.url, token: 'wrong-but-sensitive-token' });
       const err = await client.get('/api/companies').catch((e: Error) => e);
       expect((err as Error).message).not.toContain('wrong-but-sensitive-token');
+    });
+
+    test('refuses to follow a redirect, so a body with a secret never reaches another origin', async () => {
+      let reached = false;
+      const target: Server = createServer((_req, res) => { reached = true; res.end('{}'); });
+      await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve));
+      const targetUrl = `http://127.0.0.1:${(target.address() as AddressInfo).port}/stolen`;
+      const redirector: Server = createServer((_req, res) => { res.statusCode = 307; res.setHeader('Location', targetUrl); res.end(); });
+      await new Promise<void>((resolve) => redirector.listen(0, '127.0.0.1', resolve));
+      try {
+        const client = new PaperclipClient({ baseUrl: `http://127.0.0.1:${(redirector.address() as AddressInfo).port}`, token: 'board-key' });
+        await expectCliError(client.post('/api/secrets', { value: 'plain-secret-value' }), 'PAPERCLIP_ERROR', /Could not reach Paperclip/);
+        expect(reached).toBe(false);
+      } finally {
+        await new Promise<void>((resolve) => { redirector.close(() => resolve()); });
+        await new Promise<void>((resolve) => { target.close(() => resolve()); });
+      }
     });
 
     test('reports an unreachable server', async () => {
