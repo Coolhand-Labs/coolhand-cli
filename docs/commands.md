@@ -568,7 +568,7 @@ with each item's assignment. Read-only.
 
 | Flag | Description |
 |------|-------------|
-| `--repo REMOTE` | Your git remote URL (SSH or HTTPS), sent to the server as `repo` (with any `user:token@` credentials removed). The server only filters by it once repository mapping is available; before that it is ignored |
+| `--repo REMOTE` | Your git remote URL (SSH or HTTPS), sent to the server as `repo` (with any `user:token@` credentials removed). Lists the optimizations mapped to that repo plus the ones not yet matched to any repo (the CLI also sends `include_unmapped`), and leaves out the ones dismissed as not relevant for it |
 | `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo` |
 | `--limit N` | How many to list (default: 10, max: 50) |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
@@ -578,16 +578,24 @@ Text output prints one line per optimization (`ID  title  (impact, complexity)`)
 `assigned to NAME N days ago` line for assigned ones, marked `[STALE]` when the assignment has gone
 unresolved for 7 days or more. When any are stale, the first line is the review guidance below.
 
-`--json` prints `{ "ok": true, "result": {...}, "stale_ids": [...], "guidance": "..." }`. `result` is the
+With `--repo` or `--repo-auto`, an item the server has not matched to any repo yet ends with
+`(not yet matched to a repo)`, and a line at the top says that claiming, completing or dismissing it from
+this repo (with `--repo-auto` or `--repo`) teaches Coolhand which repo it belongs to. A server that
+predates `include_unmapped` rejects it with a generic error; triage then retries once without it and lists
+only the matched items, with a line saying so (and how many were left out, when the server reports `unmapped_count`).
+
+`--json` prints `{ "ok": true, "result": {...}, "stale_ids": [...], "unmapped_ids": [...], "guidance": "..." }`. `result` is the
 server's response (`optimizations`, `total_count`, `returned`, `filters_applied`; each optimization has
 its `agent_instructions` brief, cut at 4,000 characters with `truncated: true`, and an `assignment` when
 assigned). `stale_ids` lists the ids whose assignment is stale (empty when none) and `guidance` always
-carries the stale-assignment instructions.
+carries the stale-assignment instructions. With a repo flag each optimization also carries
+`repo_match` (`"mapped"` or `"unmapped"`; absent when the server predates it); `unmapped_ids` lists the unmapped ones (empty without a repo flag).
+When the server did not accept `include_unmapped`, `"unmapped_supported": false` is added.
 
 ### claim-optimization
 
 ```bash
-coolhand claim-optimization <id> [--work-item-url URL] [--client-id ID] [--json]
+coolhand claim-optimization <id> [--work-item-url URL] [--repo REMOTE | --repo-auto] [--client-id ID] [--json]
 ```
 
 Assigns a proposed optimization to you, so other users and agents can see someone is working on it. The
@@ -599,13 +607,15 @@ leave `--work-item-url` out). A draft, queued, completed or dismissed optimizati
 | Flag | Description |
 |------|-------------|
 | `--work-item-url URL` | http(s) URL of the issue or pull request tracking the work |
+| `--repo REMOTE` | Your git remote URL (SSH or HTTPS; `user:token@` credentials are removed before it is sent). Lets Coolhand learn which repo this optimization belongs to, so your next triage lists the right ones |
+| `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo` |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
-| `--json` | Emit JSON output (`{ "ok": true, "result": { "success": true, "optimization": {...} } }`) |
+| `--json` | Emit JSON output (`{ "ok": true, "result": { "success": true, "optimization": {...} } }`); `"repo"` is added with the remote that was sent when a repo flag was used |
 
 ### complete-optimization
 
 ```bash
-coolhand complete-optimization <id> --note TEXT [--pr-url URL] [--client-id ID] [--json]
+coolhand complete-optimization <id> --note TEXT [--pr-url URL] [--repo REMOTE | --repo-auto] [--client-id ID] [--json]
 ```
 
 Reports that you implemented a proposed optimization, assigned or not. It becomes `completed` as fixed by
@@ -617,13 +627,15 @@ description so the pull request can be traced back to the optimization.
 |------|-------------|
 | `--note TEXT` | What was changed and where (required, max 5,000 characters; use `--note=TEXT` if it starts with a dash) |
 | `--pr-url URL` | http(s) URL of the pull request with the change; kept as the work item link |
+| `--repo REMOTE` | Your git remote URL (SSH or HTTPS; `user:token@` credentials are removed before it is sent). Lets Coolhand learn which repo this optimization belongs to, so your next triage lists the right ones |
+| `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo` |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
-| `--json` | Emit JSON output |
+| `--json` | Emit JSON output; `"repo"` is added with the remote that was sent when a repo flag was used |
 
 ### close-optimization
 
 ```bash
-coolhand close-optimization <id> --reason-code CODE [note] [--client-id ID] [--json]
+coolhand close-optimization <id> --reason-code CODE [note] [--repo REMOTE | --repo-auto] [--client-id ID] [--json]
 ```
 
 Dismisses an optimization. `--reason-code` is required: `not_relevant`, `already_done`, `wrong_analysis`,
@@ -634,9 +646,17 @@ before reason codes existed, so existing `close-optimization <id> "<reason>"` ca
 
 | Flag | Description |
 |------|-------------|
-| `--reason-code CODE` | Why it is dismissed (required) |
+| `--reason-code CODE` | Why it is dismissed (required). With a repo flag, `not_relevant` marks the optimization rejected for that repo only |
+| `--repo REMOTE` | Your git remote URL (SSH or HTTPS; `user:token@` credentials are removed before it is sent). Lets Coolhand learn which repo this optimization belongs to, so your next triage lists the right ones |
+| `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo` |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
-| `--json` | Emit JSON output |
+| `--json` | Emit JSON output; `"repo"` is added with the remote that was sent when a repo flag was used |
+
+With `--repo` or `--repo-auto` on `claim-optimization`, `complete-optimization` or `close-optimization`, the
+decision is also sent as `repo` and `--json` adds `"repo"` with the remote that was sent (credentials
+removed); with neither flag nothing is sent and there is no `repo` key. This needs a Coolhand server that
+supports repository mapping: an older one fails the call with a generic error, and the CLI says to run it
+again without the repo flag.
 
 ### Triage flow
 
@@ -646,11 +666,11 @@ optimization commands); there is no separate triage key. A typical agent run:
 ```bash
 coolhand triage-optimizations --repo-auto --json   # pick one; review any stale assignment first
 coolhand get-optimization <id>                     # the full brief (agent_instructions)
-coolhand claim-optimization <id> --work-item-url <issue-or-pr-url>
+coolhand claim-optimization <id> --repo-auto --work-item-url <issue-or-pr-url>
 # ...implement it, with "Coolhand-Optimization: <id>" in the pull request description...
-coolhand complete-optimization <id> --note "<what changed>" --pr-url <pr-url>
+coolhand complete-optimization <id> --repo-auto --note "<what changed>" --pr-url <pr-url>
 # or, to turn it down:
-coolhand close-optimization <id> --reason-code not_relevant "<why>"
+coolhand close-optimization <id> --repo-auto --reason-code not_relevant "<why>"
 ```
 
 **Review stale assignments first.** An assignment is only a hint that someone said they would work on it,
