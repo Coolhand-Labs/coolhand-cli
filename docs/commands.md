@@ -405,6 +405,120 @@ belonging to another client all return "not found".
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
 
+## Experiments
+
+An experiment is an A/B test Coolhand scores nightly against its `primary_metric`: one it detected
+in your traffic, one registered over the API, or one Squishling runs on live calls. These commands
+list, read, register and end them. All five require a **private** key (`coolhand login --scope
+private`); a public key is rejected. Experiment ids are hashids. The experiment service that reports
+Squishling's exposures has no CLI command: it belongs inside your app (see coolhand-node's
+`coolhand.experiments`).
+
+### list-experiments
+
+```bash
+coolhand list-experiments [--status running|concluded|cancelled] [--origin VALUE] [--kind VALUE]
+                          [--workload-id ID] [--page N] [--per-page N] [--client-id ID] [--json]
+```
+
+Lists the resolved client's experiments, newest first, one row each: id, key, status (plus the
+verdict once there is one) and name. The `--json` result is `{ experiments: [...], pagination: {...} }`.
+An unknown filter value is rejected as `INVALID_ARGS` before any request.
+
+| Flag | Description |
+|------|-------------|
+| `--status VALUE` | `running`, `concluded` or `cancelled` |
+| `--origin VALUE` | `detected`, `bakeoff`, `api`, `admin` or `squishling` |
+| `--kind VALUE` | `model`, `temperature`, `provider`, `mixed`, `prompt`, `custom` or `bakeoff` |
+| `--workload-id ID` | Filter to a single workload, by workload hashid |
+| `--page N` | Page number (default: 1) |
+| `--per-page N` | Results per page (default: 25, max: 100) |
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output |
+
+### get-experiment and get-experiment-by-key
+
+```bash
+coolhand get-experiment <experiment-id> [--client-id ID] [--json]
+coolhand get-experiment-by-key <key> [--client-id ID] [--json]
+```
+
+Fetches one experiment, by the hashid `list-experiments` returns or by the key it was registered
+with. Both print its fields, its arms, its Squishling revisions (one per fingerprint, with its share
+of traffic) and its last evaluation (`result`, as JSON). An arm with no template is scored on the
+logs tagged with it, and the command prints the `declared` value to send on those logs. Quote a key
+that contains `#` or `?`. A key with an empty, `.` or `..` path part (`a//b`, `a/../b`) can't be
+looked up by key; use its id. An unknown id or key, and another client's, return "not found".
+
+| Flag | Description |
+|------|-------------|
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output |
+
+### register-experiment
+
+```bash
+coolhand register-experiment --key KEY --name NAME --evaluate-at TS \
+  --arm key=control,role=champion,template_id=TEMPLATE_ID \
+  --arm key=short,role=challenger \
+  [--hypothesis TEXT] [--kind VALUE] [--primary-metric VALUE] [--started-at TS] [--workload-id ID] \
+  [--client-id ID] [--json]
+```
+
+Registers an A/B test and prints it. Give one `--arm` per arm: 2 to 10 of them, exactly one with
+`role=champion` (your current behaviour); the server enforces both. Each `--arm` is comma-separated
+`FIELD=VALUE` pairs (values can't contain commas):
+
+| Arm field | Description |
+|-----------|-------------|
+| `key` | The arm's key, unique within the experiment (required) |
+| `role` | `champion` or `challenger` (required) |
+| `name` | Display name |
+| `template_id` | Score this arm on a template's traffic, by template hashid |
+| `template_external_key` | The same, by the template's external key |
+
+An arm with neither template field is scored on the logs you tag with it: the output shows the
+`declared` value to send on each of its logs. Traffic counts from `--started-at` (default: now)
+until `--evaluate-at`, when the test concludes. Arms can't be changed later. A taken key, a bad arm
+set or too many running tests is reported with the server's field errors.
+
+| Flag | Description |
+|------|-------------|
+| `--key KEY` | Your key for the experiment, unique within the client: letters, digits and `_.:#/?!-`, not starting with `auto-` (required) |
+| `--name NAME` | Display name (required) |
+| `--evaluate-at TS` | When the test concludes, ISO8601 (required) |
+| `--arm SPEC` | One per arm, see above (required, repeatable) |
+| `--hypothesis TEXT` | What the test is meant to show (max 2000 characters) |
+| `--kind VALUE` | `model`, `temperature`, `provider`, `mixed`, `prompt` or `custom` (default: `custom`) |
+| `--primary-metric VALUE` | `correctness_pass_rate` (default), `feedback`, `failures`, `correctness_score`, `cost` or `latency` |
+| `--started-at TS` | When traffic starts counting, ISO8601 (default: now) |
+| `--workload-id ID` | Workload hashid |
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output |
+
+### update-experiment
+
+```bash
+coolhand update-experiment <experiment-id> [--name NAME] [--hypothesis TEXT] [--primary-metric VALUE]
+                           [--evaluate-at TS] [--status concluded|cancelled] [--client-id ID] [--json]
+```
+
+Changes an experiment and prints it; only the flags given are sent, and at least one is required.
+`--primary-metric` and `--evaluate-at` apply only while the test is running (a new metric re-scores
+it). `--status concluded` ends a running test and scores it one last time over its traffic so far;
+`--status cancelled` stops it. A concluded or cancelled test can't be reopened. Works on detected
+tests too.
+
+| Flag | Description |
+|------|-------------|
+| `--name NAME` | New display name |
+| `--hypothesis TEXT` | New hypothesis |
+| `--primary-metric VALUE` | New primary metric (running tests only) |
+| `--evaluate-at TS` | New conclusion time, ISO8601 (running tests only) |
+| `--status VALUE` | End the test: `concluded` or `cancelled` |
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output |
+
 ## Help center
 
 Read the Coolhand help center (the same pages served at `/help` and `/updates`) from the terminal.
