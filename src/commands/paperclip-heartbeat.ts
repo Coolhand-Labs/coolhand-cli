@@ -37,6 +37,8 @@ const WRITE_LIMIT = 20;
 /** The agent is killed at 10 minutes (install sets the timeout); stop starting new work well before that. */
 const RUN_BUDGET_MS = 450_000;
 const MAX_COUNT_PAGES = 5;
+/** Implementation issues that may fail to open in one run before it gives up on the rest. */
+const MAX_CREATE_FAILURES = 3;
 const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const STALE_REMINDER_MS = 7 * DAY_MS;
@@ -66,6 +68,8 @@ interface Issue {
   parentId?: string | null;
   createdAt?: string;
   updatedAt?: string;
+  completedAt?: string | null;
+  cancelledAt?: string | null;
   createdByAgentId?: string | null;
   deduplicated?: boolean;
   deduplicationReason?: string;
@@ -143,6 +147,12 @@ const STOP_WARNINGS: Record<StopWork['reason'], string> = {
   lead_paused: 'The lead agent is paused, so no issue could be assigned to it. Resume it in Paperclip; the next heartbeat continues.',
   out_of_time: 'Ran out of time before finishing; the next heartbeat continues.',
 };
+
+function warnOnce(ctx: Context, text: string): void {
+  if (!ctx.summary.warnings.includes(text)) {
+    ctx.summary.warnings.push(text);
+  }
+}
 
 function ensureTime(ctx: Context): void {
   if (Date.now() > ctx.deadline) {
@@ -223,6 +233,7 @@ async function prepare(opts: PaperclipHeartbeatOptions, env: NodeJS.ProcessEnv, 
     throw new CliError('INVALID_ARGS', `This run belongs to Paperclip company ${companyId}, but the saved settings are for ${cfg.company_id}. Run \`coolhand paperclip install\` for this company.`);
   }
   const privateKey = env.COOLHAND_PRIVATE_KEY;
+  const warnings = agentId === cfg.agent_id ? [] : [`This run is agent ${agentId}, but the install created agent ${cfg.agent_id}; the daily cap counts issues opened by this run's agent.`];
   return {
     cfg,
     client: new PaperclipClient({
@@ -240,7 +251,7 @@ async function prepare(opts: PaperclipHeartbeatOptions, env: NodeJS.ProcessEnv, 
     deadline: Date.now() + budgetMs,
     dryRun: opts.dryRun === true,
     writesUsed: 0,
-    summary: { pulled: 0, total: 0, triage_items: 0, implementation_issues: [], queued: 0, claimed: 0, completed: 0, dismissed: 0, stale_reviews: 0, warnings: [] },
+    summary: { pulled: 0, total: 0, triage_items: 0, implementation_issues: [], queued: 0, claimed: 0, completed: 0, dismissed: 0, stale_reviews: 0, warnings },
     plannedCoolhandCalls: [],
     secrets: [token, privateKey ?? ''],
   };
@@ -308,9 +319,22 @@ async function searchIssues(ctx: Context, query: string): Promise<Issue[]> {
   return asList<Issue>(await ctx.client.get(`/api/companies/${ctx.cfg.company_id}/issues?${params}`));
 }
 
+const assignedAtOf = (item: Optimization): string | undefined => str((assignmentOf(item) as { assigned_at?: unknown } | undefined)?.assigned_at);
+
+/**
+ * A done or cancelled issue speaks for the optimization only if it was closed after the current
+ * assignment began. An optimization that was dismissed and reopened has had its assignment cleared,
+ * so the old issue must not dismiss it again, and a new assignment starts a new round of work.
+ */
+function closedForCurrentAssignment(issue: Issue, item: Optimization): boolean {
+  const closedAt = Date.parse((issue.status === 'cancelled' ? issue.cancelledAt : issue.completedAt) ?? issue.updatedAt ?? '');
+  const assignedAt = Date.parse(assignedAtOf(item) ?? '');
+  return Number.isFinite(closedAt) && Number.isFinite(assignedAt) && closedAt >= assignedAt;
+}
+
 /** The issue carrying this optimization's marker line; an open one wins over a done or cancelled one. */
-async function findIssue(ctx: Context, id: string): Promise<Issue | undefined> {
-  const matches = (await searchIssues(ctx, `${MARKER} ${id}`)).filter((i) => hasMarker(i.description, id));
+async function findIssue(ctx: Context, item: Optimization, id: string): Promise<Issue | undefined> {
+  const matches = (await searchIssues(ctx, `${MARKER} ${id}`)).filter((i) => hasMarker(i.description, id) && (isOpen(i) || closedForCurrentAssignment(i, item)));
   const rank = (i: Issue): number => (isOpen(i) ? 0 : i.status === 'done' ? 1 : 2);
   return [...matches].sort((a, b) => rank(a) - rank(b))[0];
 }
@@ -325,7 +349,8 @@ interface Evidence {
 async function collectEvidence(ctx: Context, issue: Issue): Promise<Evidence> {
   const products = asList<WorkProduct>(await ctx.client.get(`/api/issues/${issue.id}/work-products`));
   const comments = asList<Comment>(await ctx.client.get(`/api/issues/${issue.id}/comments`));
-  const product = products.find((p) => p.type === 'pull_request' && str(p.url));
+  const requests = products.filter((p) => p.type === 'pull_request' && str(p.url));
+  const product = requests.find((p) => !ABANDONED_PR_STATUSES.has(p.status ?? '')) ?? requests[0];
   if (product) {
     return { prUrl: str(product.url), prStatus: product.status, comments };
   }
@@ -358,7 +383,7 @@ async function reconcile(ctx: Context, entry: Entry): Promise<void> {
     await writeCoolhand(ctx, 'complete_optimization', { id, note: `${where} was marked done; pull request ${prUrl}.`, pr_url: prUrl });
     ctx.summary.completed += 1;
     entry.resolved = true;
-  } else if (issue.status !== 'done' && prUrl && !sameUrl(str(assignmentOf(item)?.work_item_url), prUrl)) {
+  } else if (issue.status !== 'done' && prUrl && !ABANDONED_PR_STATUSES.has(evidence.prStatus ?? '') && !sameUrl(str(assignmentOf(item)?.work_item_url), prUrl)) {
     await writeCoolhand(ctx, 'claim_optimization', { id, work_item_url: prUrl });
     ctx.summary.claimed += 1;
     entry.claimed = true;
@@ -412,17 +437,25 @@ async function triageIssuesOf(ctx: Context, parent: Issue): Promise<Issue[]> {
 async function recentImplementationCount(ctx: Context): Promise<number> {
   const since = ctx.now.getTime() - DAY_MS;
   const marker = new RegExp(`^\\s*${escapeRegExp(MARKER)}`, 'm');
-  let count = 0;
+  const counted = new Set<string>();
+  const seen = new Set<string>();
   for (let page = 0; page < MAX_COUNT_PAGES; page++) {
     const params = new URLSearchParams({ q: MARKER, limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) });
     const issues = asList<Issue>(await ctx.client.get(`/api/companies/${ctx.cfg.company_id}/issues?${params}`));
-    count += issues.filter((i) => i.createdByAgentId === ctx.agentId && marker.test(i.description ?? '') && Date.parse(i.createdAt ?? '') >= since).length;
+    const before = seen.size;
+    for (const i of issues) {
+      seen.add(i.id);
+      if (i.createdByAgentId === ctx.agentId && marker.test(i.description ?? '') && Date.parse(i.createdAt ?? '') >= since) {
+        counted.add(i.id);
+      }
+    }
     const last = issues[issues.length - 1];
-    if (issues.length < PAGE_SIZE || !last || Date.parse(last.updatedAt ?? '') < since) {
+    // Stop at a short page, a page of issues already seen (a server that ignores `offset`), or once past the window.
+    if (issues.length < PAGE_SIZE || seen.size === before || !last || Date.parse(last.updatedAt ?? '') < since) {
       break;
     }
   }
-  return count;
+  return counted.size;
 }
 
 async function textOfTriageIssues(ctx: Context, issues: Issue[]): Promise<string> {
@@ -441,6 +474,14 @@ function implementationTitle(entry: Entry): string {
   return `Coolhand optimization ${entry.id}: ${title}`.trim();
 }
 
+/** The brief with its own marker line and no other: text in the brief quoting another optimization's line must not claim that optimization. */
+function withOwnMarker(instructions: string, id: string): string {
+  const others = new RegExp(`^\\s*${escapeRegExp(MARKER)}\\s*\\S+\\s*$`);
+  const lines = instructions.split('\n').filter((line) => !others.test(line) || hasMarker(line, id));
+  const text = lines.join('\n');
+  return hasMarker(text, id) ? text : `${text.trimEnd()}\n\n${MARKER} ${id}`;
+}
+
 /** False when there is nothing to open (the optimization has no brief any more), so the next one can take its place. */
 async function openImplementationIssue(ctx: Context, entry: Entry, parent: Issue): Promise<boolean> {
   const brief = optimizationOf(await readCoolhand(ctx, 'get_optimization', { id: entry.id })) ?? {};
@@ -449,12 +490,13 @@ async function openImplementationIssue(ctx: Context, entry: Entry, parent: Issue
     ctx.summary.warnings.push(`Optimization ${entry.id} has no agent instructions any more (it may have been resolved); skipped.`);
     return false;
   }
-  const description = hasMarker(instructions, entry.id) ? instructions : `${instructions.trimEnd()}\n\n${MARKER} ${entry.id}`;
+  const description = withOwnMarker(instructions, entry.id);
   const { issue, created } = await createIssue(ctx, {
     title: implementationTitle(entry),
     description,
     parentId: parent.id,
-    idempotencyKey: `coolhand-optimization:${entry.id}`,
+    // The assignment time is in the key so a reopened and reassigned optimization is not answered with its old, closed issue.
+    idempotencyKey: `coolhand-optimization:${entry.id}:${assignedAtOf(entry.item) ?? ''}`,
   });
   if (created) {
     ctx.summary.implementation_issues.push(label(issue));
@@ -492,7 +534,9 @@ async function createWork(ctx: Context, entries: Entry[]): Promise<void> {
         idempotencyKey: `coolhand-weekly:${week}`,
       });
       parent = created.issue;
-      ctx.summary.weekly_parent = label(parent);
+      if (created.created) {
+        ctx.summary.weekly_parent = label(parent);
+      }
     }
 
     if (fresh.length > 0) {
@@ -505,21 +549,31 @@ async function createWork(ctx: Context, entries: Entry[]): Promise<void> {
     }
 
     let opened = 0;
+    let failures = 0;
     for (const entry of ready) {
-      if (opened >= capLeft) {
+      if (opened >= capLeft || failures >= MAX_CREATE_FAILURES) {
         break;
       }
       ensureTime(ctx);
-      if (await openImplementationIssue(ctx, entry, parent)) {
-        opened += 1;
+      try {
+        if (await openImplementationIssue(ctx, entry, parent)) {
+          opened += 1;
+        }
+        ctx.summary.queued -= 1;
+      } catch (err) {
+        if (err instanceof StopWork) {
+          throw err;
+        }
+        // One optimization failing (a Coolhand error on its brief, a Paperclip error on its issue) must not stop the others.
+        failures += 1;
+        ctx.summary.warnings.push(`Could not open an issue for optimization ${entry.id}: ${scrub(ctx, (err as Error).message)}`);
       }
-      ctx.summary.queued -= 1;
     }
   } catch (err) {
     if (!(err instanceof StopWork)) {
       throw err;
     }
-    ctx.summary.warnings.push(STOP_WARNINGS[err.reason]);
+    warnOnce(ctx, STOP_WARNINGS[err.reason]);
   }
 }
 
@@ -545,9 +599,13 @@ async function announce(ctx: Context, fresh: Entry[], open: Issue | undefined, p
   if (created.created) {
     ctx.summary.triage_issue = label(created.issue);
     ctx.summary.triage_items = fresh.length;
-  } else if (created.reason === 'recent_open_title' && ctx.runIssueId) {
+  } else if (created.reason === 'recent_open_title') {
     // An open triage issue the search did not show us (a concurrent run's): add to it instead of dropping the items.
-    await comment(created.issue);
+    if (ctx.runIssueId) {
+      await comment(created.issue);
+    } else {
+      ctx.summary.warnings.push('This run has no issue of its own, so the open triage issue was not updated with new items.');
+    }
   }
 }
 
@@ -567,9 +625,7 @@ async function remindAboutStale(ctx: Context, entries: Entry[]): Promise<void> {
       continue;
     }
     if (ctx.writesUsed >= WRITE_LIMIT) {
-      if (!ctx.summary.warnings.some((w) => w === STOP_WARNINGS.write_limit)) {
-        ctx.summary.warnings.push(`${STOP_WARNINGS.write_limit} Remaining stale reminders wait.`);
-      }
+      warnOnce(ctx, STOP_WARNINGS.write_limit);
       return;
     }
     ensureTime(ctx);
@@ -583,7 +639,7 @@ async function remindAboutStale(ctx: Context, entries: Entry[]): Promise<void> {
       if (!(err instanceof StopWork)) {
         throw err;
       }
-      ctx.summary.warnings.push(`${STOP_WARNINGS[err.reason]} Remaining stale reminders wait.`);
+      warnOnce(ctx, STOP_WARNINGS[err.reason]);
       return;
     }
   }
@@ -603,7 +659,7 @@ async function sync(ctx: Context): Promise<void> {
     for (const item of items) {
       ensureTime(ctx);
       const id = item.id as string;
-      entries.push({ id, item, issue: await findIssue(ctx, id) });
+      entries.push({ id, item, issue: await findIssue(ctx, item, id) });
     }
     for (const entry of entries) {
       ensureTime(ctx);
@@ -621,7 +677,7 @@ async function sync(ctx: Context): Promise<void> {
     if (!(err instanceof StopWork)) {
       throw err;
     }
-    ctx.summary.warnings.push(STOP_WARNINGS[err.reason]);
+    warnOnce(ctx, STOP_WARNINGS[err.reason]);
   }
 }
 
@@ -675,8 +731,11 @@ async function closeRunIssue(ctx: Context, failure: unknown): Promise<void> {
 async function closeRunIssueWithoutSettings(opts: PaperclipHeartbeatOptions, env: NodeJS.ProcessEnv, failure: unknown): Promise<void> {
   const token = env.PAPERCLIP_API_KEY;
   const runId = env.PAPERCLIP_RUN_ID;
-  const baseUrl = env.PAPERCLIP_API_URL;
-  if (!token || !runId || !baseUrl || opts.dryRun) {
+  if (!token || !runId || opts.dryRun) {
+    return;
+  }
+  const baseUrl = env.PAPERCLIP_API_URL || (await loadPaperclipConfig().catch(() => null))?.paperclip_url;
+  if (!baseUrl) {
     return;
   }
   const secrets = [token, env.COOLHAND_PRIVATE_KEY ?? ''];

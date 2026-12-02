@@ -2309,7 +2309,9 @@ export async function run(argv: string[]): Promise<number> {
     }
 
     const resolvedCommand = findCommand(parsed.command)?.name ?? parsed.command;
-    if (!NO_FIRST_RUN_NOTICE.has(resolvedCommand)) {
+    // `paperclip heartbeat` runs unattended inside a Paperclip agent, like the hook commands.
+    const unattended = NO_FIRST_RUN_NOTICE.has(resolvedCommand) || (resolvedCommand === 'paperclip' && parsed.positional[0] === 'heartbeat');
+    if (!unattended) {
       await maybeShowFirstRunNotice();
     }
     await maybeRemindFailedFlush(resolvedCommand, parsed.flags.json === true);

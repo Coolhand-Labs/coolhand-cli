@@ -14,6 +14,8 @@ export interface FakeOptimization {
   workItemUrl?: string;
   /** Set to false to model an optimization with no brief (it was resolved meanwhile). */
   brief?: boolean;
+  /** Replaces the generated brief. */
+  instructions?: string;
 }
 
 export interface FakeCoolhand {
@@ -24,8 +26,10 @@ export interface FakeCoolhand {
   /** Every tool call received (reads and writes), in order. */
   calls: Array<{ tool: string; args: Obj; apiKey: string | undefined }>;
   writes(): Array<{ tool: string; args: Obj }>;
-  /** Makes a tool fail with this error until cleared. */
+  /** Makes a tool fail with this error until cleared; the key is `tool` or `tool:<optimization id>`. */
   failTool: Map<string, string>;
+  /** Shifts the fake's clock (assignment times) relative to the real one. */
+  clock: { offsetMs: number };
   add(opt: FakeOptimization): Obj;
   close(): Promise<void>;
 }
@@ -37,27 +41,28 @@ export async function startFakeCoolhand(key: string): Promise<FakeCoolhand> {
   const optimizations = new Map<string, Obj>();
   const calls: FakeCoolhand['calls'] = [];
   const failTool = new Map<string, string>();
+  const clock = { offsetMs: 0 };
 
   const view = (o: Obj, withBrief: boolean): Obj => {
     const out: Obj = { id: o.id, title: o.title, status: o.status, impact: o.impact, complexity: o.complexity };
     if (o.assignedDaysAgo !== undefined && o.status === 'proposed') {
       out.assignment = {
         assigned_to: { name: 'Lead Agent', type: 'user' },
-        assigned_at: new Date(Date.now() - o.assignedDaysAgo * 86_400_000).toISOString(),
+        assigned_at: new Date(Date.now() + clock.offsetMs - o.assignedDaysAgo * 86_400_000).toISOString(),
         days_ago: o.assignedDaysAgo,
         stale: o.assignedDaysAgo >= STALE_AFTER_DAYS,
         ...(o.workItemUrl ? { work_item_url: o.workItemUrl } : {}),
       };
     }
     if (withBrief && o.brief !== false && o.status === 'proposed') {
-      out.agent_instructions = `## Goal\n${o.title}\n\nOpen a pull request.\n\nCoolhand-Optimization: ${o.id}`;
+      out.agent_instructions = o.instructions ?? `## Goal\n${o.title}\n\nOpen a pull request.\n\nCoolhand-Optimization: ${o.id}`;
     }
     return out;
   };
   const rank = (v: unknown, order: string[]): number => (order.indexOf(String(v)) === -1 ? order.length : order.indexOf(String(v)));
 
   function call(tool: string, args: Obj): Obj {
-    const failure = failTool.get(tool);
+    const failure = failTool.get(tool) ?? failTool.get(`${tool}:${String(args.id)}`);
     if (failure) {
       return { error: failure };
     }
@@ -137,6 +142,7 @@ export async function startFakeCoolhand(key: string): Promise<FakeCoolhand> {
         .filter((c) => ['claim_optimization', 'complete_optimization', 'close_optimization'].includes(c.tool))
         .map(({ tool, args }) => ({ tool, args })),
     failTool,
+    clock,
     add: (opt) => {
       const stored = { status: 'proposed', ...opt };
       optimizations.set(opt.id, stored);
