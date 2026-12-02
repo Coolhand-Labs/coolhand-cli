@@ -990,6 +990,16 @@ it before it appears on the client's dashboard.
 Requires a **private** API key (`coolhand login --scope private`) — the public key used for LLM
 capture (`monitor`/`claude`/`analyze-claude-sessions`) 401s on `client_files`.
 
+## Paperclip
+
+### paperclip install
+
+```bash
+coolhand paperclip install --lead-agent AGENT [--paperclip-url URL] [--company ID|NAME] [--project ID|NAME] [--daily-cap N] [--webhook] [--skill NAME] [--dry-run] [--uninstall] [--allow-untested-version] [--client-id ID] [--json]
+```
+
+Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret holding the client's private key, a skill import, and a daily routine. Idempotent: a second run creates nothing twice. `--dry-run` prints every planned API call with secrets redacted; `--uninstall` removes the agent, routine and secret and leaves issues alone. Uses the stored client's private key (`--client-id` selects the client); a non-`local_trusted` Paperclip needs a board key in `COOLHAND_PAPERCLIP_BOARD_KEY`. Full flag table, what gets created and known limits: [paperclip.md](./paperclip.md).
+
 ## Agent Integration
 
 ### wildcard / complaint-box / report-blocker

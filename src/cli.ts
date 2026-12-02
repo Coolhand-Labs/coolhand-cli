@@ -12,6 +12,7 @@ import { run as runCloseOptimization } from './commands/close-optimization.js';
 import { run as runUpdate } from './commands/update.js';
 import { run as runAutoUpdate, maybeAutoUpdate } from './auto-update/index.js';
 import { run as runUpdateOptimization } from './commands/update-optimization.js';
+import { run as runPaperclipInstall } from './commands/paperclip-install.js';
 import { run as runWildcard } from './commands/wildcard.js';
 import { run as runCaptureTurn } from './commands/capture-turn.js';
 import { isCaptureDisabled } from './hooks/disabled.js';
@@ -59,6 +60,7 @@ import type {
   GetOptimizationOptions,
   CloseOptimizationOptions,
   UpdateOptimizationOptions,
+  PaperclipInstallOptions,
   ComplaintBoxOptions,
   CaptureTurnOptions,
   AnalyzeClaudeSessionsOptions,
@@ -103,7 +105,7 @@ interface CommandMeta {
   options: Array<{ flag: string; description: string }>;
 }
 
-const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare']);
+const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version']);
 
 /** Flags whose repeated occurrences accumulate into an array instead of overwriting. */
 const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclude-skill', 'source']);
@@ -215,6 +217,26 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--analysis VALUE', description: 'New analysis text' },
       { flag: '--plan VALUE', description: 'New optimization plan' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'paperclip',
+    oneLiner: 'Connect Coolhand to a Paperclip company (install | install --uninstall)',
+    usage: 'coolhand paperclip install --lead-agent AGENT [options]',
+    options: [
+      { flag: 'install', description: 'Create or update the Coolhand agent, secret, skills and daily routine (safe to re-run)' },
+      { flag: '--lead-agent AGENT', description: 'Agent (id or name) that implements optimizations; it gets the coolhand-triage skill (required)' },
+      { flag: '--paperclip-url URL', description: 'Paperclip server (default: http://127.0.0.1:3100). A board key goes in COOLHAND_PAPERCLIP_BOARD_KEY unless the server is local_trusted' },
+      { flag: '--company ID|NAME', description: 'Paperclip company (optional when there is only one)' },
+      { flag: '--project ID|NAME', description: 'Project for the routine and its issues (default: create "Coolhand optimizations")' },
+      { flag: '--daily-cap N', description: 'Most implementation issues the heartbeat opens per day, saved for it (default: 3)' },
+      { flag: '--webhook', description: 'Also add a webhook trigger; its URL and secret are shown once' },
+      { flag: '--skill NAME', description: 'Skill to import from Coolhand-Labs/skills (repeatable; default: coolhand-triage)' },
+      { flag: '--uninstall', description: 'Remove the agent, routine and secret; issues are left alone' },
+      { flag: '--dry-run', description: 'Print the planned changes and API calls without changing anything' },
+      { flag: '--allow-untested-version', description: 'Continue on a Paperclip version this CLI was not tested with' },
+      { flag: '--client-id ID', description: 'Use a specific stored client (its private key is stored in Paperclip)' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
   },
@@ -864,6 +886,51 @@ function clientsOptions(parsed: ParsedArgs): ClientsOptions {
   const opts: ClientsOptions = {};
   if (parsed.flags.json === true) {
     opts.json = true;
+  }
+  return opts;
+}
+
+function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
+  const sub = parsed.positional[0];
+  if (sub !== 'install') {
+    throw new CliError('INVALID_ARGS', `Usage: coolhand paperclip install [options]${sub ? ` (unknown subcommand "${sub}")` : ''}`);
+  }
+  const opts: PaperclipInstallOptions = {};
+  const strings: Array<[string, 'paperclipUrl' | 'company' | 'project' | 'leadAgent' | 'clientId']> = [
+    ['paperclip-url', 'paperclipUrl'],
+    ['company', 'company'],
+    ['project', 'project'],
+    ['lead-agent', 'leadAgent'],
+    ['client-id', 'clientId'],
+  ];
+  for (const [flag, key] of strings) {
+    const value = parsed.flags[flag];
+    if (value === undefined) {
+      continue;
+    }
+    if (typeof value !== 'string' || value === '') {
+      throw new CliError('INVALID_ARGS', `--${flag} requires a value`);
+    }
+    opts[key] = value;
+  }
+  const dailyCap = positiveIntFlag(parsed, 'daily-cap');
+  if (dailyCap !== undefined) {
+    opts.dailyCap = dailyCap;
+  }
+  const skills = stringListFlag(parsed.flags.skill);
+  if (skills) {
+    opts.skills = skills;
+  }
+  for (const [flag, key] of [
+    ['webhook', 'webhook'],
+    ['uninstall', 'uninstall'],
+    ['dry-run', 'dryRun'],
+    ['allow-untested-version', 'allowUntestedVersion'],
+    ['json', 'json'],
+  ] as const) {
+    if (parsed.flags[flag] === true) {
+      opts[key] = true;
+    }
   }
   return opts;
 }
@@ -2099,6 +2166,8 @@ export async function run(argv: string[]): Promise<number> {
         return await runCloseOptimization(closeOptimizationOptions(parsed));
       case 'update-optimization':
         return await runUpdateOptimization(updateOptimizationOptions(parsed));
+      case 'paperclip':
+        return await runPaperclipInstall(paperclipInstallOptions(parsed));
       case 'wildcard':
         return await runWildcard(wildcardOptions(parsed));
       case 'capture-turn': {
