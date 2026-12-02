@@ -172,4 +172,71 @@ describe('get-optimization command', () => {
     infoSpy.mockRestore();
     jsonSpy.mockRestore();
   });
+
+  describe('assignment and agent instructions', () => {
+    const stale = {
+      assigned_to: { name: 'Dev Agent', type: 'agent' },
+      days_ago: 9,
+      stale: true,
+      work_item_url: 'https://example.com/issues/3',
+    };
+
+    test('prints agent_instructions and the claim/complete/close next steps', async () => {
+      (mcpCall as jest.Mock).mockResolvedValue({
+        optimization: { id: 'opt-1', title: 'T', agent_instructions: '## Goal\nCache it\n\nCoolhand-Optimization: opt-1' },
+      });
+      const { logger } = await import('../../src/logger.js');
+      const spy = jest.spyOn(logger, 'info');
+      await run({ id: 'opt-1' });
+      const out = spy.mock.calls.map(([msg]) => msg as string).join('\n');
+      expect(out).toContain('--- Agent Instructions ---\n## Goal\nCache it');
+      expect(out).toContain('Coolhand-Optimization: opt-1');
+      expect(out).toContain('claim-optimization opt-1');
+      expect(out).toContain('complete-optimization opt-1 --note');
+      expect(out).toContain('close-optimization opt-1 --reason-code <code>');
+      spy.mockRestore();
+    });
+
+    test('shows a stale assignment with the review-first guidance', async () => {
+      (mcpCall as jest.Mock).mockResolvedValue({ optimization: { id: 'opt-1', title: 'T', assignment: stale } });
+      const { logger } = await import('../../src/logger.js');
+      const spy = jest.spyOn(logger, 'info');
+      await run({ id: 'opt-1' });
+      const out = spy.mock.calls.map(([msg]) => msg as string).join('\n');
+      expect(out).toContain('Assignment: assigned to Dev Agent 9 days ago [STALE] (work item: https://example.com/issues/3)');
+      expect(out).toContain('Review stale assignments first');
+      spy.mockRestore();
+    });
+
+    test('a fresh assignment is shown without the stale guidance', async () => {
+      (mcpCall as jest.Mock).mockResolvedValue({
+        optimization: { id: 'opt-1', title: 'T', assignment: { ...stale, days_ago: 1, stale: false } },
+      });
+      const { logger } = await import('../../src/logger.js');
+      const spy = jest.spyOn(logger, 'info');
+      await run({ id: 'opt-1' });
+      const out = spy.mock.calls.map(([msg]) => msg as string).join('\n');
+      expect(out).toContain('Assignment: assigned to Dev Agent 1 day ago');
+      expect(out).not.toContain('Review stale assignments first');
+      spy.mockRestore();
+    });
+
+    test('--json adds guidance only when the assignment is stale, and keeps assignment and agent_instructions', async () => {
+      const { logger } = await import('../../src/logger.js');
+      const spy = jest.spyOn(logger, 'json');
+      (mcpCall as jest.Mock).mockResolvedValue({
+        optimization: { id: 'opt-1', agent_instructions: 'brief', assignment: stale },
+      });
+      await run({ id: 'opt-1', json: true });
+      const staleOut = spy.mock.calls[0][0] as { result: { optimization: Record<string, unknown> }; guidance?: string };
+      expect(staleOut.result.optimization.assignment).toEqual(stale);
+      expect(staleOut.result.optimization.agent_instructions).toBe('brief');
+      expect(staleOut.guidance).toMatch(/Review stale assignments first/);
+
+      (mcpCall as jest.Mock).mockResolvedValue({ optimization: { id: 'opt-1', assignment: { ...stale, stale: false } } });
+      await run({ id: 'opt-1', json: true });
+      expect((spy.mock.calls[1][0] as Record<string, unknown>).guidance).toBeUndefined();
+      spy.mockRestore();
+    });
+  });
 });

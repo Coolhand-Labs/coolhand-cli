@@ -9,6 +9,10 @@ import { run as runClients } from './commands/clients.js';
 import { run as runSearchOptimizations } from './commands/search-optimizations.js';
 import { run as runGetOptimization } from './commands/get-optimization.js';
 import { run as runCloseOptimization } from './commands/close-optimization.js';
+import { run as runTriageOptimizations } from './commands/triage-optimizations.js';
+import { run as runClaimOptimization } from './commands/claim-optimization.js';
+import { run as runCompleteOptimization } from './commands/complete-optimization.js';
+import { REASON_CODES, STALE_ASSIGNMENT_HELP } from './commands/optimization-handoff.js';
 import { run as runUpdate } from './commands/update.js';
 import { run as runAutoUpdate, maybeAutoUpdate } from './auto-update/index.js';
 import { run as runUpdateOptimization } from './commands/update-optimization.js';
@@ -58,6 +62,9 @@ import type {
   SearchOptimizationsOptions,
   GetOptimizationOptions,
   CloseOptimizationOptions,
+  TriageOptimizationsOptions,
+  ClaimOptimizationOptions,
+  CompleteOptimizationOptions,
   UpdateOptimizationOptions,
   ComplaintBoxOptions,
   CaptureTurnOptions,
@@ -101,9 +108,10 @@ interface CommandMeta {
   oneLiner: string;
   usage: string;
   options: Array<{ flag: string; description: string }>;
+  notes?: string;
 }
 
-const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare']);
+const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'repo-auto']);
 
 /** Flags whose repeated occurrences accumulate into an array instead of overwriting. */
 const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclude-skill', 'source']);
@@ -196,15 +204,53 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
+    notes: `Shows the assignment and, for a proposed optimization, agent_instructions (a brief for a coding agent). ${STALE_ASSIGNMENT_HELP}`,
   },
   {
-    name: 'close-optimization',
-    oneLiner: 'Close an optimization with a reason',
-    usage: 'coolhand close-optimization <id> <reason> [options]',
+    name: 'triage-optimizations',
+    oneLiner: 'List optimizations to work on next, with who is assigned and which assignments are stale',
+    usage: 'coolhand triage-optimizations [--repo REMOTE | --repo-auto] [--limit N] [options]',
     options: [
+      { flag: '--repo REMOTE', description: 'Your git remote URL (SSH or HTTPS), sent to the server for repository matching' },
+      { flag: '--repo-auto', description: "Use the current directory's 'git remote get-url origin' as --repo" },
+      { flag: '--limit N', description: 'How many to list (default: 10, max: 50)' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
+    notes: STALE_ASSIGNMENT_HELP,
+  },
+  {
+    name: 'claim-optimization',
+    oneLiner: 'Assign an optimization to yourself (never conflicts; claiming again refreshes it)',
+    usage: 'coolhand claim-optimization <id> [--work-item-url URL] [options]',
+    options: [
+      { flag: '--work-item-url URL', description: 'http(s) URL of the issue or pull request tracking the work' },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+    notes: `Assignment is only a hint, not a lock: the optimization stays proposed and you take over from any previous assignee. ${STALE_ASSIGNMENT_HELP}`,
+  },
+  {
+    name: 'complete-optimization',
+    oneLiner: 'Report that you implemented an optimization',
+    usage: 'coolhand complete-optimization <id> --note TEXT [--pr-url URL] [options]',
+    options: [
+      { flag: '--note TEXT', description: 'What was changed and where (required)' },
+      { flag: '--pr-url URL', description: 'http(s) URL of the pull request with the change' },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'close-optimization',
+    oneLiner: 'Dismiss an optimization with a reason code',
+    usage: 'coolhand close-optimization <id> --reason-code CODE [note] [options]',
+    options: [
+      { flag: '--reason-code CODE', description: `Why it is dismissed (required): ${REASON_CODES.join(', ')}` },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+    notes: 'The optional positional note explains the dismissal (quote it if it contains spaces).',
   },
   {
     name: 'update-optimization',
@@ -656,7 +702,7 @@ function buildCommandHelp(meta: CommandMeta): string {
 
 Usage:
   ${meta.usage}
-${optLines}`;
+${optLines}${meta.notes ? `\n${meta.notes}\n` : ''}`;
 }
 
 /**
@@ -946,11 +992,98 @@ function getOptimizationOptions(parsed: ParsedArgs): GetOptimizationOptions {
 
 function closeOptimizationOptions(parsed: ParsedArgs): CloseOptimizationOptions {
   const id = parsed.positional[0];
-  const reason = parsed.positional.slice(1).join(' ').trim();
-  if (!id || !reason) {
-    throw new CliError('INVALID_ARGS', 'close-optimization requires <id> and <reason> arguments');
+  if (!id) {
+    throw new CliError('INVALID_ARGS', 'close-optimization requires an <id> argument');
   }
-  const opts: CloseOptimizationOptions = { id, reason };
+  const reasonCode = parsed.flags['reason-code'];
+  if (typeof reasonCode !== 'string' || reasonCode.length === 0) {
+    throw new CliError(
+      'INVALID_ARGS',
+      `close-optimization requires --reason-code (one of: ${REASON_CODES.join(', ')})`
+    );
+  }
+  const opts: CloseOptimizationOptions = { id, reasonCode };
+  const reason = parsed.positional.slice(1).join(' ').trim();
+  if (reason) {
+    opts.reason = reason;
+  }
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+function triageOptimizationsOptions(parsed: ParsedArgs): TriageOptimizationsOptions {
+  const opts: TriageOptimizationsOptions = {};
+  if (parsed.flags['repo-auto'] === true && parsed.flags.repo !== undefined) {
+    throw new CliError('INVALID_ARGS', '--repo and --repo-auto cannot be combined');
+  }
+  if (parsed.flags.repo !== undefined) {
+    if (typeof parsed.flags.repo !== 'string' || parsed.flags.repo.length === 0) {
+      throw new CliError('INVALID_ARGS', '--repo requires a git remote value');
+    }
+    opts.repo = parsed.flags.repo;
+  }
+  if (parsed.flags['repo-auto'] === true) {
+    opts.repoAuto = true;
+  }
+  if (parsed.flags.limit !== undefined) {
+    const raw = parsed.flags.limit;
+    const n = typeof raw === 'string' ? parseInt(raw, 10) : NaN;
+    if (typeof raw !== 'string' || !/^\d+$/.test(raw) || n < 1 || n > 50) {
+      throw new CliError('INVALID_ARGS', '--limit must be an integer between 1 and 50');
+    }
+    opts.limit = n;
+  }
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+function claimOptimizationOptions(parsed: ParsedArgs): ClaimOptimizationOptions {
+  const id = parsed.positional[0];
+  if (!id) {
+    throw new CliError('INVALID_ARGS', 'claim-optimization requires an <id> argument');
+  }
+  const opts: ClaimOptimizationOptions = { id };
+  if (parsed.flags['work-item-url'] !== undefined) {
+    if (typeof parsed.flags['work-item-url'] !== 'string' || parsed.flags['work-item-url'].length === 0) {
+      throw new CliError('INVALID_ARGS', '--work-item-url requires a URL');
+    }
+    opts.workItemUrl = parsed.flags['work-item-url'];
+  }
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+function completeOptimizationOptions(parsed: ParsedArgs): CompleteOptimizationOptions {
+  const id = parsed.positional[0];
+  if (!id) {
+    throw new CliError('INVALID_ARGS', 'complete-optimization requires an <id> argument');
+  }
+  const note = parsed.flags.note;
+  if (typeof note !== 'string' || note.trim().length === 0) {
+    throw new CliError('INVALID_ARGS', 'complete-optimization requires --note (what was changed and where)');
+  }
+  const opts: CompleteOptimizationOptions = { id, note };
+  if (parsed.flags['pr-url'] !== undefined) {
+    if (typeof parsed.flags['pr-url'] !== 'string' || parsed.flags['pr-url'].length === 0) {
+      throw new CliError('INVALID_ARGS', '--pr-url requires a URL');
+    }
+    opts.prUrl = parsed.flags['pr-url'];
+  }
   if (typeof parsed.flags['client-id'] === 'string') {
     opts.clientId = parsed.flags['client-id'];
   }
@@ -2097,6 +2230,12 @@ export async function run(argv: string[]): Promise<number> {
         return await runGetOptimization(getOptimizationOptions(parsed));
       case 'close-optimization':
         return await runCloseOptimization(closeOptimizationOptions(parsed));
+      case 'triage-optimizations':
+        return await runTriageOptimizations(triageOptimizationsOptions(parsed));
+      case 'claim-optimization':
+        return await runClaimOptimization(claimOptimizationOptions(parsed));
+      case 'complete-optimization':
+        return await runCompleteOptimization(completeOptimizationOptions(parsed));
       case 'update-optimization':
         return await runUpdateOptimization(updateOptimizationOptions(parsed));
       case 'wildcard':

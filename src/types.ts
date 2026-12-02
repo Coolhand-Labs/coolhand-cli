@@ -247,7 +247,31 @@ export interface GetOptimizationOptions {
 
 export interface CloseOptimizationOptions {
   id: string;
-  reason: string;
+  reasonCode: string;
+  reason?: string;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface TriageOptimizationsOptions {
+  repo?: string;
+  repoAuto?: boolean;
+  limit?: number;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface ClaimOptimizationOptions {
+  id: string;
+  workItemUrl?: string;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface CompleteOptimizationOptions {
+  id: string;
+  note: string;
+  prUrl?: string;
   json?: boolean;
   clientId?: string;
 }
