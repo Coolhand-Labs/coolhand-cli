@@ -609,7 +609,9 @@ async function terminateAndDelete(client: PaperclipClient, agent: AgentRecord, r
   }
   const deadline = Date.now() + READY_TIMEOUT_MS;
   for (;;) {
-    if ((await client.get<AgentRecord>(`/api/agents/${agent.id}`)).status === 'terminated') {
+    // Paperclip only deletes once its termination has fully completed, which trails the `terminated` status.
+    const current = await client.get<AgentRecord>(`/api/agents/${agent.id}`);
+    if (current.status === 'terminated' && (!current.lifecycleState || current.lifecycleState === 'terminated')) {
       break;
     }
     if (Date.now() > deadline) {

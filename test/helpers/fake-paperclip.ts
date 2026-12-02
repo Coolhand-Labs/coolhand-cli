@@ -79,7 +79,14 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
       delete a.reverify;
       a.stuck = isBad(a);
     }
-    return { ...a, lifecycleState: a.stuck ? 'verifying' : 'ready', lifecycleError: a.stuck ? 'The lifecycle step failed. Retry the operation.' : null };
+    if (a.status === 'terminated' && a.settle !== undefined) {
+      // As on Paperclip, the `terminated` status shows before termination has fully completed.
+      if (a.settle++ < 1) {
+        return { ...a, lifecycleState: 'terminating', lifecycleError: null };
+      }
+      delete a.settle;
+    }
+    return { ...a, lifecycleState: a.status === 'terminated' ? 'terminated' : a.stuck ? 'verifying' : 'ready', lifecycleError: a.stuck ? 'The lifecycle step failed. Retry the operation.' : null };
   };
   const secretView = ({ value: _value, ...rest }: Obj): Obj => rest;
   const routineView = (r: Obj): Obj => ({ ...r, triggers: r.triggers.map((t: Obj) => ({ ...t })) });
@@ -152,7 +159,8 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
       }
       if (m[2] === 'terminate') {
         agent.status = 'terminated';
-        return [200, agentView(agent)];
+        agent.settle = 0;
+        return [200, { ...agent, lifecycleState: 'terminating' }];
       }
       if (method === 'GET') {
         return [200, agentView(agent)];
@@ -169,6 +177,9 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
         return [200, { ...agent, lifecycleError: null }];
       }
       if (method === 'DELETE') {
+        if (agent.settle !== undefined) {
+          return [409, { error: 'Complete termination before deleting the agent' }];
+        }
         if (options.agentDeleteFails) {
           return [500, { error: 'Internal server error' }];
         }
