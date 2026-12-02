@@ -252,7 +252,8 @@ function credentials(clientId: string | undefined, cfg: ConfigFile): Credentials
   // Zero-config fallback, as for the other private-key commands: only with no stored clients at all.
   const envKey = process.env.COOLHAND_PRIVATE_KEY;
   if (envKey && Object.keys(cfg.clients).length === 0) {
-    return { key: envKey, baseUrl: DEFAULT_BASE_URL, scope: `${DEFAULT_BASE_URL}\nenv` };
+    // The hash keeps two env keys apart; the cache file name is itself a hash of this, so the key is never exposed.
+    return { key: envKey, baseUrl: DEFAULT_BASE_URL, scope: `${DEFAULT_BASE_URL}\nenv:${createHash('sha256').update(envKey).digest('hex').slice(0, 16)}` };
   }
   throw new CliError('NOT_CONFIGURED', 'No client selected: run coolhand login --scope private, or pass --client-id.');
 }
@@ -311,6 +312,9 @@ export function parseInboxArgs(argv: string[]): InboxOptions {
     const eq = arg.indexOf('=');
     const name = eq >= 0 ? arg.slice(0, eq) : arg;
     if (name === '--repo-auto') {
+      if (eq >= 0) {
+        throw new CliError('INVALID_ARGS', '--repo-auto takes no value');
+      }
       opts.repoAuto = true;
       continue;
     }

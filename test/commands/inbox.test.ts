@@ -16,6 +16,7 @@ import {
 } from '../../src/commands/inbox.js';
 import { saveConfig } from '../../src/config.js';
 import { turnsDir } from '../../src/hooks/turn-state.js';
+import { logger } from '../../src/logger.js';
 import { createTmpHome, TmpHome } from '../helpers/tmp-home.js';
 
 const REPO = 'github.com/acme/api';
@@ -356,7 +357,7 @@ describe('inbox (the hook side)', () => {
     });
 
     test('a rejection that is not an Error is still only logged', async () => {
-      const gitRemote = (() => Promise.reject(undefined)) as never; // eslint-disable-line prefer-promise-reject-errors
+      const gitRemote = (() => Promise.reject(undefined)) as never;
       expect(await run({ repoAuto: true }, deps({ gitRemote }))).toBe(0);
       expect(printed).toEqual([]);
     });
@@ -439,6 +440,23 @@ describe('inbox refresh (the background side)', () => {
     await refresh({ repo: REPO }, deps({ fetchFn }));
     expect(String(fetchFn.mock.calls[0][0])).toMatch(/^https:\/\/coolhandlabs\.com\/api\/v2\/optimizations\/inbox/);
     expect(fetchFn.mock.calls[0][1].headers['X-API-Key']).toBe('env-priv');
+  });
+
+  test('two COOLHAND_PRIVATE_KEY values never share a cache entry', async () => {
+    await saveConfig({ version: 1, default_client_id: null, clients: {} } as never);
+    const fetchFn = jest.fn().mockResolvedValue(jsonResponse(counts({ matching: 4 })));
+    process.env.COOLHAND_PRIVATE_KEY = 'env-key-one';
+    await refresh({ repo: REPO }, deps({ fetchFn }));
+    printed = [];
+    await run({ repoAuto: true }, deps());
+    expect(printed).toHaveLength(1);
+
+    process.env.COOLHAND_PRIVATE_KEY = 'env-key-two';
+    printed = [];
+    await run({ repoAuto: true }, deps());
+    expect(printed).toEqual([]);
+    const names = await fs.readdir(path.join(home.dir, 'cache', 'inbox'));
+    expect(names.join('')).not.toContain('env-key');
   });
 
   test('a loopback http server is allowed (local development)', async () => {
@@ -597,20 +615,52 @@ describe('arguments', () => {
     [['--repo', 'a/b', '--repo-auto'], /cannot be combined/],
     [['--hook-output', 'xml'], /must be one of claude, plain, json/],
     [['--repo'], /--repo requires a value/],
+    [['--repo-auto=yes'], /--repo-auto takes no value/],
     [['--bogus'], /does not take --bogus/],
     [['positional'], /does not take positional/],
   ])('rejects %j', (argv, message) => {
     expect(() => parseInboxArgs(argv)).toThrow(message);
   });
 
-  test('a hook (no terminal) with bad flags exits 0, prints nothing and logs', async () => {
-    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    try {
-      expect(await runInboxCommand(['--hook-output', 'xml'])).toBe(0);
-      expect(stdout).not.toHaveBeenCalled();
-    } finally {
-      stdout.mockRestore();
-    }
-    expect(await hookLog()).toMatch(/inbox: --hook-output must be one of/);
+  describe('bad flags', () => {
+    let original: PropertyDescriptor | undefined;
+    const setTTY = (value: boolean) => Object.defineProperty(process.stdin, 'isTTY', { value, configurable: true });
+    beforeEach(() => {
+      original = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+    });
+    afterEach(() => {
+      if (original) {
+        Object.defineProperty(process.stdin, 'isTTY', original);
+      } else {
+        delete (process.stdin as { isTTY?: boolean }).isTTY;
+      }
+    });
+
+    test('in a hook (no terminal): exits 0, prints nothing and logs', async () => {
+      setTTY(false);
+      const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      const info = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      try {
+        expect(await runInboxCommand(['--hook-output', 'xml'])).toBe(0);
+        expect(stdout).not.toHaveBeenCalled();
+        expect(info).not.toHaveBeenCalled();
+      } finally {
+        stdout.mockRestore();
+        info.mockRestore();
+      }
+      expect(await hookLog()).toMatch(/inbox: --hook-output must be one of/);
+    });
+
+    test('by a person at a terminal: reported, exit 1, not logged', async () => {
+      setTTY(true);
+      const info = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      try {
+        expect(await runInboxCommand(['--hook-output', 'xml'])).toBe(1);
+        expect(info).toHaveBeenCalledWith(expect.stringMatching(/--hook-output must be one of claude, plain, json \[INVALID_ARGS\]/));
+      } finally {
+        info.mockRestore();
+      }
+      expect(await hookLog()).toBe('');
+    });
   });
 });

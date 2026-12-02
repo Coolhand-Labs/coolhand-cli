@@ -185,8 +185,10 @@ maybe('inbox, as the built binary run once per session start', () => {
   it('outside a git repository: silent, exit 0', async () => {
     await storeClient();
     const r = await runBinary(['inbox', '--repo-auto'], env(), dir);
-    expect({ code: r.code, stdout: r.stdout, stderr: r.stderr }).toEqual({ code: 0, stdout: '', stderr: '' });
+    expect(silent(r)).toEqual({ code: 0, stdout: '', stderr: '' });
+    await waitFor(async () => (await logged()).includes("inbox failed: no 'origin' remote here"), 'the failure to be logged');
     expect(server.requests).toHaveLength(0);
+    expect(await cacheFiles()).toEqual([]);
   });
 
   it('prints help for a person, through the regular CLI', async () => {
