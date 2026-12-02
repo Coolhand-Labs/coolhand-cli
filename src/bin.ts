@@ -13,6 +13,8 @@ async function main(argv: string[]): Promise<number | undefined> {
   const [command, ...rest] = argv;
   if (INBOX_COMMANDS.has(command) && !rest.includes('--help') && !rest.includes('-h')) {
     const inbox = await import('./commands/inbox.js');
+    // A hook reader that has already gone away must not turn the line into an error on stderr.
+    process.stdout.on('error', () => undefined);
     // Not process.exit: let the one line reach a piped stdout first.
     process.exitCode = await (command === 'inbox' ? inbox.runInboxCommand(rest) : inbox.runInboxRefreshCommand(rest));
     return undefined;

@@ -14,6 +14,9 @@ import * as path from 'path';
 const BIN = path.join(__dirname, '..', '..', 'dist', 'bin.js');
 const maybe = existsSync(BIN) ? describe : describe.skip;
 
+// Help goes through the whole CLI (about 2 s of imports on a slow machine) and waitFor allows up to 10 s.
+jest.setTimeout(30_000);
+
 function sourceNewerThanBuild(dir = path.join(__dirname, '..', '..', 'src')): string[] {
   const built = statSync(BIN).mtimeMs;
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -159,8 +162,9 @@ maybe('inbox, as the built binary run once per session start', () => {
   it('is silent and exits 0 when no client is configured', async () => {
     const first = await runBinary(['inbox', '--repo', 'github.com/acme/api'], env());
     expect(silent(first)).toEqual({ code: 0, stdout: '', stderr: '' });
-    await waitFor(async () => (await logged()).includes('inbox refresh failed: No client selected'), 'the failure to be logged');
+    await waitFor(async () => (await logged()).includes('inbox failed: No client selected'), 'the failure to be logged');
     expect(server.requests).toHaveLength(0);
+    expect(await cacheFiles()).toEqual([]);
   });
 
   it('is silent and exits 0 when the server fails, and retries only after the interval', async () => {

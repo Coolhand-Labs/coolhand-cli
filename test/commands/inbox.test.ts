@@ -3,6 +3,8 @@ import * as path from 'path';
 import { createHash } from 'crypto';
 import {
   INBOX_REFRESH_AFTER_MS,
+  INBOX_REQUEST_TIMEOUT_MS,
+  INBOX_SHOW_FOR_MS,
   inboxLine,
   normalizeRepoRemote,
   parseInboxArgs,
@@ -41,20 +43,26 @@ function deps(over: InboxDeps = {}): InboxDeps {
   };
 }
 
-function cacheFile(repo = REPO): string {
-  return path.join(home.dir, 'cache', 'inbox', `${createHash('sha256').update(repo).digest('hex').slice(0, 32)}.json`);
+const ACME_SCOPE = 'https://coolhand.example\nacme';
+
+function cacheFile(repo = REPO, scope = ACME_SCOPE): string {
+  return path.join(home.dir, 'cache', 'inbox', `${createHash('sha256').update(`${scope}\n${repo}`).digest('hex').slice(0, 32)}.json`);
 }
 
-async function seedCache(entry: { checkedAgoMs: number; counts?: InboxCounts }, repo = REPO): Promise<void> {
-  await fs.mkdir(path.dirname(cacheFile(repo)), { recursive: true });
+/** `fetchedAgoMs` defaults to `checkedAgoMs`: the answer arrived when the last check finished. */
+async function seedCache(entry: { checkedAgoMs: number; fetchedAgoMs?: number; counts?: InboxCounts }, repo = REPO, scope = ACME_SCOPE): Promise<void> {
+  await fs.mkdir(path.dirname(cacheFile(repo, scope)), { recursive: true });
   await fs.writeFile(
-    cacheFile(repo),
-    JSON.stringify({ checked_at: new Date(clock - entry.checkedAgoMs).toISOString(), ...(entry.counts ? { counts: entry.counts } : {}) })
+    cacheFile(repo, scope),
+    JSON.stringify({
+      checked_at: new Date(clock - entry.checkedAgoMs).toISOString(),
+      ...(entry.counts ? { counts: entry.counts, fetched_at: new Date(clock - (entry.fetchedAgoMs ?? entry.checkedAgoMs)).toISOString() } : {}),
+    })
   );
 }
 
-async function readCacheFile(repo = REPO): Promise<{ checked_at: string; counts?: InboxCounts }> {
-  return JSON.parse(await fs.readFile(cacheFile(repo), 'utf8'));
+async function readCacheFile(repo = REPO, scope = ACME_SCOPE): Promise<{ checked_at: string; counts?: InboxCounts; fetched_at?: string }> {
+  return JSON.parse(await fs.readFile(cacheFile(repo, scope), 'utf8'));
 }
 
 async function hookLog(): Promise<string> {
@@ -99,11 +107,16 @@ describe('normalizeRepoRemote', () => {
     ['github.com/acme/api', 'github.com/acme/api'],
     ['acme/api', 'github.com/acme/api'],
     ['git@gitlab.example.com:group/sub/api.git', 'gitlab.example.com/group/sub/api'],
+    ['git@github-work:acme/api.git', 'github-work/acme/api'], // an SSH config alias has no dot
+    ['http://localhost:3000/acme/api', 'localhost/acme/api'],
+    ['a/b/c', 'a/b/c'],
   ])('%s', (remote, expected) => {
     expect(normalizeRepoRemote(remote)).toBe(expected);
+    // The background process normalizes what the foreground handed it, so it must be stable.
+    expect(normalizeRepoRemote(expected)).toBe(expected);
   });
 
-  test.each(['', '   ', 'nope', '/Users/someone/code/api', 'https://github.com', `acme/${'x'.repeat(300)}`])('rejects %p', (remote) => {
+  test.each(['', '   ', 'nope', 'acme.io/api', '/Users/someone/code/api', 'https://github.com', `acme/${'x'.repeat(300)}`])('rejects %p', (remote) => {
     expect(normalizeRepoRemote(remote)).toBeUndefined();
   });
 });
@@ -138,6 +151,8 @@ describe('inboxLine', () => {
 });
 
 describe('inbox (the hook side)', () => {
+  beforeEach(() => storeClient());
+
   test('cache hit: prints the cached line at once and starts no refresh', async () => {
     await seedCache({ checkedAgoMs: 60_000, counts: counts() });
     const before = await fs.readFile(cacheFile(), 'utf8');
@@ -160,7 +175,11 @@ describe('inbox (the hook side)', () => {
     expect(spawned[0].opts).toMatchObject({ detached: true, stdio: 'ignore' });
     expect(unref).toHaveBeenCalled();
     // Stamped now (so an overlapping session start does not refresh again) and the last answer kept.
-    expect(await readCacheFile()).toEqual({ checked_at: new Date(NOW).toISOString(), counts: counts() });
+    expect(await readCacheFile()).toEqual({
+      checked_at: new Date(NOW).toISOString(),
+      counts: counts(),
+      fetched_at: new Date(NOW - INBOX_REFRESH_AFTER_MS - 1).toISOString(),
+    });
   });
 
   test('exactly at the refresh age counts as stale, one millisecond before does not', async () => {
@@ -180,7 +199,8 @@ describe('inbox (the hook side)', () => {
 
     expect(printed).toEqual([]);
     expect(spawned).toHaveLength(1);
-    expect(spawned[0].args.slice(1)).toEqual(['__inbox-refresh', '--repo', REPO]);
+    // The resolved client is handed on, so the background process fills the entry this process reads.
+    expect(spawned[0].args.slice(1)).toEqual(['__inbox-refresh', '--repo', REPO, '--client-id', 'acme']);
     expect(fetchFn).not.toHaveBeenCalled();
     expect((await readCacheFile()).counts).toBeUndefined();
   });
@@ -232,6 +252,48 @@ describe('inbox (the hook side)', () => {
     expect(printed).toEqual([]);
   });
 
+  test('a cached answer older than the show window is not shown, and a refresh is started', async () => {
+    await seedCache({ checkedAgoMs: 60_000, fetchedAgoMs: INBOX_SHOW_FOR_MS + 1, counts: counts() });
+    await run({ repoAuto: true }, deps());
+    expect(printed).toEqual([]);
+
+    await seedCache({ checkedAgoMs: 60_000, fetchedAgoMs: INBOX_SHOW_FOR_MS - 1, counts: counts() });
+    await run({ repoAuto: true }, deps());
+    expect(printed).toHaveLength(1);
+  });
+
+  test('an entry with counts but no fetched_at shows nothing', async () => {
+    await fs.mkdir(path.dirname(cacheFile()), { recursive: true });
+    await fs.writeFile(cacheFile(), JSON.stringify({ checked_at: new Date(NOW).toISOString(), counts: counts() }));
+    await run({ repoAuto: true }, deps());
+    expect(printed).toEqual([]);
+  });
+
+  test("another client's (or server's) answer is never shown", async () => {
+    await seedCache({ checkedAgoMs: 1, counts: counts({ matching: 9 }) }, REPO, 'https://coolhand.example\nother');
+    await seedCache({ checkedAgoMs: 1, counts: counts({ matching: 9 }) }, REPO, 'https://staging.example\nacme');
+    await run({ repoAuto: true }, deps());
+    expect(printed).toEqual([]);
+    expect(spawned).toHaveLength(1);
+  });
+
+  test('--client-id selects which stored client the answer belongs to', async () => {
+    await saveConfig({
+      version: 1,
+      default_client_id: 'acme',
+      clients: {
+        acme: { client_id: 'acme', client_name: 'Acme', api_key: 'p1', private_key: 'priv-acme', base_url: 'https://coolhand.example' },
+        other: { client_id: 'other', client_name: 'Other', api_key: 'p2', private_key: 'priv-other', base_url: 'https://coolhand.example' },
+      },
+    } as never);
+    await seedCache({ checkedAgoMs: 1, counts: counts({ matching: 5 }) }, REPO, 'https://coolhand.example\nother');
+    await run({ repoAuto: true, clientId: 'other' }, deps());
+    expect(printed[0]).toMatch(/^5 Coolhand optimizations apply/);
+    printed = [];
+    await run({ repoAuto: true }, deps());
+    expect(printed).toEqual([]);
+  });
+
   describe('--hook-output', () => {
     beforeEach(() => seedCache({ checkedAgoMs: 1, counts: counts({ unmapped: 1 }) }));
     const line = '2 Coolhand optimizations apply to this repo (1 high impact), 1 not yet matched to a repo. Run the coolhand-triage skill.';
@@ -263,12 +325,40 @@ describe('inbox (the hook side)', () => {
   describe('silent failures: exit 0, no output, one log line', () => {
     test('not a git repository (no origin remote)', async () => {
       const gitRemote = async () => {
-        throw new Error("--repo-auto could not read 'git remote get-url origin' here.");
+        throw new Error('fatal: not a git repository');
       };
       expect(await run({ repoAuto: true }, deps({ gitRemote }))).toBe(0);
       expect(printed).toEqual([]);
       expect(spawned).toHaveLength(0);
-      expect(await hookLog()).toMatch(/inbox failed: --repo-auto could not read/);
+      expect(await hookLog()).toMatch(/inbox failed: no 'origin' remote here/);
+    });
+
+    test('no stored client and no key in the environment: nothing is spawned', async () => {
+      await saveConfig({ version: 1, default_client_id: null, clients: {} } as never);
+      expect(await run({ repoAuto: true }, deps())).toBe(0);
+      expect(printed).toEqual([]);
+      expect(spawned).toHaveLength(0);
+      expect(await hookLog()).toMatch(/inbox failed: No client selected/);
+    });
+
+    test('COOLHAND_CLIENT_ID names a client that is not stored: the default client is not used instead', async () => {
+      process.env.COOLHAND_CLIENT_ID = 'nope';
+      expect(await run({ repoAuto: true }, deps())).toBe(0);
+      expect(spawned).toHaveLength(0);
+      expect(await hookLog()).toMatch(/COOLHAND_CLIENT_ID names a client that is not stored/);
+    });
+
+    test('the stored client has only a public key', async () => {
+      await storeClient({ private_key: undefined });
+      expect(await run({ repoAuto: true }, deps())).toBe(0);
+      expect(spawned).toHaveLength(0);
+      expect(await hookLog()).toMatch(/No private key configured/);
+    });
+
+    test('a rejection that is not an Error is still only logged', async () => {
+      const gitRemote = (() => Promise.reject(undefined)) as never; // eslint-disable-line prefer-promise-reject-errors
+      expect(await run({ repoAuto: true }, deps({ gitRemote }))).toBe(0);
+      expect(printed).toEqual([]);
     });
 
     test('a remote that is not recognizable', async () => {
@@ -312,6 +402,7 @@ describe('inbox refresh (the background side)', () => {
     expect(init.redirect).toBe('error');
     expect(await readCacheFile()).toEqual({
       checked_at: new Date(NOW).toISOString(),
+      fetched_at: new Date(NOW).toISOString(),
       counts: { matching: 4, high_impact: 2, unmapped: 1, stale_assigned: 1 },
     });
     expect(await hookLog()).toBe('');
@@ -431,11 +522,18 @@ describe('inbox refresh (the background side)', () => {
     });
 
     test('a request that never finishes is cut off by the timeout signal', async () => {
-      const fetchFn = jest.fn().mockImplementation((_url, init: { signal: AbortSignal }) => {
-        expect(init.signal).toBeInstanceOf(AbortSignal);
-        return Promise.reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
-      });
-      await expectFailure(/aborted due to timeout/, fetchFn);
+      const timeout = jest.spyOn(AbortSignal, 'timeout');
+      try {
+        const fetchFn = jest.fn().mockImplementation((_url, init: { signal: AbortSignal }) => {
+          expect(init.signal).toBeInstanceOf(AbortSignal);
+          return Promise.reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+        });
+        await expectFailure(/aborted due to timeout/, fetchFn);
+        expect(timeout).toHaveBeenCalledWith(INBOX_REQUEST_TIMEOUT_MS);
+        expect(INBOX_REQUEST_TIMEOUT_MS).toBeLessThan(10_000); // well under the hook's own limit
+      } finally {
+        timeout.mockRestore();
+      }
     });
 
     test('an unusable --repo', async () => {

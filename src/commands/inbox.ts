@@ -13,6 +13,8 @@ import { gitOriginUrl, stripRemoteCredentials } from './optimization-handoff.js'
 
 /** A cached answer older than this is shown anyway and refreshed in the background. */
 export const INBOX_REFRESH_AFTER_MS = 15 * 60 * 1000;
+/** A cached answer older than this is no longer shown, so a refresh that keeps failing (key revoked, endpoint gone) does not nudge forever. */
+export const INBOX_SHOW_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 /** The background refresh gives up after this long. */
 export const INBOX_REQUEST_TIMEOUT_MS = 5_000;
 
@@ -28,8 +30,9 @@ export interface InboxCounts {
 interface CacheEntry {
   /** When a refresh was last started (or finished): the clock the refresh interval runs on, so an offline machine is not retried on every session start. */
   checked_at: string;
-  /** The last answer the server gave; kept when a later refresh fails. */
+  /** The last answer the server gave and when it gave it; kept when a later refresh fails, until `INBOX_SHOW_FOR_MS`. */
   counts?: InboxCounts;
+  fetched_at?: string;
 }
 
 export interface InboxDeps {
@@ -47,9 +50,10 @@ const PATH = `${SEGMENT}(?:/${SEGMENT})+`;
 const REMOTE_FORMS = [
   new RegExp(`^[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/\\s]*@)?(${HOST})(?::\\d+)?/(${PATH})$`),
   new RegExp(`^(?:[^@\\s/]+@)?(${HOST}):(${PATH})$`),
-  new RegExp(`^([A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+)/(${PATH})$`),
+  new RegExp(`^(${HOST})/(${PATH})$`),
 ];
-const BARE_FORM = new RegExp(`^(${SEGMENT}/${SEGMENT})$`);
+// An owner with a dot is a mistyped host/owner, not a GitHub owner.
+const BARE_FORM = new RegExp(`^([^\\s/:@?#.]+/${SEGMENT})$`);
 
 /**
  * Reduces a git remote to `host/owner/name`, the form the server matches on, so the SSH and HTTPS
@@ -72,6 +76,10 @@ export function normalizeRepoRemote(remote: string): string | undefined {
   return bare ? `github.com/${bare[1].replace(/\.git$/, '')}` : undefined;
 }
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 function isCounts(value: unknown): value is InboxCounts {
   if (typeof value !== 'object' || value === null) {
     return false;
@@ -82,8 +90,9 @@ function isCounts(value: unknown): value is InboxCounts {
   );
 }
 
-function cacheFile(repo: string): string {
-  const hash = createHash('sha256').update(repo).digest('hex').slice(0, 32);
+/** Keyed by the repository and by who is asking, so switching client or server never shows another account's counts. */
+function cacheFile(repo: string, scope: string): string {
+  const hash = createHash('sha256').update(`${scope}\n${repo}`).digest('hex').slice(0, 32);
   return path.join(configDir(), 'cache', 'inbox', `${hash}.json`);
 }
 
@@ -93,7 +102,11 @@ async function readCache(file: string): Promise<CacheEntry | undefined> {
     if (typeof parsed.checked_at !== 'string') {
       return undefined;
     }
-    return { checked_at: parsed.checked_at, ...(isCounts(parsed.counts) ? { counts: parsed.counts } : {}) };
+    const answered = isCounts(parsed.counts) && typeof parsed.fetched_at === 'string';
+    return {
+      checked_at: parsed.checked_at,
+      ...(answered ? { counts: parsed.counts, fetched_at: parsed.fetched_at } : {}),
+    };
   } catch {
     return undefined;
   }
@@ -154,7 +167,14 @@ function spawnRefresh(repo: string, clientId: string | undefined, spawnFn: typeo
 }
 
 async function resolveRepo(opts: InboxOptions, deps: InboxDeps): Promise<string | undefined> {
-  const remote = opts.repo ?? (await (deps.gitRemote ?? gitOriginUrl)());
+  let remote = opts.repo;
+  if (remote === undefined) {
+    try {
+      remote = await (deps.gitRemote ?? gitOriginUrl)();
+    } catch {
+      throw new Error("no 'origin' remote here (not a git repository, or it has no origin)");
+    }
+  }
   const repo = normalizeRepoRemote(remote);
   if (!repo) {
     await logHookEvent('inbox: the git remote is not one this command can match; nothing shown.');
@@ -167,20 +187,27 @@ async function showInbox(opts: InboxOptions, deps: InboxDeps): Promise<void> {
   if (!repo) {
     return;
   }
+  const creds = credentials(opts.clientId, await loadConfig());
   const now = (deps.now ?? Date.now)();
-  const file = cacheFile(repo);
+  const file = cacheFile(repo, creds.scope);
   const entry = await readCache(file);
-  const line = entry?.counts ? inboxLine(entry.counts) : undefined;
-  if (entry?.counts && line) {
-    (deps.write ?? ((text) => process.stdout.write(text)))(render(line, entry.counts, opts.hookOutput ?? 'plain'));
+
+  const fetched = entry?.fetched_at ? Date.parse(entry.fetched_at) : Number.NaN;
+  const shown = entry?.counts && !Number.isNaN(fetched) && now - fetched < INBOX_SHOW_FOR_MS ? entry.counts : undefined;
+  const line = shown ? inboxLine(shown) : undefined;
+  if (shown && line) {
+    (deps.write ?? ((text) => process.stdout.write(text)))(render(line, shown, opts.hookOutput ?? 'plain'));
   }
 
   const checked = entry ? Date.parse(entry.checked_at) : Number.NaN;
   // A checked_at in the future (clock change) must not suppress refreshes indefinitely.
   if (Number.isNaN(checked) || checked > now || now - checked >= INBOX_REFRESH_AFTER_MS) {
-    // Stamped before spawning so session starts that overlap do not each launch a refresh.
-    await writeCache(file, { checked_at: new Date(now).toISOString(), ...(entry?.counts ? { counts: entry.counts } : {}) });
-    spawnRefresh(repo, opts.clientId, deps.spawnFn ?? spawn);
+    // Stamped before spawning so that session starts a moment apart do not each launch a refresh.
+    await writeCache(file, {
+      checked_at: new Date(now).toISOString(),
+      ...(entry?.counts && entry.fetched_at ? { counts: entry.counts, fetched_at: entry.fetched_at } : {}),
+    });
+    spawnRefresh(repo, creds.clientId, deps.spawnFn ?? spawn);
   }
 }
 
@@ -195,29 +222,42 @@ export async function run(opts: InboxOptions, deps: InboxDeps = {}): Promise<num
   try {
     await showInbox(opts, deps);
   } catch (err) {
-    await logHookEvent(`inbox failed: ${(err as Error).message}`);
+    await logHookEvent(`inbox failed: ${errorMessage(err)}`);
   }
   return ExitCode.OK;
 }
 
-function credentials(clientId: string | undefined, cfg: ConfigFile): { key: string; baseUrl: string } {
+interface Credentials {
+  key: string;
+  baseUrl: string;
+  /** The stored client the key belongs to; absent for the `COOLHAND_PRIVATE_KEY` fallback. */
+  clientId?: string;
+  /** Who the cache entry is for. */
+  scope: string;
+}
+
+function credentials(clientId: string | undefined, cfg: ConfigFile): Credentials {
   const client = selectStoredClient(cfg, clientId);
+  const wanted = process.env.COOLHAND_CLIENT_ID;
+  // selectStoredClient ignores an env client that is not stored (right for public reads); a private key must not come from another client.
+  if (clientId === undefined && wanted && client?.client_id !== wanted) {
+    throw new CliError('CLIENT_NOT_FOUND', `COOLHAND_CLIENT_ID names a client that is not stored.`);
+  }
   if (client) {
     if (!client.private_key) {
       throw new CliError('NO_PRIVATE_KEY', "No private key configured. Run 'coolhand login --scope private' first.");
     }
-    return { key: client.private_key, baseUrl: client.base_url };
+    return { key: client.private_key, baseUrl: client.base_url, clientId: client.client_id, scope: `${client.base_url}\n${client.client_id}` };
   }
   // Zero-config fallback, as for the other private-key commands: only with no stored clients at all.
   const envKey = process.env.COOLHAND_PRIVATE_KEY;
   if (envKey && Object.keys(cfg.clients).length === 0) {
-    return { key: envKey, baseUrl: DEFAULT_BASE_URL };
+    return { key: envKey, baseUrl: DEFAULT_BASE_URL, scope: `${DEFAULT_BASE_URL}\nenv` };
   }
   throw new CliError('NOT_CONFIGURED', 'No client selected: run coolhand login --scope private, or pass --client-id.');
 }
 
-async function fetchCounts(repo: string, clientId: string | undefined, fetchFn: typeof fetch): Promise<InboxCounts> {
-  const { key, baseUrl } = credentials(clientId, await loadConfig());
+async function fetchCounts(repo: string, { key, baseUrl }: Credentials, fetchFn: typeof fetch): Promise<InboxCounts> {
   // The same scheme rule coolhand-node enforces on every other call: https, or http only for localhost.
   let origin: URL;
   try {
@@ -253,10 +293,12 @@ export async function refresh(opts: InboxOptions, deps: InboxDeps = {}): Promise
     if (!repo) {
       throw new Error('--repo is required');
     }
-    const counts = await fetchCounts(repo, opts.clientId, deps.fetchFn ?? fetch);
-    await writeCache(cacheFile(repo), { checked_at: new Date((deps.now ?? Date.now)()).toISOString(), counts });
+    const creds = credentials(opts.clientId, await loadConfig());
+    const counts = await fetchCounts(repo, creds, deps.fetchFn ?? fetch);
+    const at = new Date((deps.now ?? Date.now)()).toISOString();
+    await writeCache(cacheFile(repo, creds.scope), { checked_at: at, counts, fetched_at: at });
   } catch (err) {
-    await logHookEvent(`inbox refresh failed: ${(err as Error).message}`);
+    await logHookEvent(`inbox refresh failed: ${errorMessage(err)}`);
   }
   return ExitCode.OK;
 }
