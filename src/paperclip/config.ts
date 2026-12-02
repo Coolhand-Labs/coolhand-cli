@@ -57,6 +57,12 @@ export async function loadPaperclipConfig(): Promise<PaperclipConfig | null> {
   if (parsed?.version !== 1 || missing) {
     throw corrupt(parsed?.version !== 1 ? 'unknown version' : `missing ${missing}`);
   }
+  if (typeof parsed.secret_key !== 'string' || parsed.parent_issue_cadence !== 'weekly') {
+    throw corrupt('unknown secret_key or parent_issue_cadence');
+  }
+  if (!Number.isInteger(parsed.daily_cap) || (parsed.daily_cap as number) < 1) {
+    throw corrupt('daily_cap must be a positive integer');
+  }
   return parsed as PaperclipConfig;
 }
 

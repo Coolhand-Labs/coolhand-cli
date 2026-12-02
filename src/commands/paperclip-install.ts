@@ -564,7 +564,7 @@ async function install(opts: PaperclipInstallOptions, deps: InstallDeps): Promis
   const sameCompany = saved?.company_id === company.id;
   if (saved && !sameCompany) {
     const server = saved.paperclip_url === client.baseUrl ? '' : ` --paperclip-url ${saved.paperclip_url}`;
-    report.warnings.push(`Saved settings pointed at another Paperclip company (${saved.company_id}) and now point at this one; that install is still in place (remove it with --uninstall --company ${saved.company_id}${server}).`);
+    report.warnings.push(`Saved settings pointed at another Paperclip company (${saved.company_id}) and ${opts.dryRun ? 'would now' : 'now'} point at this one; that install is still in place (remove it with --uninstall --company ${saved.company_id}${server}).`);
   }
   const agents = await client.get<AgentRecord[]>(`/api/companies/${company.id}/agents`);
   const lead = pick(agents, opts.leadAgent, 'agent');

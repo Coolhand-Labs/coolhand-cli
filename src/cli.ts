@@ -226,7 +226,7 @@ const COMMANDS: CommandMeta[] = [
     usage: 'coolhand paperclip install --lead-agent AGENT [options]\n  coolhand paperclip install --uninstall [--company ID|NAME] [options]',
     options: [
       { flag: 'install', description: 'Create or update the Coolhand agent, secret, skills and daily routine (safe to re-run)' },
-      { flag: '--lead-agent AGENT', description: 'Agent (id or name) that implements optimizations; it gets the coolhand-triage skill (required)' },
+      { flag: '--lead-agent AGENT', description: 'Agent (id or name) that implements optimizations; it gets the imported skills (required to install)' },
       { flag: '--paperclip-url URL', description: 'Paperclip server (default: http://127.0.0.1:3100). A board key goes in COOLHAND_PAPERCLIP_BOARD_KEY unless the server is local_trusted' },
       { flag: '--company ID|NAME', description: 'Paperclip company (optional when there is only one)' },
       { flag: '--project ID|NAME', description: 'Project for the routine and its issues (default: create "Coolhand optimizations")' },
@@ -940,7 +940,7 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
     }
   }
   if (opts.uninstall) {
-    const installOnly = [['--lead-agent', opts.leadAgent], ['--project', opts.project], ['--daily-cap', opts.dailyCap], ['--skill', opts.skills], ['--webhook', opts.webhook]]
+    const installOnly = [['--lead-agent', opts.leadAgent], ['--client-id', opts.clientId], ['--project', opts.project], ['--daily-cap', opts.dailyCap], ['--skill', opts.skills], ['--webhook', opts.webhook]]
       .filter(([, value]) => value !== undefined)
       .map(([flag]) => flag);
     if (installOnly.length > 0) {

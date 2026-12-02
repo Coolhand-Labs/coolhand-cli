@@ -161,6 +161,7 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
         const changes = { ...body };
         delete changes.replaceAdapterConfig;
         Object.assign(agent, changes);
+        // Assumption, confirmed by hand against Paperclip 2026.1023.0: editing a stuck agent restarts its verification.
         if (agent.stuck) {
           agent.reverify = 0;
           agent.stuck = false;

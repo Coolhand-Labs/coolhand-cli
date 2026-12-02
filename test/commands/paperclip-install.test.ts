@@ -206,6 +206,10 @@ describe('paperclip install', () => {
     });
 
     test('asks to delete a saved settings file that is not usable', async () => {
+      await install();
+      const good = JSON.parse(await fs.readFile(paperclipConfigPath(), 'utf8'));
+      await fs.writeFile(paperclipConfigPath(), JSON.stringify({ ...good, daily_cap: 0 }));
+      await expect(install()).rejects.toThrow(/daily_cap must be a positive integer/);
       await fs.writeFile(paperclipConfigPath(), JSON.stringify({ version: 1 }));
       await expect(install()).rejects.toThrow(/not usable \(missing paperclip_url\).*Delete the file/);
       await fs.writeFile(paperclipConfigPath(), '{nope');

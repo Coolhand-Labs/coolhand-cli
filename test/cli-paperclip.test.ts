@@ -77,7 +77,14 @@ describe('coolhand paperclip install flags', () => {
   });
 
   test('install-only flags are rejected together with --uninstall', async () => {
-    expect(await run(['paperclip', 'install', '--uninstall', '--project', 'X', '--webhook'])).toBe(1);
+    const errors: string[] = [];
+    const spy = jest.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { errors.push(String(chunk)); return true; });
+    try {
+      expect(await run(['paperclip', 'install', '--uninstall', '--project', 'X', '--webhook', '--client-id', 'c1'])).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(errors.join('')).toMatch(/--client-id, --project, --webhook have no effect with --uninstall/);
     expect(runPaperclipInstall).not.toHaveBeenCalled();
   });
 
