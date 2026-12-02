@@ -1,4 +1,5 @@
-import { run, stripRemoteCredentials } from '../../src/commands/triage-optimizations.js';
+import { run } from '../../src/commands/triage-optimizations.js';
+import { stripRemoteCredentials } from '../../src/commands/optimization-repo.js';
 import { CliError } from '../../src/errors.js';
 import { logger } from '../../src/logger.js';
 
@@ -60,7 +61,7 @@ describe('triage-optimizations command', () => {
     await run({ limit: 5, repo: 'git@github.com:acme/app.git', clientId: 'acme' });
     expect(mcpCall).toHaveBeenCalledWith(
       'triage_optimizations',
-      { limit: 5, repo: 'git@github.com:acme/app.git' },
+      { limit: 5, repo: 'git@github.com:acme/app.git', include_unmapped: true },
       { clientId: 'acme' }
     );
   });
@@ -71,7 +72,7 @@ describe('triage-optimizations command', () => {
     expect((execFile as unknown as jest.Mock).mock.calls[0].slice(0, 2)).toEqual(['git', ['remote', 'get-url', 'origin']]);
     expect(mcpCall).toHaveBeenCalledWith(
       'triage_optimizations',
-      { repo: 'https://github.com/acme/app.git' },
+      { repo: 'https://github.com/acme/app.git', include_unmapped: true },
       { clientId: undefined }
     );
   });
@@ -162,5 +163,83 @@ describe('triage-optimizations command', () => {
     expect(code).not.toBe(0);
     expect(spy).toHaveBeenCalledWith({ ok: false, error: 'MCP_ERROR', message: 'Client not found' });
     spy.mockRestore();
+  });
+
+  test('sends no include_unmapped without a repo flag', async () => {
+    await run({ limit: 5 });
+    expect((mcpCall as jest.Mock).mock.calls[0][1]).toEqual({ limit: 5 });
+  });
+
+  describe('repo matching', () => {
+    const matched = {
+      optimizations: [
+        { id: 'opt-1', title: 'Cache the system prompt', impact: 'high_impact', repo_match: 'mapped' },
+        { id: 'opt-2', title: 'Trim retries', repo_match: 'unmapped' },
+      ],
+      total_count: 2,
+      returned: 2,
+    };
+
+    beforeEach(() => {
+      (mcpCall as jest.Mock).mockResolvedValue(matched);
+    });
+
+    test('text output marks unmapped items and leads with a hint on how to map them', async () => {
+      const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      await run({ repo: 'git@github.com:acme/app.git' });
+      const out = spy.mock.calls.map(([msg]) => msg as string);
+      expect(out[0]).toMatch(/not yet matched to a repo.*--repo-auto.*teaches Coolhand which repo/);
+      expect(out).toContain('opt-1  Cache the system prompt  (high_impact)');
+      expect(out).toContain('opt-2  Trim retries  (not yet matched to a repo)');
+      spy.mockRestore();
+    });
+
+    test('text output has no marker or hint when every item is mapped', async () => {
+      (mcpCall as jest.Mock).mockResolvedValue({ optimizations: [matched.optimizations[0]], total_count: 1, returned: 1 });
+      const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      await run({ repo: 'git@github.com:acme/app.git' });
+      const out = spy.mock.calls.map(([msg]) => msg as string).join('\n');
+      expect(out).not.toMatch(/not yet matched/);
+      spy.mockRestore();
+    });
+
+    test('--json keeps repo_match on each item and lists the unmapped ids', async () => {
+      const spy = jest.spyOn(logger, 'json').mockImplementation(() => undefined);
+      await run({ repo: 'git@github.com:acme/app.git', json: true });
+      const payload = spy.mock.calls[0][0] as Record<string, unknown>;
+      expect(payload.result).toBe(matched);
+      expect(payload.unmapped_ids).toEqual(['opt-2']);
+      spy.mockRestore();
+    });
+
+    test('an older server that rejects include_unmapped is retried once without it', async () => {
+      (mcpCall as jest.Mock)
+        .mockRejectedValueOnce(new CliError('MCP_ERROR', 'MCP error: Internal error'))
+        .mockResolvedValueOnce(triage);
+      const code = await run({ repo: 'git@github.com:acme/app.git', clientId: 'acme' });
+      expect(code).toBe(0);
+      expect((mcpCall as jest.Mock).mock.calls).toEqual([
+        ['triage_optimizations', { repo: 'git@github.com:acme/app.git', include_unmapped: true }, { clientId: 'acme' }],
+        ['triage_optimizations', { repo: 'git@github.com:acme/app.git' }, { clientId: 'acme' }],
+      ]);
+    });
+
+    test('other server errors are not retried', async () => {
+      (mcpCall as jest.Mock).mockRejectedValue(new CliError('MCP_ERROR', 'Optimization not found'));
+      const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      const code = await run({ repo: 'git@github.com:acme/app.git' });
+      expect(code).not.toBe(0);
+      expect(mcpCall).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+    });
+
+    test('a failure that persists after the retry is reported', async () => {
+      (mcpCall as jest.Mock).mockRejectedValue(new CliError('MCP_ERROR', 'MCP error: Internal error'));
+      const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      const code = await run({ repo: 'git@github.com:acme/app.git' });
+      expect(code).not.toBe(0);
+      expect(mcpCall).toHaveBeenCalledTimes(2);
+      spy.mockRestore();
+    });
   });
 });

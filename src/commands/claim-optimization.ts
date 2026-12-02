@@ -1,6 +1,6 @@
 import { ExitCode } from '../errors.js';
 import { logger } from '../logger.js';
-import { mcpCall } from './mcp-call.js';
+import { mcpCallWithRepo, resolveRepo } from './optimization-repo.js';
 import { assignmentOf, describeAssignment, optimizationOf, reportError } from './optimization-handoff.js';
 import type { ClaimOptimizationOptions } from '../types.js';
 
@@ -11,14 +11,22 @@ export async function run(opts: ClaimOptimizationOptions): Promise<number> {
       args.work_item_url = opts.workItemUrl;
     }
 
-    const result = await mcpCall('claim_optimization', args, { clientId: opts.clientId });
+    const repo = await resolveRepo(opts);
+    if (repo !== undefined) {
+      args.repo = repo;
+    }
+
+    const result = await mcpCallWithRepo('claim_optimization', args, opts.clientId);
 
     if (opts.json) {
-      logger.json({ ok: true, result });
+      logger.json({ ok: true, result, ...(repo !== undefined && { repo }) });
       return ExitCode.OK;
     }
     const assignment = assignmentOf(optimizationOf(result));
     logger.info(assignment ? `Claimed ${opts.id}: ${describeAssignment(assignment)}.` : `Claimed ${opts.id}.`);
+    if (repo !== undefined) {
+      logger.info(`Repo sent: ${repo}`);
+    }
     logger.info(
       `Claiming again refreshes the timestamp. When the change ships: coolhand complete-optimization ${opts.id} --note "<what changed>" [--pr-url URL]. To turn it down: coolhand close-optimization ${opts.id} --reason-code <code>.`
     );

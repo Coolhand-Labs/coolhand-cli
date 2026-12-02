@@ -7,6 +7,11 @@ jest.mock('../../src/commands/mcp-call.js', () => ({
 }));
 import { mcpCall } from '../../src/commands/mcp-call.js';
 
+jest.mock('child_process', () => ({
+  execFile: jest.fn(),
+}));
+import { execFile } from 'child_process';
+
 const claimed = {
   success: true,
   optimization: {
@@ -79,6 +84,59 @@ describe('claim-optimization command', () => {
     const code = await run({ id: 'opt-1' });
     expect(code).not.toBe(0);
     expect(spy).toHaveBeenCalledWith('Error: Only a proposed optimization can be claimed [MCP_ERROR]');
+    spy.mockRestore();
+  });
+});
+
+describe('claim-optimization repo flags', () => {
+  beforeEach(() => {
+    (mcpCall as jest.Mock).mockReset().mockResolvedValue({ ok: true });
+    (execFile as unknown as jest.Mock).mockReset();
+  });
+
+  test('--repo sends repo with credentials stripped and echoes it in --json', async () => {
+    const spy = jest.spyOn(logger, 'json').mockImplementation(() => undefined);
+    const code = await run({ ...{ id: 'opt-1' }, repo: 'https://user:pw@example.com/acme/app.git', json: true });
+    expect(code).toBe(0);
+    expect(mcpCall).toHaveBeenCalledWith(
+      'claim_optimization',
+      { ...{ id: 'opt-1' }, repo: 'https://example.com/acme/app.git' },
+      { clientId: undefined }
+    );
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ ok: true, repo: 'https://example.com/acme/app.git' }));
+    spy.mockRestore();
+  });
+
+  test('--repo-auto reads the origin remote and sends it', async () => {
+    (execFile as unknown as jest.Mock).mockImplementation((_cmd, _args, _opts, cb) => cb(null, 'git@github.com:acme/app.git\n'));
+    await run({ ...{ id: 'opt-1' }, repoAuto: true });
+    expect((mcpCall as jest.Mock).mock.calls[0][1]).toEqual({ ...{ id: 'opt-1' }, repo: 'git@github.com:acme/app.git' });
+  });
+
+  test('--repo-auto without an origin fails and sends nothing', async () => {
+    (execFile as unknown as jest.Mock).mockImplementation((_cmd, _args, _opts, cb) => cb(new Error('no remote'), ''));
+    const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+    const code = await run({ ...{ id: 'opt-1' }, repoAuto: true });
+    expect(code).not.toBe(0);
+    expect(mcpCall).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  test('sends no repo and no repo key in --json without a flag', async () => {
+    const spy = jest.spyOn(logger, 'json').mockImplementation(() => undefined);
+    await run({ ...{ id: 'opt-1' }, json: true });
+    expect((mcpCall as jest.Mock).mock.calls[0][1]).toEqual({ id: 'opt-1' });
+    expect(spy.mock.calls[0][0]).not.toHaveProperty('repo');
+    spy.mockRestore();
+    expect(execFile).not.toHaveBeenCalled();
+  });
+
+  test('a generic server failure with a repo hints at an older server', async () => {
+    (mcpCall as jest.Mock).mockRejectedValue(new CliError('MCP_ERROR', 'MCP error: Internal error'));
+    const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+    const code = await run({ ...{ id: 'opt-1' }, repo: 'git@github.com:acme/app.git' });
+    expect(code).not.toBe(0);
+    expect(spy.mock.calls.map(([m]) => m as string).join('\n')).toMatch(/predates repository mapping/);
     spy.mockRestore();
   });
 });

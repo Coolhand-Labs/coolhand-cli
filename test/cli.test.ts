@@ -431,6 +431,30 @@ describe('run', () => {
     });
   });
 
+  test.each([
+    ['claim-optimization', runClaimOptimizationCommand, ['opt-1'], { id: 'opt-1' }],
+    ['complete-optimization', runCompleteOptimizationCommand, ['opt-1', '--note', 'n'], { id: 'opt-1', note: 'n' }],
+    ['close-optimization', runCloseOptimizationCommand, ['opt-1', '--reason-code', 'not_relevant'], { id: 'opt-1', reasonCode: 'not_relevant' }],
+  ])('%s dispatches --repo and --repo-auto, and rejects both together', async (command, runner, argv, base) => {
+    await run([command, ...argv, '--repo', 'git@github.com:acme/app.git']);
+    expect(runner).toHaveBeenLastCalledWith({ ...base, repo: 'git@github.com:acme/app.git' });
+    await run([command, ...argv, '--repo-auto', '--json']);
+    expect(runner).toHaveBeenLastCalledWith({ ...base, repoAuto: true, json: true });
+    await run([command, ...argv]);
+    expect(runner).toHaveBeenLastCalledWith(base);
+    (runner as jest.Mock).mockClear();
+    expect(await run([command, ...argv, '--repo', 'x', '--repo-auto'])).toBe(1);
+    expect(await run([command, ...argv, '--repo'])).toBe(1);
+    expect(runner).not.toHaveBeenCalled();
+  });
+
+  test('close-optimization --repo-auto does not swallow the positional note', async () => {
+    await run(['close-optimization', 'opt-1', '--reason-code', 'not_relevant', '--repo-auto', 'wrong', 'stack']);
+    expect(runCloseOptimizationCommand).toHaveBeenCalledWith({
+      id: 'opt-1', reasonCode: 'not_relevant', repoAuto: true, reason: 'wrong stack',
+    });
+  });
+
   test('command help for the triage commands tells agents to review stale assignments first', async () => {
     const { logger } = await import('../src/logger.js');
     for (const command of ['triage-optimizations', 'claim-optimization', 'get-optimization']) {

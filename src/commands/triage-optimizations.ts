@@ -1,7 +1,7 @@
-import { execFile } from 'child_process';
-import { CliError, ExitCode } from '../errors.js';
+import { ExitCode } from '../errors.js';
 import { logger } from '../logger.js';
 import { mcpCall } from './mcp-call.js';
+import { isInternalMcpError, resolveRepo, stripRemoteCredentials } from './optimization-repo.js';
 import {
   STALE_ASSIGNMENT_GUIDANCE,
   assignmentOf,
@@ -11,24 +11,25 @@ import {
 } from './optimization-handoff.js';
 import type { TriageOptimizationsOptions } from '../types.js';
 
-const GIT_TIMEOUT_MS = 5000;
+export { stripRemoteCredentials };
 
-function gitOriginUrl(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile('git', ['remote', 'get-url', 'origin'], { timeout: GIT_TIMEOUT_MS, windowsHide: true }, (err, stdout) => {
-      const url = err ? '' : String(stdout).trim();
-      if (url) {
-        resolve(url);
-      } else {
-        reject(new CliError('INVALID_ARGS', "--repo-auto could not read 'git remote get-url origin' here. Pass --repo <remote> instead."));
-      }
-    });
-  });
-}
+const UNMAPPED_MARKER = '(not yet matched to a repo)';
+const UNMAPPED_HINT =
+  'Some of these are not yet matched to a repo. Claiming, completing or dismissing one from this repo with --repo-auto (or --repo) teaches Coolhand which repo it belongs to.';
 
-/** Drops `user:token@` from a scheme-style remote so a credential embedded in `origin` never leaves the machine. */
-export function stripRemoteCredentials(remote: string): string {
-  return remote.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1');
+// A server that does not know include_unmapped rejects it with a generic "Internal error", so a read-only
+// triage retries once without it and simply lists the mapped items.
+async function callTriage(args: Record<string, unknown>, clientId: string | undefined): Promise<unknown> {
+  try {
+    return await mcpCall('triage_optimizations', args, { clientId });
+  } catch (err) {
+    if (args.include_unmapped === undefined || !isInternalMcpError(err)) {
+      throw err;
+    }
+    const withoutUnmapped = { ...args };
+    delete withoutUnmapped.include_unmapped;
+    return mcpCall('triage_optimizations', withoutUnmapped, { clientId });
+  }
 }
 
 function itemLines(item: Record<string, unknown>): string[] {
@@ -39,6 +40,9 @@ function itemLines(item: Record<string, unknown>): string[] {
   if (assignment) {
     lines.push(`    ${describeAssignment(assignment)}`);
   }
+  if (item.repo_match === 'unmapped') {
+    lines[0] += `  ${UNMAPPED_MARKER}`;
+  }
   return lines;
 }
 
@@ -48,24 +52,29 @@ export async function run(opts: TriageOptimizationsOptions): Promise<number> {
     if (opts.limit !== undefined) {
       args.limit = opts.limit;
     }
-    const repo = opts.repoAuto ? await gitOriginUrl() : opts.repo;
+    const repo = await resolveRepo(opts);
     if (repo !== undefined) {
-      args.repo = stripRemoteCredentials(repo);
+      args.repo = repo;
+      args.include_unmapped = true;
     }
 
-    const result = await mcpCall('triage_optimizations', args, { clientId: opts.clientId });
+    const result = await callTriage(args, opts.clientId);
     const items = Array.isArray((result as { optimizations?: unknown })?.optimizations)
       ? ((result as { optimizations: Array<Record<string, unknown>> }).optimizations)
       : [];
     const staleIds = items.filter((item) => isStale(item) && typeof item.id === 'string').map((item) => item.id as string);
+    const unmappedIds = items.filter((item) => item.repo_match === 'unmapped' && typeof item.id === 'string').map((item) => item.id as string);
 
     if (opts.json) {
-      logger.json({ ok: true, result, stale_ids: staleIds, guidance: STALE_ASSIGNMENT_GUIDANCE });
+      logger.json({ ok: true, result, stale_ids: staleIds, unmapped_ids: unmappedIds, guidance: STALE_ASSIGNMENT_GUIDANCE });
       return ExitCode.OK;
     }
 
     if (staleIds.length > 0) {
       logger.info(`${staleIds.length} stale ${staleIds.length === 1 ? 'assignment' : 'assignments'}. ${STALE_ASSIGNMENT_GUIDANCE}\n`);
+    }
+    if (unmappedIds.length > 0) {
+      logger.info(`${UNMAPPED_HINT}\n`);
     }
     if (items.length === 0) {
       logger.info('No optimizations to triage.');
