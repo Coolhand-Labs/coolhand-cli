@@ -44,7 +44,8 @@ export interface InboxDeps {
   write?: (text: string) => void;
 }
 
-const HOST = '[A-Za-z0-9][A-Za-z0-9.-]*';
+// A host needs a dot (or is localhost), so an SSH config alias is not a remote.
+const HOST = '(?:[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+|localhost)';
 const SEGMENT = '[^\\s/:@?#]+';
 const PATH = `${SEGMENT}(?:/${SEGMENT})+`;
 const REMOTE_FORMS = [
@@ -55,13 +56,7 @@ const REMOTE_FORMS = [
 // An owner with a dot is a mistyped host/owner, not a GitHub owner.
 const BARE_FORM = new RegExp(`^([^\\s/:@?#.]+/${SEGMENT})$`);
 
-/**
- * Reduces a git remote to `host/owner/name`, the form the server matches on, so the SSH and HTTPS
- * clones of one repository share a cache entry and nothing but the repository's name leaves the
- * machine (no credentials, port or scheme). Mirrors the server's own normalization; `undefined`
- * for anything that is not a recognizable remote.
- */
-export function normalizeRepoRemote(remote: string): string | undefined {
+function parseRepoRemote(remote: string): string | undefined {
   const text = stripRemoteCredentials(remote.trim()).replace(/\/+$/, '');
   if (!text || text.length > 255) {
     return undefined;
@@ -74,6 +69,18 @@ export function normalizeRepoRemote(remote: string): string | undefined {
   }
   const bare = BARE_FORM.exec(text);
   return bare ? `github.com/${bare[1].replace(/\.git$/, '')}` : undefined;
+}
+
+/**
+ * Reduces a git remote to `host/owner/name`, the form the server matches on, so the SSH and HTTPS
+ * clones of one repository share a cache entry and nothing but the repository's name leaves the
+ * machine (no credentials, port or scheme). Follows the server's `RepoRemoteNormalizer`, including
+ * its rule that a key is only valid when normalizing it again gives the same key (the server answers
+ * 422 otherwise); `undefined` for anything that is not a recognizable remote.
+ */
+export function normalizeRepoRemote(remote: string): string | undefined {
+  const key = parseRepoRemote(remote);
+  return key !== undefined && parseRepoRemote(key) === key ? key : undefined;
 }
 
 function errorMessage(err: unknown): string {

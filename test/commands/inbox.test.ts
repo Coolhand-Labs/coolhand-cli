@@ -108,16 +108,17 @@ describe('normalizeRepoRemote', () => {
     ['github.com/acme/api', 'github.com/acme/api'],
     ['acme/api', 'github.com/acme/api'],
     ['git@gitlab.example.com:group/sub/api.git', 'gitlab.example.com/group/sub/api'],
-    ['git@github-work:acme/api.git', 'github-work/acme/api'], // an SSH config alias has no dot
     ['http://localhost:3000/acme/api', 'localhost/acme/api'],
-    ['a/b/c', 'a/b/c'],
+    ['https://git.corp.example:8443/team/app.git', 'git.corp.example/team/app'],
+    ['acme/api.git', 'github.com/acme/api'],
+    ['https://github.com/acme/api.github.io', 'github.com/acme/api.github.io'],
   ])('%s', (remote, expected) => {
     expect(normalizeRepoRemote(remote)).toBe(expected);
     // The background process normalizes what the foreground handed it, so it must be stable.
     expect(normalizeRepoRemote(expected)).toBe(expected);
   });
 
-  test.each(['', '   ', 'nope', 'acme.io/api', '/Users/someone/code/api', 'https://github.com', `acme/${'x'.repeat(300)}`])('rejects %p', (remote) => {
+  test.each(['', '   ', 'nope', 'acme.io/api', 'git@github-work:acme/api.git', 'git@gh:o/n', 'a/b/c', 'group/sub/project', 'github.com/owner', 'git@github.com:o/n.git.git', 'https://github.com/acme/api.git.git', '/Users/someone/code/api', 'https://github.com', `acme/${'x'.repeat(300)}`])('rejects %p', (remote) => {
     expect(normalizeRepoRemote(remote)).toBeUndefined();
   });
 });

@@ -191,6 +191,14 @@ maybe('inbox, as the built binary run once per session start', () => {
     expect(await cacheFiles()).toEqual([]);
   });
 
+  it('through the regular CLI (after a leading global flag) parses the arguments that follow the command', async () => {
+    const r = await runBinary(['--json', 'inbox', '--hook-output', 'xml'], env());
+    expect(silent(r)).toEqual({ code: 0, stdout: '', stderr: '' });
+    const log = await logged();
+    expect(log).toMatch(/inbox: --hook-output must be one of/);
+    expect(log).not.toMatch(/does not take inbox/);
+  });
+
   it('prints help for a person, through the regular CLI', async () => {
     for (const args of [['inbox', '--help'], ['help', 'inbox']]) {
       const r = await runBinary(args, env());

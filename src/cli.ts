@@ -2272,9 +2272,9 @@ export async function run(argv: string[]): Promise<number> {
         return await runCaptureTurn(captureOpts);
       }
       case 'inbox':
-        return await runInboxCommand(argv2.slice(1), globalClientId);
+        return await runInboxCommand(argv2.slice(argv2.indexOf('inbox') + 1), globalClientId);
       case '__inbox-refresh':
-        return await runInboxRefreshCommand(argv2.slice(1), globalClientId);
+        return await runInboxRefreshCommand(argv2.slice(argv2.indexOf('__inbox-refresh') + 1), globalClientId);
       case 'search-feedback':
         return await runSearchFeedback(searchFeedbackOptions(parsed));
       case 'link-feedback':
