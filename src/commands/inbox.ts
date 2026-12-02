@@ -134,8 +134,9 @@ export function inboxLine(counts: InboxCounts): string | undefined {
     if (counts.unmapped < 1) {
       return undefined;
     }
-    const only = counts.unmapped === 1 ? "1 Coolhand optimization isn't" : `${counts.unmapped} Coolhand optimizations aren't`;
-    return `${only} matched to a repo yet. Run the coolhand-triage skill to review them.`;
+    const [subject, pronoun] =
+      counts.unmapped === 1 ? ["1 Coolhand optimization isn't", 'it'] : [`${counts.unmapped} Coolhand optimizations aren't`, 'them'];
+    return `${subject} matched to a repo yet. Run the coolhand-triage skill to review ${pronoun}.`;
   }
   const details: string[] = [];
   if (counts.high_impact > 0) {

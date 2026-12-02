@@ -134,7 +134,7 @@ describe('inboxLine', () => {
       "4 Coolhand optimizations aren't matched to a repo yet. Run the coolhand-triage skill to review them."
     );
     expect(inboxLine(counts({ matching: 0, high_impact: 1, unmapped: 1, stale_assigned: 1 }))).toBe(
-      "1 Coolhand optimization isn't matched to a repo yet. Run the coolhand-triage skill to review them."
+      "1 Coolhand optimization isn't matched to a repo yet. Run the coolhand-triage skill to review it."
     );
   });
 
