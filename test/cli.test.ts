@@ -448,6 +448,11 @@ describe('run', () => {
     expect(runner).not.toHaveBeenCalled();
   });
 
+  test('triage-optimizations rejects a bare --repo', async () => {
+    expect(await run(['triage-optimizations', '--repo'])).toBe(1);
+    expect(runTriageOptimizationsCommand).not.toHaveBeenCalled();
+  });
+
   test('close-optimization --repo-auto does not swallow the positional note', async () => {
     await run(['close-optimization', 'opt-1', '--reason-code', 'not_relevant', '--repo-auto', 'wrong', 'stack']);
     expect(runCloseOptimizationCommand).toHaveBeenCalledWith({

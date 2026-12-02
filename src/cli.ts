@@ -253,7 +253,7 @@ const COMMANDS: CommandMeta[] = [
     options: [
       { flag: '--reason-code CODE', description: `Why it is dismissed (required): ${REASON_CODES.join(', ')}` },
       { flag: '--repo REMOTE', description: `Your git remote URL (SSH or HTTPS). ${REPO_FLAG_HELP}` },
-      { flag: '--repo-auto', description: "Use the current directory's 'git remote get-url origin' as --repo" },
+      { flag: '--repo-auto', description: "Use the current directory's 'git remote get-url origin' as --repo (cannot be combined with --repo)" },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],

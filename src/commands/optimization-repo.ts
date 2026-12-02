@@ -36,9 +36,9 @@ export async function resolveRepo(opts: RepoOptions): Promise<string | undefined
   return repo === undefined ? undefined : stripRemoteCredentials(repo);
 }
 
-/** True for the generic failure a server that does not know an argument returns (the server reports `Internal error` only). */
+/** True for the generic JSON-RPC failure a server that does not know an argument returns (it reports `Internal error` only). */
 export function isInternalMcpError(err: unknown): boolean {
-  return err instanceof CliError && err.code === 'MCP_ERROR' && /internal error/i.test(err.message);
+  return err instanceof CliError && err.code === 'MCP_ERROR' && /^MCP error: Internal error$/.test(err.message);
 }
 
 /** Calls an optimization tool that was given a `repo`, hinting at an older server when the call fails generically. */

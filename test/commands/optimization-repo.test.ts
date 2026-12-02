@@ -57,6 +57,11 @@ describe('optimization repo helpers', () => {
     expect(mcpCall).toHaveBeenCalledTimes(1);
   });
 
+  test('mcpCallWithRepo does not blame an older server for an error that only mentions an internal error', async () => {
+    (mcpCall as jest.Mock).mockRejectedValue(new CliError('MCP_ERROR', 'An internal error occurred'));
+    await expect(mcpCallWithRepo('claim_optimization', { id: 'o', repo: 'r' }, undefined)).rejects.toThrow(/^An internal error occurred$/);
+  });
+
   test('mcpCallWithRepo leaves other errors, and errors without a repo, alone', async () => {
     (mcpCall as jest.Mock).mockRejectedValue(new CliError('MCP_ERROR', 'Optimization not found'));
     await expect(mcpCallWithRepo('claim_optimization', { id: 'o', repo: 'r' }, undefined)).rejects.toThrow(/^Optimization not found$/);

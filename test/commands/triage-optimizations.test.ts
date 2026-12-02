@@ -224,6 +224,40 @@ describe('triage-optimizations command', () => {
       ]);
     });
 
+    test('after the retry the output says unmapped items could not be listed, and --json flags it', async () => {
+      (mcpCall as jest.Mock)
+        .mockRejectedValueOnce(new CliError('MCP_ERROR', 'MCP error: Internal error'))
+        .mockResolvedValueOnce(triage)
+        .mockRejectedValueOnce(new CliError('MCP_ERROR', 'MCP error: Internal error'))
+        .mockResolvedValueOnce(triage);
+      const info = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      await run({ repo: 'git@github.com:acme/app.git' });
+      expect(info.mock.calls.map(([m]) => m as string).join('\n')).toMatch(/cannot list optimizations that are not yet matched/);
+      info.mockRestore();
+      const json = jest.spyOn(logger, 'json').mockImplementation(() => undefined);
+      await run({ repo: 'git@github.com:acme/app.git', json: true });
+      expect(json.mock.calls[0][0]).toEqual(expect.objectContaining({ unmapped_supported: false, unmapped_ids: [] }));
+      json.mockRestore();
+    });
+
+    test('a tool-level error that merely mentions an internal error is not retried', async () => {
+      (mcpCall as jest.Mock).mockRejectedValue(new CliError('MCP_ERROR', 'An internal error occurred'));
+      const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      await run({ repo: 'git@github.com:acme/app.git' });
+      expect(mcpCall).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+    });
+
+    test('without a repo flag --json has an empty unmapped_ids and no unmapped_supported', async () => {
+      (mcpCall as jest.Mock).mockResolvedValue(triage);
+      const spy = jest.spyOn(logger, 'json').mockImplementation(() => undefined);
+      await run({ json: true });
+      const payload = spy.mock.calls[0][0] as Record<string, unknown>;
+      expect(payload.unmapped_ids).toEqual([]);
+      expect(payload).not.toHaveProperty('unmapped_supported');
+      spy.mockRestore();
+    });
+
     test('other server errors are not retried', async () => {
       (mcpCall as jest.Mock).mockRejectedValue(new CliError('MCP_ERROR', 'Optimization not found'));
       const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);

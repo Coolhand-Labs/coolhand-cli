@@ -1,7 +1,7 @@
 import { ExitCode } from '../errors.js';
 import { logger } from '../logger.js';
 import { mcpCall } from './mcp-call.js';
-import { isInternalMcpError, resolveRepo, stripRemoteCredentials } from './optimization-repo.js';
+import { isInternalMcpError, resolveRepo } from './optimization-repo.js';
 import {
   STALE_ASSIGNMENT_GUIDANCE,
   assignmentOf,
@@ -11,24 +11,28 @@ import {
 } from './optimization-handoff.js';
 import type { TriageOptimizationsOptions } from '../types.js';
 
-export { stripRemoteCredentials };
-
 const UNMAPPED_MARKER = '(not yet matched to a repo)';
 const UNMAPPED_HINT =
   'Some of these are not yet matched to a repo. Claiming, completing or dismissing one from this repo with --repo-auto (or --repo) teaches Coolhand which repo it belongs to.';
 
+const UNMAPPED_UNSUPPORTED =
+  'This Coolhand server cannot list optimizations that are not yet matched to a repo, so only matched ones are shown.';
+
 // A server that does not know include_unmapped rejects it with a generic "Internal error", so a read-only
 // triage retries once without it and simply lists the mapped items.
-async function callTriage(args: Record<string, unknown>, clientId: string | undefined): Promise<unknown> {
+async function callTriage(
+  args: Record<string, unknown>,
+  clientId: string | undefined
+): Promise<{ result: unknown; unmappedUnsupported: boolean }> {
   try {
-    return await mcpCall('triage_optimizations', args, { clientId });
+    return { result: await mcpCall('triage_optimizations', args, { clientId }), unmappedUnsupported: false };
   } catch (err) {
     if (args.include_unmapped === undefined || !isInternalMcpError(err)) {
       throw err;
     }
     const withoutUnmapped = { ...args };
     delete withoutUnmapped.include_unmapped;
-    return mcpCall('triage_optimizations', withoutUnmapped, { clientId });
+    return { result: await mcpCall('triage_optimizations', withoutUnmapped, { clientId }), unmappedUnsupported: true };
   }
 }
 
@@ -58,7 +62,7 @@ export async function run(opts: TriageOptimizationsOptions): Promise<number> {
       args.include_unmapped = true;
     }
 
-    const result = await callTriage(args, opts.clientId);
+    const { result, unmappedUnsupported } = await callTriage(args, opts.clientId);
     const items = Array.isArray((result as { optimizations?: unknown })?.optimizations)
       ? ((result as { optimizations: Array<Record<string, unknown>> }).optimizations)
       : [];
@@ -66,12 +70,15 @@ export async function run(opts: TriageOptimizationsOptions): Promise<number> {
     const unmappedIds = items.filter((item) => item.repo_match === 'unmapped' && typeof item.id === 'string').map((item) => item.id as string);
 
     if (opts.json) {
-      logger.json({ ok: true, result, stale_ids: staleIds, unmapped_ids: unmappedIds, guidance: STALE_ASSIGNMENT_GUIDANCE });
+      logger.json({ ok: true, result, stale_ids: staleIds, unmapped_ids: unmappedIds, ...(unmappedUnsupported && { unmapped_supported: false }), guidance: STALE_ASSIGNMENT_GUIDANCE });
       return ExitCode.OK;
     }
 
     if (staleIds.length > 0) {
       logger.info(`${staleIds.length} stale ${staleIds.length === 1 ? 'assignment' : 'assignments'}. ${STALE_ASSIGNMENT_GUIDANCE}\n`);
+    }
+    if (unmappedUnsupported) {
+      logger.info(`${UNMAPPED_UNSUPPORTED}\n`);
     }
     if (unmappedIds.length > 0) {
       logger.info(`${UNMAPPED_HINT}\n`);

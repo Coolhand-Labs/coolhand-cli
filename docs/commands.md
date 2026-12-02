@@ -582,14 +582,15 @@ With `--repo` or `--repo-auto`, an item the server has not matched to any repo y
 `(not yet matched to a repo)`, and a line at the top says that claiming, completing or dismissing it from
 this repo (with `--repo-auto` or `--repo`) teaches Coolhand which repo it belongs to. A server that
 predates `include_unmapped` rejects it with a generic error; triage then retries once without it and lists
-only the matched items.
+only the matched items, with a line saying so.
 
-`--json` prints `{ "ok": true, "result": {...}, "stale_ids": [...], "guidance": "..." }`. `result` is the
+`--json` prints `{ "ok": true, "result": {...}, "stale_ids": [...], "unmapped_ids": [...], "guidance": "..." }`. `result` is the
 server's response (`optimizations`, `total_count`, `returned`, `filters_applied`; each optimization has
 its `agent_instructions` brief, cut at 4,000 characters with `truncated: true`, and an `assignment` when
 assigned). `stale_ids` lists the ids whose assignment is stale (empty when none) and `guidance` always
 carries the stale-assignment instructions. With a repo flag each optimization also carries
-`repo_match` (`"mapped"` or `"unmapped"`), and `unmapped_ids` lists the unmapped ones.
+`repo_match` (`"mapped"` or `"unmapped"`); `unmapped_ids` lists the unmapped ones (empty without a repo flag).
+When the server did not accept `include_unmapped`, `"unmapped_supported": false` is added.
 
 ### claim-optimization
 
