@@ -998,6 +998,9 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
 const HEARTBEAT_FLAGS = new Set(['client-id', 'json', 'dry-run', 'allow-untested-version', 'help', 'h']);
 
 function paperclipHeartbeatOptions(parsed: ParsedArgs): PaperclipHeartbeatOptions {
+  if (parsed.positional.length > 1) {
+    throw new CliError('INVALID_ARGS', `paperclip heartbeat takes no arguments (got "${parsed.positional.slice(1).join(' ')}").`);
+  }
   const unknown = Object.keys(parsed.flags).filter((flag) => !HEARTBEAT_FLAGS.has(flag));
   if (unknown.length > 0) {
     throw new CliError('INVALID_ARGS', `paperclip heartbeat does not take ${unknown.map((f) => `--${f}`).join(', ')}. It reads its settings from the install and from the Paperclip run environment.`);

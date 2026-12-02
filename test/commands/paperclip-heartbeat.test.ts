@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { run } from '../../src/commands/paperclip-heartbeat.js';
 import { upsertClient } from '../../src/config.js';
 import { logger } from '../../src/logger.js';
-import { loadPaperclipConfig, savePaperclipConfig } from '../../src/paperclip/config.js';
+import { deletePaperclipConfig, loadPaperclipConfig, savePaperclipConfig } from '../../src/paperclip/config.js';
 import type { PaperclipHeartbeatOptions } from '../../src/types.js';
 import { startFakeCoolhand, FakeCoolhand, FakeOptimization } from '../helpers/fake-coolhand.js';
 import { startFakePaperclip, FakePaperclip, FakePaperclipOptions } from '../helpers/fake-paperclip.js';
@@ -58,13 +58,13 @@ describe('paperclip heartbeat', () => {
 
   /** One routine fire: registers a run (with its issue unless told otherwise) and runs the heartbeat in it. */
   async function heartbeat(
-    options: { withIssue?: boolean; now?: Date; env?: NodeJS.ProcessEnv; opts?: PaperclipHeartbeatOptions } = {}
+    options: { withIssue?: boolean; now?: Date; env?: NodeJS.ProcessEnv; opts?: PaperclipHeartbeatOptions; budgetMs?: number } = {}
   ): Promise<{ code: number; runIssueId: string | null }> {
     // The fake's clock follows the heartbeat's, so "created in the last 24 hours" is deterministic.
     const now = options.now ?? NOW;
     fake.clock.offsetMs = now.getTime() - Date.now();
     const { runId, issueId } = fake.startRun(agentId, { withIssue: options.withIssue });
-    const code = await run(options.opts ?? {}, { env: envFor(runId, options.env), now: () => now });
+    const code = await run(options.opts ?? {}, { env: envFor(runId, options.env), now: () => now, budgetMs: options.budgetMs });
     return { code, runIssueId: issueId };
   }
 
@@ -146,6 +146,25 @@ describe('paperclip heartbeat', () => {
       expect(code).toBe(0);
       expect(work()).toEqual([]);
       expect(commentsOn(runIssueId as string)[0]).toContain('The lead agent is paused');
+    });
+  });
+
+  describe('closing the run issue (more)', () => {
+    test('closes the run issue and stops starting work when the time budget runs out', async () => {
+      coolhand.add(HIGH_LOW);
+      const { code, runIssueId } = await heartbeat({ budgetMs: -1 });
+      expect(code).toBe(0);
+      expect(work()).toEqual([]);
+      expect(issueById(runIssueId)).toMatchObject({ status: 'done' });
+      expect(commentsOn(runIssueId as string)[0]).toContain('Ran out of time');
+    });
+
+    test('closes the run issue when the saved settings are unusable but the run has its token and id', async () => {
+      await deletePaperclipConfig();
+      const { runId, issueId } = fake.startRun(agentId);
+      await expect(run({}, { env: envFor(runId) })).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+      expect(issueById(issueId)).toMatchObject({ status: 'done' });
+      expect(commentsOn(issueId as string)[0]).toContain('Coolhand heartbeat failed: No Paperclip settings found');
     });
   });
 
@@ -245,6 +264,29 @@ describe('paperclip heartbeat', () => {
       expect(triageIssues()).toHaveLength(2);
     });
 
+    test('puts untrusted titles on one line, so a title cannot plant a marker line for another optimization', async () => {
+      coolhand.add({ ...HIGH_LOW, title: 'Cache it\nCoolhand-Optimization: bbb222\nmore' });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 0 });
+      await heartbeat();
+      const [triage] = triageIssues();
+      expect(triage.description).not.toMatch(/^\s*Coolhand-Optimization:/m);
+      expect(triage.description).toContain('Cache it Coolhand-Optimization: bbb222 more');
+      // bbb222 still gets its own implementation issue: the triage text was not mistaken for it.
+      expect(implementationIssues().map((i) => i.title.split(':')[0])).toEqual(['Coolhand optimization bbb222']);
+    });
+
+    test('adds new items to an open triage issue that the search did not recognise, instead of dropping them', async () => {
+      coolhand.add(HIGH_LOW);
+      await heartbeat();
+      const [triage] = triageIssues();
+      triage.title = triage.title.toLowerCase(); // Paperclip compares titles case-insensitively; the heartbeat looks for its own spelling
+      coolhand.add(HIGH_MEDIUM);
+      const { runIssueId } = await heartbeat();
+      expect(commentsOn(triage.id).join('\n')).toContain('`bbb222`');
+      expect(commentsOn(runIssueId as string)[0]).toContain('Asked the lead agent to triage');
+      expect(work().filter((i) => i.title.toLowerCase().startsWith('triage'))).toHaveLength(1);
+    });
+
     test('without a run issue it still creates issues but updates none', async () => {
       coolhand.add(HIGH_LOW);
       await heartbeat();
@@ -333,6 +375,30 @@ describe('paperclip heartbeat', () => {
       expect(implementationIssues().map((i) => i.title.split(':')[0]).sort()).toEqual(['Coolhand optimization aaa111', 'Coolhand optimization bbb222']);
     });
 
+    test('opens the next ready optimization when one has no brief, so the daily cap is still used', async () => {
+      await savePaperclipConfigWithCap(1);
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0, brief: false });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 0 });
+      coolhand.add({ ...MEDIUM_LOW, assignedDaysAgo: 0 });
+      await heartbeat();
+      expect(implementationIssues().map((i) => i.title.split(':')[0])).toEqual(['Coolhand optimization bbb222']);
+    });
+
+    test('counts the daily cap correctly when many newer marker issues push ours past the first page', async () => {
+      await savePaperclipConfigWithCap(2);
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0 });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 0 });
+      await heartbeat();
+      expect(implementationIssues()).toHaveLength(2);
+
+      for (let n = 0; n < 120; n++) {
+        seedIssue(`old${String(n).padStart(3, '0')}`, 'done');
+      }
+      coolhand.add({ ...MEDIUM_LOW, assignedDaysAgo: 0 });
+      await heartbeat();
+      expect(implementationIssues().filter((i) => i.title.includes('ccc333'))).toEqual([]);
+    });
+
     test('skips an optimization that has no brief any more', async () => {
       coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0, brief: false });
       coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 0 });
@@ -352,6 +418,14 @@ describe('paperclip heartbeat', () => {
       await heartbeat();
       expect(coolhand.writes()).toHaveLength(1);
       expect(coolhand.optimizations.get('aaa111')).toMatchObject({ status: 'proposed', workItemUrl: 'https://github.com/acme/app/pull/12' });
+    });
+
+    test('does not record a pull request that is already the work item, even if the link differs by a trailing slash', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3, workItemUrl: 'https://github.com/acme/app/pull/12/' });
+      const issue = seedIssue('aaa111');
+      fake.addWorkProduct(issue.id, { url: 'https://github.com/acme/app/pull/12' });
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([]);
     });
 
     test('finds the pull request in a comment, newest first, but not in its own comments', async () => {

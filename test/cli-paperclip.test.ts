@@ -123,6 +123,11 @@ describe('coolhand paperclip heartbeat flags', () => {
     expect(runPaperclipHeartbeat).not.toHaveBeenCalled();
   });
 
+  test('takes no positional arguments', async () => {
+    expect(await run(['paperclip', 'heartbeat', 'now'])).toBe(1);
+    expect(runPaperclipHeartbeat).not.toHaveBeenCalled();
+  });
+
   test('--client-id needs a value', async () => {
     expect(await run(['paperclip', 'heartbeat', '--client-id'])).toBe(1);
     expect(runPaperclipHeartbeat).not.toHaveBeenCalled();

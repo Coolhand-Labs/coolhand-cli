@@ -62,13 +62,13 @@ The webhook is fired with `POST <url>` and `Authorization: Bearer <secret>`. Pap
 
 Each run:
 
-1. **Version gate and run issue.** It checks the Paperclip version (the same gate as `install`), then finds the issue the routine fired for with `GET /api/heartbeat-runs/{PAPERCLIP_RUN_ID}`. **However the run ends, it closes that issue with a comment** (`done`, with a one-line summary, or the failure message). Paperclip otherwise starts the command again and open run issues pile up. A failure also exits non-zero, which shows on the run. An on-demand run has no issue: the heartbeat then creates issues but posts no comments and updates no issue.
+1. **Version gate and run issue.** It checks the Paperclip version (the same gate as `install`), then finds the issue the routine fired for with `GET /api/heartbeat-runs/{PAPERCLIP_RUN_ID}`. **However the run ends, it closes that issue with a comment** (`done`, with a one-line summary, or the failure message), including when the version check, the saved settings or Coolhand fail, as long as the run still has its token, id and server URL. Paperclip otherwise starts the command again and open run issues pile up. A failure also exits non-zero, which shows on the run. To stay clear of the agent's 10 minute timeout, the heartbeat stops starting new work after about 7.5 minutes, says so in the run comment, and leaves the rest to the next heartbeat. An on-demand run has no issue: the heartbeat then creates issues but posts no comments and updates no issue.
 2. **Pull.** It lists up to 50 proposed optimizations (`triage_optimizations`, highest impact and lowest complexity first). `repo` is not used. When more than 50 are proposed, the rest wait: they are neither reconciled nor opened until earlier ones are resolved.
 3. **Reconcile** (below), then **create work**, then **stale reminders**.
 
 ### Which Paperclip issue belongs to which optimization
 
-The description of an implementation issue is the optimization's `agent_instructions`, which ends with the line `Coolhand-Optimization: <id>`. The heartbeat finds the issue for an optimization by searching Paperclip for that line (`?q=`, then checking for the exact line), so closed issues are found too, and so are issues a person wrote by hand. Nothing is stored on either side. The `idempotencyKey` (`coolhand-optimization:<id>`) is only a short-term guard against two runs racing, because Paperclip forgets keys after 7 days. The id is also in the issue title (`Coolhand optimization <id>: <title>`), because Paperclip treats an open issue with the same title and parent as a duplicate for 48 hours.
+The description of an implementation issue is the optimization's `agent_instructions`, which ends with the line `Coolhand-Optimization: <id>`. The heartbeat finds the issue for an optimization by searching Paperclip for that line (`?q=`, then checking for the exact line), so closed issues are found too, and so are issues a person wrote by hand. Nothing is stored on either side. If several issues carry the same line (a copied sub-issue, say), the open one is used, else the most recently updated done one. Titles and assignee names from Coolhand are put on a single line in issue text, so they cannot add a marker line of their own. The `idempotencyKey` (`coolhand-optimization:<id>`) is only a short-term guard against two runs racing, because Paperclip forgets keys after 7 days. The id is also in the issue title (`Coolhand optimization <id>: <title>`), because Paperclip treats an open issue with the same title and parent as a duplicate for 48 hours.
 
 ### Creating issues
 
@@ -83,7 +83,7 @@ For each optimization that has an issue, so the skill's own reports are never du
 
 | Paperclip issue | Coolhand |
 |---|---|
-| Open, with a pull request URL (a `pull_request` work product, else the newest comment with a pull request link; the heartbeat's own comments are ignored) that is not already the work item | `claim-optimization --work-item-url <PR>` (the assignment is refreshed, which counts as progress) |
+| Open, with a pull request URL (a `pull_request` work product, else the newest comment with a pull request link, whoever wrote it and whatever it is about; the heartbeat's own comments are ignored) that is not already the work item | `claim-optimization --work-item-url <PR>`. The claim is made with the Coolhand key, so it also records that key's holder as the assignee, and refreshes the assignment time, which counts as progress |
 | `done`, with a pull request URL, unless the work product says the pull request was closed unmerged | `complete-optimization --pr-url <PR> --note ...` |
 | `done`, with no pull request | nothing; it becomes a stale reminder in a week |
 | `cancelled` | `close-optimization --reason-code other` with a note naming the issue |
@@ -93,9 +93,9 @@ Paperclip does not say whether a pull request was merged unless something update
 
 ### Limits and concurrency
 
-- **20 writes per run.** Paperclip allows 20 cross-issue writes per run (comments, updates; closing the run issue is exempt). Creating an issue was not counted in the tested version, but the heartbeat counts every write except closing the run issue, so creations use the budget too. Order: parent, triage, implementation issues, then stale reminders. When the budget is used up (or Paperclip answers 429) it stops, says so in the run comment, and the next heartbeat continues from what exists, since everything above is found by search rather than remembered. A daily cap above 19 therefore takes more than one run.
+- **20 writes per run.** Paperclip allows 20 cross-issue writes per run (comments, updates; closing the run issue is exempt). Creating an issue was not counted in the tested version, but the heartbeat counts every write except closing the run issue, so creations use the budget too. Order: parent, triage, implementation issues, then stale reminders. When the budget is used up (or Paperclip answers 429) it stops, says so in the run comment, and the next heartbeat continues from what exists, since everything above is found by search rather than remembered. A daily cap above 19 therefore takes more than one run, and since the cap covers the last 24 hours, a daily routine opens at most 19 a day.
 - **Paused lead agent.** Paperclip refuses to assign work to a paused agent (409). The heartbeat reports it in the run comment (exit code 0) and tries again next time, so resume the agent in Paperclip.
-- **Safe to run twice.** The routine coalesces runs while one is live, and the heartbeat is also idempotent on its own: it finds what exists by search, and creates parent, triage and implementation issues with an `idempotencyKey`, so a concurrent run adds nothing.
+- **Safe to run twice.** The routine coalesces runs while one is live, and the heartbeat is also idempotent on its own: it finds what exists by search, and creates parent, triage and implementation issues with an `idempotencyKey`, so a concurrent run creates no second issue. Comments are not deduplicated, so two overlapping runs may post the same triage or stale comment twice.
 - **Dry run.** `--dry-run` lists every write it would make, to Paperclip and to Coolhand, and leaves the run issue open.
 
 ### Credentials
