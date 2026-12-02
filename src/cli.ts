@@ -235,7 +235,7 @@ const COMMANDS: CommandMeta[] = [
     oneLiner: 'Report that you implemented an optimization',
     usage: 'coolhand complete-optimization <id> --note TEXT [--pr-url URL] [options]',
     options: [
-      { flag: '--note TEXT', description: 'What was changed and where (required)' },
+      { flag: '--note TEXT', description: 'What was changed and where (required, max 5,000 characters)' },
       { flag: '--pr-url URL', description: 'http(s) URL of the pull request with the change' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },

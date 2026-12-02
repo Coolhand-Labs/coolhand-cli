@@ -28,7 +28,7 @@ function gitOriginUrl(): Promise<string> {
 
 /** Drops `user:token@` from a scheme-style remote so a credential embedded in `origin` never leaves the machine. */
 export function stripRemoteCredentials(remote: string): string {
-  return remote.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, '$1');
+  return remote.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1');
 }
 
 function itemLines(item: Record<string, unknown>): string[] {
@@ -57,7 +57,7 @@ export async function run(opts: TriageOptimizationsOptions): Promise<number> {
     const items = Array.isArray((result as { optimizations?: unknown })?.optimizations)
       ? ((result as { optimizations: Array<Record<string, unknown>> }).optimizations)
       : [];
-    const staleIds = items.filter(isStale).map((item) => String(item.id));
+    const staleIds = items.filter((item) => isStale(item) && typeof item.id === 'string').map((item) => item.id as string);
 
     if (opts.json) {
       logger.json({ ok: true, result, stale_ids: staleIds, guidance: STALE_ASSIGNMENT_GUIDANCE });

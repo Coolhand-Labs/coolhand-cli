@@ -615,7 +615,7 @@ description so the pull request can be traced back to the optimization.
 
 | Flag | Description |
 |------|-------------|
-| `--note TEXT` | What was changed and where (required; use `--note=TEXT` if it starts with a dash) |
+| `--note TEXT` | What was changed and where (required, max 5,000 characters; use `--note=TEXT` if it starts with a dash) |
 | `--pr-url URL` | http(s) URL of the pull request with the change; kept as the work item link |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |

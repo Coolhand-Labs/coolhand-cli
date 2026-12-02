@@ -88,6 +88,7 @@ describe('triage-optimizations command', () => {
 
   test('stripRemoteCredentials only rewrites scheme-style remotes', () => {
     expect(stripRemoteCredentials('ssh://git@github.com/acme/app.git')).toBe('ssh://github.com/acme/app.git');
+    expect(stripRemoteCredentials('https://user:p@ss@github.com/acme/app.git')).toBe('https://github.com/acme/app.git');
     expect(stripRemoteCredentials('git@github.com:acme/app.git')).toBe('git@github.com:acme/app.git');
     expect(stripRemoteCredentials('https://github.com/acme/app.git')).toBe('https://github.com/acme/app.git');
   });
