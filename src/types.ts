@@ -261,6 +261,16 @@ export interface TriageOptimizationsOptions {
   clientId?: string;
 }
 
+export type InboxHookOutput = 'claude' | 'plain' | 'json';
+
+export interface InboxOptions {
+  /** The repository's git remote, in any form. Without it (or `repoAuto`) the current directory's `origin` is used. */
+  repo?: string;
+  repoAuto?: boolean;
+  hookOutput?: InboxHookOutput;
+  clientId?: string;
+}
+
 export interface ClaimOptimizationOptions {
   id: string;
   workItemUrl?: string;

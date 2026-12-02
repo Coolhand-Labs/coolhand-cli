@@ -121,6 +121,22 @@ The git email is personal data. Pass `--anonymous` to keep it off the wire: it w
 - A session left idle for more than 30 days can lose its progress file (it is pruned when another session starts), so if it is continued, turn numbering restarts at 1. `metadata.turn_id` still differs per turn.
 - Progress per session lives in `~/.coolhand/capture-turns/` (files untouched for 30 days are removed whenever a new session starts). A hook that fires twice for one turn sends it once in the normal case (see the duplicates note above); two genuinely identical turns are told apart by Claude's request id.
 
+## Optimization inbox at session start
+
+`coolhand inbox` is the other hook this CLI ships: a `SessionStart` hook that tells the agent how many open Coolhand optimizations apply to the repository it was opened in. It is not capture (nothing is sent about the session); it reads. Unlike `capture-turn` it uses the client's **private** key from your stored login (or `COOLHAND_PRIVATE_KEY`), and it prints, because the point is to put a line in the agent's context.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "coolhand inbox --repo-auto --hook-output claude" }] }
+    ]
+  }
+}
+```
+
+With `--hook-output claude` stdout is the `SessionStart` hook JSON or nothing. The same rules as `capture-turn` apply: always exit 0, nothing on stderr, failures in `~/.coolhand/capture-turns/hook.log`. It also never blocks the session start: the answer comes from a local cache and a detached background process refreshes it (see [`inbox`](./commands.md#inbox) for the cache, the 15 minute refresh and the output line), so the first session in a repository shows nothing and later ones show the line.
+
 ## VS Code Copilot
 
 `coolhand capture-turn --agent copilot --skill PATTERN` captures a skill's turns from VS Code GitHub Copilot (agent mode) the same way, with one big difference: **a Copilot skill cannot carry a hook.** A `hooks:` block in `SKILL.md` frontmatter is ignored (tested: the hook never ran). The hook has to be in a hook file that Copilot reads, and that file runs after every chat message, in every chat, so `capture-turn` decides what to send.

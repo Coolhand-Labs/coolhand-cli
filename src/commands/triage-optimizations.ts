@@ -1,35 +1,16 @@
-import { execFile } from 'child_process';
-import { CliError, ExitCode } from '../errors.js';
+import { ExitCode } from '../errors.js';
 import { logger } from '../logger.js';
 import { mcpCall } from './mcp-call.js';
 import {
   STALE_ASSIGNMENT_GUIDANCE,
   assignmentOf,
   describeAssignment,
+  gitOriginUrl,
   isStale,
   reportError,
+  stripRemoteCredentials,
 } from './optimization-handoff.js';
 import type { TriageOptimizationsOptions } from '../types.js';
-
-const GIT_TIMEOUT_MS = 5000;
-
-function gitOriginUrl(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile('git', ['remote', 'get-url', 'origin'], { timeout: GIT_TIMEOUT_MS, windowsHide: true }, (err, stdout) => {
-      const url = err ? '' : String(stdout).trim();
-      if (url) {
-        resolve(url);
-      } else {
-        reject(new CliError('INVALID_ARGS', "--repo-auto could not read 'git remote get-url origin' here. Pass --repo <remote> instead."));
-      }
-    });
-  });
-}
-
-/** Drops `user:token@` from a scheme-style remote so a credential embedded in `origin` never leaves the machine. */
-export function stripRemoteCredentials(remote: string): string {
-  return remote.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1');
-}
 
 function itemLines(item: Record<string, unknown>): string[] {
   const parts = [item.id, item.title].filter((v) => typeof v === 'string');

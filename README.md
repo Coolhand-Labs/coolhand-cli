@@ -104,6 +104,7 @@ coolhand close-optimization opt-123 --reason-code not_relevant "We no longer use
 | `coolhand claim-optimization` | Assign an optimization to yourself (metadata only; never conflicts) |
 | `coolhand complete-optimization` | Report that you implemented an optimization |
 | `coolhand close-optimization` | Dismiss an optimization with a reason code |
+| `coolhand inbox` | Session-start hook: one line on the optimizations that apply to this repository, from a local cache |
 | `coolhand search-feedback` | Search and filter feedback records |
 | `coolhand get-feedback` | Fetch a single feedback record by ID |
 | `coolhand link-feedback` | Link feedback records to an optimization in bulk |

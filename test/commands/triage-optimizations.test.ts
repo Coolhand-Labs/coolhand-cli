@@ -1,4 +1,5 @@
-import { run, stripRemoteCredentials } from '../../src/commands/triage-optimizations.js';
+import { run } from '../../src/commands/triage-optimizations.js';
+import { stripRemoteCredentials } from '../../src/commands/optimization-handoff.js';
 import { CliError } from '../../src/errors.js';
 import { logger } from '../../src/logger.js';
 

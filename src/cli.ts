@@ -18,6 +18,7 @@ import { run as runAutoUpdate, maybeAutoUpdate } from './auto-update/index.js';
 import { run as runUpdateOptimization } from './commands/update-optimization.js';
 import { run as runWildcard } from './commands/wildcard.js';
 import { run as runCaptureTurn } from './commands/capture-turn.js';
+import { INBOX_REFRESH_AFTER_MS, runInboxCommand, runInboxRefreshCommand } from './commands/inbox.js';
 import { isCaptureDisabled } from './hooks/disabled.js';
 import { logHookEvent } from './hooks/hook-log.js';
 import { HOOK_AGENTS, type HookAgent } from './hooks/types.js';
@@ -294,6 +295,18 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--no-declare', description: "Don't declare a workload for the skill (by default the skill, or the one a --skill pattern matched, gets one workload)" },
       { flag: '--anonymous', description: 'Anonymous machine id instead of the git email or COOLHAND_CAPTURE_USER; also omits the working directory' },
     ],
+  },
+  {
+    name: 'inbox',
+    oneLiner: 'Session-start hook: one line on the optimizations that apply to this repository, read from a local cache',
+    usage: 'coolhand inbox [--repo REMOTE | --repo-auto] [--hook-output claude|plain|json] [options]',
+    options: [
+      { flag: '--repo REMOTE', description: 'The repository git remote (SSH or HTTPS). Only the normalized host/owner/name is cached and sent' },
+      { flag: '--repo-auto', description: "Use the current directory's 'git remote get-url origin' (the default)" },
+      { flag: '--hook-output claude|plain|json', description: "claude: the SessionStart hook JSON that adds the line as context; plain: the line (default); json: the counts and the line" },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+    ],
+    notes: `Never waits on the network: it prints from the cache and refreshes it in a background process when it is older than ${INBOX_REFRESH_AFTER_MS / 60_000} minutes. Prints nothing, and exits 0, when no optimization applies or on any failure (no key, offline, not a git repository); failures are logged to ~/.coolhand/capture-turns/hook.log. Needs a private key.`,
   },
   {
     name: 'search-feedback',
@@ -2085,11 +2098,11 @@ function captureTurnOptions(parsed: ParsedArgs): CaptureTurnOptions {
 
 // Commands that must never trigger the failed-flush reminder: the flush itself, and
 // login (which runs its own pending-flush prompt).
-const NO_FLUSH_REMINDER = new Set(['__flush-pending', '__auto-update', 'login', 'help', 'version', 'capture-turn']);
+const NO_FLUSH_REMINDER = new Set(['__flush-pending', '__auto-update', 'login', 'help', 'version', 'capture-turn', 'inbox', '__inbox-refresh']);
 
 // Commands that run unattended (agent hooks, background workers) and must stay silent, so they
 // never print the first-run skills note.
-const NO_FIRST_RUN_NOTICE = new Set(['__flush-pending', '__auto-update', 'capture-turn']);
+const NO_FIRST_RUN_NOTICE = new Set(['__flush-pending', '__auto-update', 'capture-turn', 'inbox', '__inbox-refresh']);
 
 /**
  * Option B retry: if a previous background flush failed, remind the user on their next
@@ -2258,6 +2271,10 @@ export async function run(argv: string[]): Promise<number> {
         }
         return await runCaptureTurn(captureOpts);
       }
+      case 'inbox':
+        return await runInboxCommand(argv2.slice(1), globalClientId);
+      case '__inbox-refresh':
+        return await runInboxRefreshCommand(argv2.slice(1), globalClientId);
       case 'search-feedback':
         return await runSearchFeedback(searchFeedbackOptions(parsed));
       case 'link-feedback':
