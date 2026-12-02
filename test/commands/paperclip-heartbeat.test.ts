@@ -505,6 +505,34 @@ describe('paperclip heartbeat', () => {
       expect(coolhand.writes().map((w) => w.tool)).toEqual(['claim_optimization', 'complete_optimization']);
     });
 
+    test('also finds the pull request in a comment when the claim refreshed the assignment time after the issue closed', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 2, workItemUrl: 'https://github.com/acme/app/pull/12' });
+      coolhand.optimizations.get('aaa111')!.assignedAt = NOW.getTime() + 60_000;
+      const issue = seedIssue('aaa111', 'done', { completedAt: NOW.toISOString() });
+      fake.addComment(issue.id, 'Opened https://github.com/acme/app/pull/12', { userId: 'u' });
+      await heartbeat();
+      expect(coolhand.writes().map((w) => w.tool)).toEqual(['complete_optimization']);
+    });
+
+    test('a cancelled issue closed before the assignment does not dismiss it, even when it holds the linked pull request', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 2, workItemUrl: 'https://github.com/acme/app/pull/12' });
+      coolhand.optimizations.get('aaa111')!.assignedAt = NOW.getTime() + 60_000;
+      const issue = seedIssue('aaa111', 'cancelled', { cancelledAt: NOW.toISOString() });
+      fake.addWorkProduct(issue.id, { url: 'https://github.com/acme/app/pull/12' });
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([]);
+    });
+
+    test('a failed lookup leaves that optimization alone, so no second issue is opened, and the others carry on', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0 });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 0 });
+      fake.behavior.failGetUrl = 'aaa111';
+      const { code, runIssueId } = await heartbeat();
+      expect(code).toBe(0);
+      expect(implementationIssues().map((i) => i.title.split(':')[0])).toEqual(['Coolhand optimization bbb222']);
+      expect(commentsOn(runIssueId as string)[0]).toContain('Could not look up the issue for optimization aaa111');
+    });
+
     test('still completes when the issue was closed just before the claim refreshed the assignment time', async () => {
       coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 2, workItemUrl: 'https://github.com/acme/app/pull/12' });
       coolhand.optimizations.get('aaa111')!.assignedAt = NOW.getTime() + 60_000; // the claim landed after the issue was closed

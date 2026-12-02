@@ -25,7 +25,7 @@ export interface FakePaperclipOptions {
 export interface FakePaperclip {
   url: string;
   /** Flip while a test runs, e.g. `behavior.failVerify = false` after the user fixed the command. */
-  behavior: { failVerify: boolean; badCommand?: string };
+  behavior: { failVerify: boolean; badCommand?: string; /** Any GET whose URL contains this answers 500. */ failGetUrl?: string };
   companyId: string;
   leadId: string;
   state: {
@@ -386,7 +386,9 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
       calls.push({ method: req.method ?? 'GET', path, body, authorization });
       let status: number;
       let payload: unknown;
-      if (options.requireToken && path !== '/api/health' && authorization !== `Bearer ${options.requireToken}`) {
+      if (req.method === 'GET' && behavior.failGetUrl && (req.url ?? '').includes(behavior.failGetUrl)) {
+        [status, payload] = [500, { error: 'Internal server error' }];
+      } else if (options.requireToken && path !== '/api/health' && authorization !== `Bearer ${options.requireToken}`) {
         [status, payload] = [403, { error: 'Board access required' }];
       } else {
         [status, payload] = await handle(req.method ?? 'GET', path, body, url.searchParams, caller);
@@ -435,6 +437,12 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
       const issue = state.issues.find((i) => i.id === issueId);
       if (issue) {
         issue.status = status;
+        // As on the real server: the closing time is its own field, and later comments move only updatedAt.
+        if (status === 'done') {
+          issue.completedAt = stamp();
+        } else if (status === 'cancelled') {
+          issue.cancelledAt = stamp();
+        }
         touch(issue);
       }
     },

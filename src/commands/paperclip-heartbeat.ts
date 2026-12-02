@@ -93,6 +93,8 @@ interface Entry {
   id: string;
   item: Optimization;
   issue?: Issue;
+  /** The search for its issue failed, so whether it has one is unknown: it is left alone this run rather than risk a second issue. */
+  unknown?: boolean;
   /** Completed or dismissed in this run: nothing more to do for it. */
   resolved?: boolean;
   /** Progress was just recorded, so the assignment is fresh and needs no stale reminder. */
@@ -332,26 +334,29 @@ async function closedForCurrentAssignment(ctx: Context, issue: Issue, item: Opti
   if (Number.isFinite(closedAt) && Number.isFinite(assignedAt) && closedAt >= assignedAt) {
     return true;
   }
-  // Recording a pull request as the work item refreshes the assignment time, which can fall after the issue was closed
+  // Recording a pull request as the work item refreshes the assignment time, which can fall after a done issue was closed
   // (a race between two steps, or two clocks): the issue still holds that pull request, so it is the same work.
   const link = str(assignmentOf(item)?.work_item_url);
-  if (!link) {
+  if (!link || issue.status !== 'done') {
     return false;
   }
-  const products = asList<WorkProduct>(await ctx.client.get(`/api/issues/${issue.id}/work-products`));
-  return products.some((p) => p.type === 'pull_request' && sameUrl(str(p.url), link));
+  return sameUrl((await collectEvidence(ctx, issue)).prUrl, link);
 }
 
 /** The issue carrying this optimization's marker line; an open one wins over a done or cancelled one. */
 async function findIssue(ctx: Context, item: Optimization, id: string): Promise<Issue | undefined> {
-  const matches: Issue[] = [];
-  for (const issue of (await searchIssues(ctx, `${MARKER} ${id}`)).filter((i) => hasMarker(i.description, id))) {
-    if (isOpen(issue) || (await closedForCurrentAssignment(ctx, issue, item))) {
-      matches.push(issue);
+  const matches = (await searchIssues(ctx, `${MARKER} ${id}`)).filter((i) => hasMarker(i.description, id));
+  const open = matches.find(isOpen);
+  if (open) {
+    return open;
+  }
+  const closed: Issue[] = [];
+  for (const issue of matches) {
+    if (await closedForCurrentAssignment(ctx, issue, item)) {
+      closed.push(issue);
     }
   }
-  const rank = (i: Issue): number => (isOpen(i) ? 0 : i.status === 'done' ? 1 : 2);
-  return [...matches].sort((a, b) => rank(a) - rank(b))[0];
+  return closed.find((i) => i.status === 'done') ?? closed[0];
 }
 
 interface Evidence {
@@ -674,9 +679,14 @@ async function sync(ctx: Context): Promise<void> {
     for (const item of items) {
       ensureTime(ctx);
       const id = item.id as string;
-      entries.push({ id, item, issue: await findIssue(ctx, item, id) });
+      try {
+        entries.push({ id, item, issue: await findIssue(ctx, item, id) });
+      } catch (err) {
+        ctx.summary.warnings.push(`Could not look up the issue for optimization ${id}: ${scrub(ctx, (err as Error).message)}`);
+        entries.push({ id, item, unknown: true });
+      }
     }
-    for (const entry of entries) {
+    for (const entry of entries.filter((e) => !e.unknown)) {
       ensureTime(ctx);
       try {
         await reconcile(ctx, entry);
@@ -685,8 +695,9 @@ async function sync(ctx: Context): Promise<void> {
         ctx.summary.warnings.push(`Could not reconcile optimization ${entry.id}: ${scrub(ctx, (err as Error).message)}`);
       }
     }
-    await createWork(ctx, entries);
-    await remindAboutStale(ctx, entries);
+    const known = entries.filter((e) => !e.unknown);
+    await createWork(ctx, known);
+    await remindAboutStale(ctx, known);
   } catch (err) {
     // Time ran out between steps: what was done stands, and the next heartbeat finds the rest by search.
     if (!(err instanceof StopWork)) {
