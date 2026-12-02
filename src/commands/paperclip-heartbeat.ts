@@ -326,15 +326,30 @@ const assignedAtOf = (item: Optimization): string | undefined => str((assignment
  * assignment began. An optimization that was dismissed and reopened has had its assignment cleared,
  * so the old issue must not dismiss it again, and a new assignment starts a new round of work.
  */
-function closedForCurrentAssignment(issue: Issue, item: Optimization): boolean {
+async function closedForCurrentAssignment(ctx: Context, issue: Issue, item: Optimization): Promise<boolean> {
   const closedAt = Date.parse((issue.status === 'cancelled' ? issue.cancelledAt : issue.completedAt) ?? issue.updatedAt ?? '');
   const assignedAt = Date.parse(assignedAtOf(item) ?? '');
-  return Number.isFinite(closedAt) && Number.isFinite(assignedAt) && closedAt >= assignedAt;
+  if (Number.isFinite(closedAt) && Number.isFinite(assignedAt) && closedAt >= assignedAt) {
+    return true;
+  }
+  // Recording a pull request as the work item refreshes the assignment time, which can fall after the issue was closed
+  // (a race between two steps, or two clocks): the issue still holds that pull request, so it is the same work.
+  const link = str(assignmentOf(item)?.work_item_url);
+  if (!link) {
+    return false;
+  }
+  const products = asList<WorkProduct>(await ctx.client.get(`/api/issues/${issue.id}/work-products`));
+  return products.some((p) => p.type === 'pull_request' && sameUrl(str(p.url), link));
 }
 
 /** The issue carrying this optimization's marker line; an open one wins over a done or cancelled one. */
 async function findIssue(ctx: Context, item: Optimization, id: string): Promise<Issue | undefined> {
-  const matches = (await searchIssues(ctx, `${MARKER} ${id}`)).filter((i) => hasMarker(i.description, id) && (isOpen(i) || closedForCurrentAssignment(i, item)));
+  const matches: Issue[] = [];
+  for (const issue of (await searchIssues(ctx, `${MARKER} ${id}`)).filter((i) => hasMarker(i.description, id))) {
+    if (isOpen(issue) || (await closedForCurrentAssignment(ctx, issue, item))) {
+      matches.push(issue);
+    }
+  }
   const rank = (i: Issue): number => (isOpen(i) ? 0 : i.status === 'done' ? 1 : 2);
   return [...matches].sort((a, b) => rank(a) - rank(b))[0];
 }
@@ -631,7 +646,7 @@ async function remindAboutStale(ctx: Context, entries: Entry[]): Promise<void> {
     ensureTime(ctx);
     const issueId = entry.issue.id;
     const assignment = assignmentOf(entry.item);
-    const body = `${STALE_PREFIX}: optimization \`${entry.id}\` is ${assignment ? describeAssignment(assignment) : 'assigned'} and still unresolved. Review it with the coolhand-triage skill: check whether the work is real (an open pull request or work item), then take it over with \`coolhand claim-optimization ${entry.id}\`, finish it with \`coolhand complete-optimization ${entry.id}\`, or dismiss it with \`coolhand close-optimization ${entry.id} --reason-code <code>\`.`;
+    const body = `${STALE_PREFIX}: optimization \`${entry.id}\` is ${assignment ? oneLine(describeAssignment(assignment)) : 'assigned'} and still unresolved. Review it with the coolhand-triage skill: check whether the work is real (an open pull request or work item), then take it over with \`coolhand claim-optimization ${entry.id}\`, finish it with \`coolhand complete-optimization ${entry.id}\`, or dismiss it with \`coolhand close-optimization ${entry.id} --reason-code <code>\`.`;
     try {
       await paperclipWrite(ctx, () => ctx.client.post(`/api/issues/${issueId}/comments`, { body }));
       ctx.summary.stale_reviews += 1;

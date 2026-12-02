@@ -45,12 +45,13 @@ export async function startFakeCoolhand(key: string): Promise<FakeCoolhand> {
 
   const view = (o: Obj, withBrief: boolean): Obj => {
     const out: Obj = { id: o.id, title: o.title, status: o.status, impact: o.impact, complexity: o.complexity };
-    if (o.assignedDaysAgo !== undefined && o.status === 'proposed') {
+    if (o.assignedAt !== undefined && o.status === 'proposed') {
+      const daysAgo = Math.max(0, Math.floor((Date.now() + clock.offsetMs - o.assignedAt) / 86_400_000));
       out.assignment = {
         assigned_to: { name: 'Lead Agent', type: 'user' },
-        assigned_at: new Date(Date.now() + clock.offsetMs - o.assignedDaysAgo * 86_400_000).toISOString(),
-        days_ago: o.assignedDaysAgo,
-        stale: o.assignedDaysAgo >= STALE_AFTER_DAYS,
+        assigned_at: new Date(o.assignedAt).toISOString(),
+        days_ago: daysAgo,
+        stale: daysAgo >= STALE_AFTER_DAYS,
         ...(o.workItemUrl ? { work_item_url: o.workItemUrl } : {}),
       };
     }
@@ -84,7 +85,7 @@ export async function startFakeCoolhand(key: string): Promise<FakeCoolhand> {
         if (!target || target.status !== 'proposed') {
           return { error: 'Optimization is not open for work' };
         }
-        target.assignedDaysAgo = 0;
+        target.assignedAt = Date.now() + clock.offsetMs;
         if (args.work_item_url) {
           target.workItemUrl = args.work_item_url;
         }
@@ -144,7 +145,11 @@ export async function startFakeCoolhand(key: string): Promise<FakeCoolhand> {
     failTool,
     clock,
     add: (opt) => {
-      const stored = { status: 'proposed', ...opt };
+      // The assignment time is fixed when it is made (as the real server's is), so it does not move with the clock.
+      const stored: Obj = { status: 'proposed', ...opt };
+      if (opt.assignedDaysAgo !== undefined) {
+        stored.assignedAt = Date.now() + clock.offsetMs - opt.assignedDaysAgo * 86_400_000;
+      }
       optimizations.set(opt.id, stored);
       return stored;
     },

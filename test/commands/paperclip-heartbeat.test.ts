@@ -88,10 +88,13 @@ describe('paperclip heartbeat', () => {
     agentId = randomUUID();
     coolhand = await startFakeCoolhand(COOLHAND_KEY);
     output = [];
+    // Both fakes start on the heartbeat's clock, so assignment and issue times compare as they would in real life.
+    coolhand.clock.offsetMs = NOW.getTime() - Date.now();
     jest.spyOn(logger, 'info').mockImplementation((m) => { output.push(m); });
     jest.spyOn(logger, 'warn').mockImplementation((m) => { output.push(m); });
     jest.spyOn(logger, 'json').mockImplementation((p) => { output.push(JSON.stringify(p)); });
     await start();
+    fake.clock.offsetMs = coolhand.clock.offsetMs;
   });
 
   afterEach(async () => {
@@ -485,6 +488,27 @@ describe('paperclip heartbeat', () => {
       fake.addComment(issue.id, 'self https://github.com/acme/app/pull/3', { agentId });
       await heartbeat();
       expect(coolhand.writes()[0].args).toEqual({ id: 'aaa111', work_item_url: 'https://github.com/acme/app/pull/2' });
+    });
+
+    test('a pull request claimed in one run and merged later completes the optimization in the next', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 2 });
+      const issue = seedIssue('aaa111');
+      fake.addWorkProduct(issue.id, { url: 'https://github.com/acme/app/pull/12' });
+      await heartbeat();
+      expect(coolhand.writes().map((w) => w.tool)).toEqual(['claim_optimization']);
+
+      fake.setIssueStatus(issue.id, 'done');
+      await heartbeat({ now: new Date(NOW.getTime() + 3600_000) });
+      expect(coolhand.writes().map((w) => w.tool)).toEqual(['claim_optimization', 'complete_optimization']);
+    });
+
+    test('still completes when the issue was closed just before the claim refreshed the assignment time', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 2, workItemUrl: 'https://github.com/acme/app/pull/12' });
+      coolhand.optimizations.get('aaa111')!.assignedAt = NOW.getTime() + 60_000; // the claim landed after the issue was closed
+      const issue = seedIssue('aaa111', 'done', { completedAt: NOW.toISOString() });
+      fake.addWorkProduct(issue.id, { url: 'https://github.com/acme/app/pull/12' });
+      await heartbeat();
+      expect(coolhand.writes().map((w) => w.tool)).toEqual(['complete_optimization']);
     });
 
     test('a done issue with a pull request completes the optimization with that link', async () => {
