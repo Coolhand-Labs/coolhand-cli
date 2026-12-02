@@ -1,4 +1,4 @@
-import { run } from '../../src/commands/triage-optimizations.js';
+import { run, stripRemoteCredentials } from '../../src/commands/triage-optimizations.js';
 import { CliError } from '../../src/errors.js';
 import { logger } from '../../src/logger.js';
 
@@ -74,6 +74,22 @@ describe('triage-optimizations command', () => {
       { repo: 'https://github.com/acme/app.git' },
       { clientId: undefined }
     );
+  });
+
+  test('credentials embedded in the remote are never sent to the server', async () => {
+    mockOrigin({ stdout: 'https://x-access-token:secret@github.com/acme/app.git\n' });
+    await run({ repoAuto: true });
+    await run({ repo: 'https://user:pw@example.com/acme/app.git' });
+    expect((mcpCall as jest.Mock).mock.calls.map((c) => (c[1] as { repo: string }).repo)).toEqual([
+      'https://github.com/acme/app.git',
+      'https://example.com/acme/app.git',
+    ]);
+  });
+
+  test('stripRemoteCredentials only rewrites scheme-style remotes', () => {
+    expect(stripRemoteCredentials('ssh://git@github.com/acme/app.git')).toBe('ssh://github.com/acme/app.git');
+    expect(stripRemoteCredentials('git@github.com:acme/app.git')).toBe('git@github.com:acme/app.git');
+    expect(stripRemoteCredentials('https://github.com/acme/app.git')).toBe('https://github.com/acme/app.git');
   });
 
   test('--repo-auto fails with a clear error (and no server call) outside a git repo with an origin', async () => {

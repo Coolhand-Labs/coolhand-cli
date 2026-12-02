@@ -26,6 +26,11 @@ function gitOriginUrl(): Promise<string> {
   });
 }
 
+/** Drops `user:token@` from a scheme-style remote so a credential embedded in `origin` never leaves the machine. */
+export function stripRemoteCredentials(remote: string): string {
+  return remote.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, '$1');
+}
+
 function itemLines(item: Record<string, unknown>): string[] {
   const parts = [item.id, item.title].filter((v) => typeof v === 'string');
   const rating = [item.impact, item.complexity].filter((v) => typeof v === 'string').join(', ');
@@ -45,7 +50,7 @@ export async function run(opts: TriageOptimizationsOptions): Promise<number> {
     }
     const repo = opts.repoAuto ? await gitOriginUrl() : opts.repo;
     if (repo !== undefined) {
-      args.repo = repo;
+      args.repo = stripRemoteCredentials(repo);
     }
 
     const result = await mcpCall('triage_optimizations', args, { clientId: opts.clientId });

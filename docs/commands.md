@@ -568,7 +568,7 @@ with each item's assignment. Read-only.
 
 | Flag | Description |
 |------|-------------|
-| `--repo REMOTE` | Your git remote URL (SSH or HTTPS), sent to the server as `repo`. The server only filters by it once repository mapping is available; before that it is ignored |
+| `--repo REMOTE` | Your git remote URL (SSH or HTTPS), sent to the server as `repo` (with any `user:token@` credentials removed). The server only filters by it once repository mapping is available; before that it is ignored |
 | `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo` |
 | `--limit N` | How many to list (default: 10, max: 50) |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
