@@ -47,7 +47,7 @@ export async function loadPaperclipConfig(): Promise<PaperclipConfig | null> {
   try {
     return JSON.parse(raw) as PaperclipConfig;
   } catch (err) {
-    throw new CliError('CONFIG_READ_FAILED', `Paperclip config at ${filePath} is not valid JSON: ${(err as Error).message}`);
+    throw new CliError('CONFIG_READ_FAILED', `Paperclip config at ${filePath} is not valid JSON (${(err as Error).message}). Delete the file and run the command again.`);
   }
 }
 

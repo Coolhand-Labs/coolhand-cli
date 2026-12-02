@@ -62,7 +62,7 @@ The webhook is fired with `POST <url>` and `Authorization: Bearer <secret>`. Pap
 coolhand paperclip install --uninstall [--company ID|NAME] [--dry-run]
 ```
 
-Removes the routine's triggers, archives the routine (Paperclip has no routine delete), terminates and deletes the Coolhand agent, deletes the secret, and removes `paperclip.json`. Issues, the project and imported skills are left alone. If issues still reference the agent, Paperclip refuses to delete it: it stays terminated and inert, and a later install creates a fresh agent.
+Removes the routine's triggers, archives the routine (Paperclip has no routine delete), terminates and deletes the Coolhand agent, deletes the secret, and removes `paperclip.json` (when it belongs to the install being removed). Issues, the project and imported skills are left alone. If issues still reference the agent, Paperclip refuses to delete it: it stays terminated and inert, and a later install creates a fresh agent.
 
 ## Version support
 

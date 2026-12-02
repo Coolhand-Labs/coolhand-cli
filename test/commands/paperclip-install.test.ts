@@ -224,9 +224,39 @@ describe('paperclip install', () => {
       expect(fake.writes()).toEqual([]);
     });
 
-    test('rejects the Coolhand agent as the lead', async () => {
+    test('rejects the Coolhand agent as the lead, even after it was renamed', async () => {
       await install();
       await expect(install({ leadAgent: 'Coolhand' })).rejects.toThrow(/not the "Coolhand" agent itself/);
+      coolhandAgents()[0].name = 'Optimization Sync';
+      await expect(install({ leadAgent: 'Optimization Sync' })).rejects.toThrow(/not the "Coolhand" agent itself/);
+    });
+
+    test('a lead that happens to be called coolhand-something is fine, and a renamed agent is not renamed back by a drift fix', async () => {
+      fake.state.agents.push({ id: 'l2', name: 'coolhand', status: 'idle', adapterType: 'claude_local', adapterConfig: {} });
+      await install({ leadAgent: 'l2' });
+      const [agent] = coolhandAgents();
+      agent.name = 'Optimization Sync';
+      agent.adapterConfig.timeoutSec = 1;
+      await install({ leadAgent: 'l2' });
+      expect(agent.adapterConfig.timeoutSec).toBe(600);
+      expect(agent.name).toBe('Optimization Sync');
+    });
+
+    test('warns about a paused routine or agent', async () => {
+      await install();
+      fake.state.routines[0].status = 'paused';
+      coolhandAgents()[0].status = 'paused';
+      output.length = 0;
+      await install();
+      expect(output.join('\n')).toMatch(/routine is paused/);
+      expect(output.join('\n')).toMatch(/agent is paused/);
+    });
+
+    test('treats the same company reached through another URL as the same install', async () => {
+      await install({ paperclipUrl: fake.url });
+      output.length = 0;
+      await install({ paperclipUrl: fake.url.replace('127.0.0.1', 'localhost') });
+      expect(output.join('\n')).not.toMatch(/Saved settings pointed at another/);
     });
 
     test('ignores a terminated Coolhand agent left over from an uninstall', async () => {
@@ -431,7 +461,7 @@ describe('paperclip install', () => {
       await install();
       expect(await run(opts({ uninstall: true }))).toBe(0);
       expect(coolhandAgents()[0].status).toBe('terminated');
-      expect(output.join('\n')).toMatch(/kept because issues still reference it/);
+      expect(output.join('\n')).toMatch(/would not delete it/);
       expect(await install()).toBe(0);
     });
 

@@ -374,7 +374,10 @@ async function ensureAgent(
     if (agentMatches(existing, desired)) {
       addAction(report, { resource: 'agent', action: 'unchanged', name: AGENT_NAME, id: existing.id });
     } else {
-      await client.patch(`/api/agents/${existing.id}`, { ...desired, replaceAdapterConfig: true });
+      // The name is only set on create: a person may have renamed the agent since.
+      const changes = { ...desired };
+      delete changes.name;
+      await client.patch(`/api/agents/${existing.id}`, { ...changes, replaceAdapterConfig: true });
       addAction(report, { resource: 'agent', action: 'update', name: AGENT_NAME, id: existing.id });
     }
     if (existing.lifecycleError) {
@@ -394,6 +397,9 @@ async function ensureAgent(
     if (failed) {
       throw new CliError('PAPERCLIP_ERROR', `Paperclip cannot run the "${AGENT_NAME}" command.${detail} ${COMMAND_HINT}`);
     }
+  }
+  if (agent.status === 'paused') {
+    report.warnings.push(`The "${AGENT_NAME}" agent is paused in Paperclip; resume it so the routine can run.`);
   }
   if (agent.status === 'pending_approval') {
     report.warnings.push(`The "${AGENT_NAME}" agent is waiting for board approval in Paperclip; approve it so the routine can run.`);
@@ -480,6 +486,9 @@ async function ensureRoutine(
     addAction(report, { resource: 'routine', action: 'create', name: ROUTINE_TITLE, id: created.id });
     return { id: created.id, created: true, triggers: [] };
   }
+  if (existing.status === 'paused') {
+    report.warnings.push(`The "${ROUTINE_TITLE}" routine is paused in Paperclip; resume it for the schedule to fire.`);
+  }
   if (routineMatches(existing, projectId, agentId)) {
     addAction(report, { resource: 'routine', action: 'unchanged', name: ROUTINE_TITLE, id: existing.id });
   } else {
@@ -542,19 +551,19 @@ async function install(opts: PaperclipInstallOptions, deps: InstallDeps): Promis
   const { client, health } = await connect(opts, url);
   const report: Report = { actions: [], warnings: [], notes: [] };
 
-  // Saved ids are only meaningful on the server and company they came from.
-  const sameServer = saved?.paperclip_url === client.baseUrl;
-  const company = await resolveCompany(client, opts.company, sameServer ? saved?.company_id : undefined);
-  const sameCompany = sameServer && saved?.company_id === company.id;
+  // Saved ids are only meaningful for the company they came from (ids are UUIDs, so a different server never matches).
+  const company = await resolveCompany(client, opts.company, saved?.company_id);
+  const sameCompany = saved?.company_id === company.id;
   if (saved && !sameCompany) {
-    report.warnings.push(`Saved settings pointed at another Paperclip company (${saved.company_id}) and now point at this one; that install is still in place (remove it with --uninstall --company ${saved.company_id}${sameServer ? '' : ` --paperclip-url ${saved.paperclip_url}`}).`);
+    const server = saved.paperclip_url === client.baseUrl ? '' : ` --paperclip-url ${saved.paperclip_url}`;
+    report.warnings.push(`Saved settings pointed at another Paperclip company (${saved.company_id}) and now point at this one; that install is still in place (remove it with --uninstall --company ${saved.company_id}${server}).`);
   }
   const agents = await client.get<AgentRecord[]>(`/api/companies/${company.id}/agents`);
   const lead = pick(agents, opts.leadAgent, 'agent');
-  if (lead.name.toLowerCase() === AGENT_NAME.toLowerCase()) {
+  const existingAgent = findManagedAgent(agents, sameCompany ? saved?.agent_id : undefined);
+  if (lead.id === existingAgent?.id || isManaged(lead)) {
     throw new CliError('INVALID_ARGS', `--lead-agent must be the agent that implements optimizations, not the "${AGENT_NAME}" agent itself.`);
   }
-  const existingAgent = findManagedAgent(agents, sameCompany ? saved?.agent_id : undefined);
   const project = await ensureProject(client, company.id, opts.project, sameCompany ? saved?.project_id : undefined, report);
   const secretId = await ensureSecret(client, company.id, key, report);
   const agent = await ensureAgent(client, company.id, existingAgent, command, secretId, lead.id, report);
@@ -606,8 +615,8 @@ async function terminateAndDelete(client: PaperclipClient, agent: AgentRecord, r
     await client.delete(`/api/agents/${agent.id}`);
     addAction(report, { resource: 'agent', action: 'remove', name: AGENT_NAME, id: agent.id });
   } catch (err) {
-    // Paperclip refuses to delete an agent that issues still point at; those issues are left alone on purpose.
-    addAction(report, { resource: 'agent', action: 'remove', name: AGENT_NAME, id: agent.id, note: 'terminated; kept because issues still reference it' });
+    // Paperclip answers 500 when issues still point at the agent; those issues are left alone on purpose.
+    addAction(report, { resource: 'agent', action: 'remove', name: AGENT_NAME, id: agent.id, note: 'terminated; Paperclip would not delete it (issues may still reference it)' });
     report.warnings.push(`Could not delete the terminated agent: ${(err as Error).message}`);
   }
 }
@@ -617,8 +626,7 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
   const url = opts.paperclipUrl ?? saved?.paperclip_url ?? DEFAULT_PAPERCLIP_URL;
   const { client } = await connect(opts, url);
   const report: Report = { actions: [], warnings: [], notes: [] };
-  const sameServer = saved?.paperclip_url === client.baseUrl;
-  const company = await resolveCompany(client, opts.company, sameServer ? saved?.company_id : undefined);
+  const company = await resolveCompany(client, opts.company, saved?.company_id);
 
   const routines = await client.get<RoutineRecord[]>(`/api/companies/${company.id}/routines`);
   const routine = routines.find((r) => r.title === ROUTINE_TITLE && r.status !== 'archived');
@@ -634,7 +642,7 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
   }
 
   const agents = await client.get<AgentRecord[]>(`/api/companies/${company.id}/agents`);
-  const agent = liveManagedAgent(agents, sameServer ? saved?.agent_id : undefined);
+  const agent = liveManagedAgent(agents, saved?.agent_id);
   if (agent) {
     await terminateAndDelete(client, agent, report);
   } else {
@@ -654,7 +662,7 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
   }
 
   // Only the install in the saved company is tracked; removing a different one leaves the saved settings alone.
-  if (!opts.dryRun && saved && sameServer && saved.company_id === company.id) {
+  if (!opts.dryRun && saved && saved.company_id === company.id) {
     await deletePaperclipConfig();
     report.notes.push(`Removed ${paperclipConfigPath()}.`);
   } else if (saved && !opts.dryRun) {
