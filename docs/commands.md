@@ -521,10 +521,10 @@ coolhand get-optimization <id> [--full] [--client-id ID] [--json]
 
 Fetches a single optimization by ID. Default output is a human-readable summary (ID, title,
 status, type, category, impact, complexity, client, template, workload, created date, dismissal
-reason, analysis, and plan, when present), followed by PR information (`PR: #N <url>`) and a
-`--- Coding Prompt ---` block when present, the assignment (`Assignment: assigned to NAME N days ago`,
-marked `[STALE]` after 7 days), the `--- Agent Instructions ---` brief while the optimization is
-proposed, and a "Next steps" footer pointing to `claim-optimization`, `complete-optimization`,
+reason, analysis, and plan, when present), followed by the assignment (`Assignment: assigned to NAME
+N days ago`, marked `[STALE]` after 7 days), PR information (`PR: #N <url>`), a `--- Coding Prompt ---`
+block when present, the `--- Agent Instructions ---` brief while the optimization is proposed, and a
+"Next steps" footer pointing to `claim-optimization`, `complete-optimization`,
 `close-optimization` and `update-optimization`. `--json` carries the same data (`assignment` and
 `agent_instructions` are inside `result`) and adds a top-level `guidance` string when the assignment is
 stale. See [Triage flow](#triage-flow) for what to do with a stale one.
