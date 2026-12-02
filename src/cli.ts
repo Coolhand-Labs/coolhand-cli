@@ -16,6 +16,7 @@ import { REASON_CODES, STALE_ASSIGNMENT_HELP } from './commands/optimization-han
 import { run as runUpdate } from './commands/update.js';
 import { run as runAutoUpdate, maybeAutoUpdate } from './auto-update/index.js';
 import { run as runUpdateOptimization } from './commands/update-optimization.js';
+import { run as runPaperclipHeartbeat } from './commands/paperclip-heartbeat.js';
 import { run as runPaperclipInstall } from './commands/paperclip-install.js';
 import { run as runWildcard } from './commands/wildcard.js';
 import { run as runCaptureTurn } from './commands/capture-turn.js';
@@ -67,6 +68,7 @@ import type {
   ClaimOptimizationOptions,
   CompleteOptimizationOptions,
   UpdateOptimizationOptions,
+  PaperclipHeartbeatOptions,
   PaperclipInstallOptions,
   ComplaintBoxOptions,
   CaptureTurnOptions,
@@ -268,10 +270,11 @@ const COMMANDS: CommandMeta[] = [
   },
   {
     name: 'paperclip',
-    oneLiner: 'Connect Coolhand to a Paperclip company (paperclip install)',
-    usage: 'coolhand paperclip install --lead-agent AGENT [options]\n  coolhand paperclip install --uninstall [--company ID|NAME] [options]',
+    oneLiner: 'Connect Coolhand to a Paperclip company (paperclip install, paperclip heartbeat)',
+    usage: 'coolhand paperclip install --lead-agent AGENT [options]\n  coolhand paperclip install --uninstall [--company ID|NAME] [options]\n  coolhand paperclip heartbeat [--dry-run] [options]',
     options: [
       { flag: 'install', description: 'Create or update the Coolhand agent, secret, skills and daily routine (safe to re-run)' },
+      { flag: 'heartbeat', description: 'What the Coolhand agent runs on each routine fire: sync optimizations into Paperclip issues and reconcile them back. Runs inside a Paperclip agent run; --dry-run, --allow-untested-version, --client-id and --json apply' },
       { flag: '--lead-agent AGENT', description: 'Agent (id or name) that implements optimizations; it gets the imported skills (required to install)' },
       { flag: '--paperclip-url URL', description: 'Paperclip server (default: http://127.0.0.1:3100). A board key goes in COOLHAND_PAPERCLIP_BOARD_KEY unless the server is local_trusted' },
       { flag: '--company ID|NAME', description: 'Paperclip company (optional when there is only one)' },
@@ -937,10 +940,6 @@ function clientsOptions(parsed: ParsedArgs): ClientsOptions {
 }
 
 function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
-  const sub = parsed.positional[0];
-  if (sub !== 'install') {
-    throw new CliError('INVALID_ARGS', `Usage: coolhand paperclip install [options]${sub ? ` (unknown subcommand "${sub}")` : ''}`);
-  }
   const opts: PaperclipInstallOptions = {};
   const strings: Array<[string, 'paperclipUrl' | 'company' | 'project' | 'leadAgent' | 'clientId']> = [
     ['paperclip-url', 'paperclipUrl'],
@@ -991,6 +990,29 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
       .map(([flag]) => flag);
     if (installOnly.length > 0) {
       throw new CliError('INVALID_ARGS', `${installOnly.join(', ')} ${installOnly.length > 1 ? 'have' : 'has'} no effect with --uninstall.`);
+    }
+  }
+  return opts;
+}
+
+const HEARTBEAT_FLAGS = new Set(['client-id', 'json', 'dry-run', 'allow-untested-version', 'help', 'h']);
+
+function paperclipHeartbeatOptions(parsed: ParsedArgs): PaperclipHeartbeatOptions {
+  const unknown = Object.keys(parsed.flags).filter((flag) => !HEARTBEAT_FLAGS.has(flag));
+  if (unknown.length > 0) {
+    throw new CliError('INVALID_ARGS', `paperclip heartbeat does not take ${unknown.map((f) => `--${f}`).join(', ')}. It reads its settings from the install and from the Paperclip run environment.`);
+  }
+  const opts: PaperclipHeartbeatOptions = {};
+  const clientId = parsed.flags['client-id'];
+  if (clientId !== undefined) {
+    if (typeof clientId !== 'string' || clientId === '') {
+      throw new CliError('INVALID_ARGS', '--client-id requires a value (and can only be given once)');
+    }
+    opts.clientId = clientId;
+  }
+  for (const [flag, key] of [['json', 'json'], ['dry-run', 'dryRun'], ['allow-untested-version', 'allowUntestedVersion']] as const) {
+    if (parsed.flags[flag] === true) {
+      opts[key] = true;
     }
   }
   return opts;
@@ -2320,8 +2342,16 @@ export async function run(argv: string[]): Promise<number> {
         return await runCompleteOptimization(completeOptimizationOptions(parsed));
       case 'update-optimization':
         return await runUpdateOptimization(updateOptimizationOptions(parsed));
-      case 'paperclip':
-        return await runPaperclipInstall(paperclipInstallOptions(parsed));
+      case 'paperclip': {
+        const sub = parsed.positional[0];
+        if (sub === 'install') {
+          return await runPaperclipInstall(paperclipInstallOptions(parsed));
+        }
+        if (sub === 'heartbeat') {
+          return await runPaperclipHeartbeat(paperclipHeartbeatOptions(parsed));
+        }
+        throw new CliError('INVALID_ARGS', `Usage: coolhand paperclip install|heartbeat [options]${sub ? ` (unknown subcommand "${sub}")` : ''}`);
+      }
       case 'wildcard':
         return await runWildcard(wildcardOptions(parsed));
       case 'capture-turn': {

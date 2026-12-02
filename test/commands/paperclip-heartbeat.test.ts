@@ -1,0 +1,538 @@
+import { randomUUID } from 'crypto';
+import { run } from '../../src/commands/paperclip-heartbeat.js';
+import { upsertClient } from '../../src/config.js';
+import { logger } from '../../src/logger.js';
+import { loadPaperclipConfig, savePaperclipConfig } from '../../src/paperclip/config.js';
+import type { PaperclipHeartbeatOptions } from '../../src/types.js';
+import { startFakeCoolhand, FakeCoolhand, FakeOptimization } from '../helpers/fake-coolhand.js';
+import { startFakePaperclip, FakePaperclip, FakePaperclipOptions } from '../helpers/fake-paperclip.js';
+import { createTmpHome, TmpHome } from '../helpers/tmp-home.js';
+
+const COOLHAND_KEY = 'test-coolhand-private-key-0123456789abcdef0123456789abcdef';
+const NOW = new Date(2026, 11, 2, 12, 0, 0); // Wednesday; its week starts Monday 2026-11-30
+const WEEK = '2026-11-30';
+const PARENT_TITLE = `Coolhand optimizations — week of ${WEEK}`;
+const HIGH_LOW: FakeOptimization = { id: 'aaa111', title: 'Cache the system prompt', impact: 'high_impact', complexity: 'low_complexity' };
+const HIGH_MEDIUM: FakeOptimization = { id: 'bbb222', title: 'Shorten the retrieval context', impact: 'high_impact', complexity: 'medium_complexity' };
+const MEDIUM_LOW: FakeOptimization = { id: 'ccc333', title: 'Drop a duplicate tool call', impact: 'medium_impact', complexity: 'low_complexity' };
+const LOW_LOW: FakeOptimization = { id: 'ddd444', title: 'Trim a verbose preamble', impact: 'low_impact', complexity: 'low_complexity' };
+
+describe('paperclip heartbeat', () => {
+  let home: TmpHome;
+  let fake: FakePaperclip;
+  let coolhand: FakeCoolhand;
+  let agentId: string;
+  let output: string[];
+
+  async function start(options: FakePaperclipOptions = {}): Promise<void> {
+    fake = await startFakePaperclip(options);
+    await savePaperclipConfig({
+      version: 1,
+      paperclip_url: fake.url,
+      company_id: fake.companyId,
+      project_id: 'project-1',
+      lead_agent_id: fake.leadId,
+      agent_id: agentId,
+      routine_id: 'routine-1',
+      secret_key: 'coolhand_private_key',
+      coolhand_base_url: coolhand.url,
+      daily_cap: 3,
+      parent_issue_cadence: 'weekly',
+      cli_version: '0.0.0',
+      paperclip_version: '2026.1023.0',
+      installed_at: '2026-12-01T00:00:00Z',
+    });
+  }
+
+  function envFor(runId: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+    return {
+      PAPERCLIP_API_URL: fake.url,
+      PAPERCLIP_API_KEY: fake.agentToken(agentId),
+      PAPERCLIP_COMPANY_ID: fake.companyId,
+      PAPERCLIP_AGENT_ID: agentId,
+      PAPERCLIP_RUN_ID: runId,
+      COOLHAND_PRIVATE_KEY: COOLHAND_KEY,
+      ...extra,
+    };
+  }
+
+  /** One routine fire: registers a run (with its issue unless told otherwise) and runs the heartbeat in it. */
+  async function heartbeat(
+    options: { withIssue?: boolean; now?: Date; env?: NodeJS.ProcessEnv; opts?: PaperclipHeartbeatOptions } = {}
+  ): Promise<{ code: number; runIssueId: string | null }> {
+    // The fake's clock follows the heartbeat's, so "created in the last 24 hours" is deterministic.
+    const now = options.now ?? NOW;
+    fake.clock.offsetMs = now.getTime() - Date.now();
+    const { runId, issueId } = fake.startRun(agentId, { withIssue: options.withIssue });
+    const code = await run(options.opts ?? {}, { env: envFor(runId, options.env), now: () => now });
+    return { code, runIssueId: issueId };
+  }
+
+  const issueById = (id: string | null): Record<string, any> => fake.state.issues.find((i) => i.id === id) as Record<string, any>;
+  /** Issues other than the run issues of the heartbeats themselves. */
+  const work = (): Array<Record<string, any>> => fake.state.issues.filter((i) => i.title !== 'Coolhand optimization sync');
+  const parentIssue = (): Record<string, any> | undefined => work().find((i) => i.title === PARENT_TITLE);
+  const triageIssues = (): Array<Record<string, any>> => work().filter((i) => i.title.startsWith('Triage Coolhand optimizations'));
+  const implementationIssues = (): Array<Record<string, any>> => work().filter((i) => i.title.startsWith('Coolhand optimization '));
+  const commentsOn = (issueId: string): string[] => fake.state.comments.filter((c) => c.issueId === issueId).map((c) => c.body);
+  const printed = (): string => output.join('\n');
+
+  /** An issue as an implementing agent would have it: the brief with the marker line. */
+  function seedIssue(optimizationId: string, status = 'in_progress', extra: Record<string, unknown> = {}): Record<string, any> {
+    return fake.addIssue({ title: `Coolhand optimization ${optimizationId}: seeded`, description: `Brief\n\nCoolhand-Optimization: ${optimizationId}`, status, assigneeAgentId: fake.leadId, ...extra });
+  }
+
+  beforeEach(async () => {
+    home = await createTmpHome();
+    agentId = randomUUID();
+    coolhand = await startFakeCoolhand(COOLHAND_KEY);
+    output = [];
+    jest.spyOn(logger, 'info').mockImplementation((m) => { output.push(m); });
+    jest.spyOn(logger, 'warn').mockImplementation((m) => { output.push(m); });
+    jest.spyOn(logger, 'json').mockImplementation((p) => { output.push(JSON.stringify(p)); });
+    await start();
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await fake.close();
+    await coolhand.close();
+    await home.cleanup();
+  });
+
+  describe('closing the run issue', () => {
+    test('closes it with a summary when there is nothing to do, and writes nothing else', async () => {
+      const { code, runIssueId } = await heartbeat();
+      expect(code).toBe(0);
+      expect(issueById(runIssueId)).toMatchObject({ status: 'done' });
+      expect(commentsOn(runIssueId as string)[0]).toContain('Coolhand heartbeat finished. Pulled 0 of 0');
+      expect(fake.writes().map((w) => `${w.method} ${w.path}`)).toEqual([`PATCH /api/issues/${runIssueId}`]);
+      expect(printed()).toContain('Pulled 0 of 0');
+    });
+
+    test('closes it with the failure when Coolhand cannot be reached, and prints no key', async () => {
+      const wrongKey = 'wrong-private-key-0123456789abcdef0123456789abcdef0123456789';
+      const { code, runIssueId } = await heartbeat({ env: { COOLHAND_PRIVATE_KEY: wrongKey } });
+      expect(code).toBe(1);
+      expect(issueById(runIssueId)).toMatchObject({ status: 'done' });
+      expect(commentsOn(runIssueId as string)[0]).toContain('Coolhand heartbeat failed');
+      expect(work()).toEqual([]);
+      const everything = [printed(), ...fake.state.comments.map((c) => c.body)].join('\n');
+      expect(everything).not.toContain(wrongKey);
+      expect(everything).not.toContain(fake.agentToken(agentId));
+    });
+
+    test('stops on an untested Paperclip version, still closing the run issue', async () => {
+      await fake.close();
+      await start({ version: '2099.0101.0' });
+      const { code, runIssueId } = await heartbeat();
+      expect(code).toBe(1);
+      expect(printed()).toContain('PAPERCLIP_UNSUPPORTED_VERSION');
+      expect(issueById(runIssueId)).toMatchObject({ status: 'done' });
+      expect(commentsOn(runIssueId as string)[0]).toContain('outside the range');
+      expect(coolhand.calls).toEqual([]);
+    });
+
+    test('--allow-untested-version continues on an untested version', async () => {
+      await fake.close();
+      await start({ version: '2099.0101.0' });
+      expect((await heartbeat({ opts: { allowUntestedVersion: true } })).code).toBe(0);
+    });
+
+    test('closes the run issue even when no work was possible because the lead agent is paused', async () => {
+      fake.state.agents.find((a) => a.id === fake.leadId)!.status = 'paused';
+      coolhand.add(HIGH_LOW);
+      const { code, runIssueId } = await heartbeat();
+      expect(code).toBe(0);
+      expect(work()).toEqual([]);
+      expect(commentsOn(runIssueId as string)[0]).toContain('The lead agent is paused');
+    });
+  });
+
+  describe('settings and environment', () => {
+    test('needs the saved install settings', async () => {
+      await home.cleanup();
+      home = await createTmpHome();
+      await expect(run({}, { env: envFor('r') })).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+    });
+
+    test('needs the Paperclip run environment', async () => {
+      await expect(run({}, { env: { ...envFor('r'), PAPERCLIP_RUN_ID: '' } })).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+      await expect(run({}, { env: { ...envFor('r'), PAPERCLIP_API_KEY: '' } })).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    });
+
+    test('refuses a run from another company', async () => {
+      await expect(run({}, { env: envFor('r', { PAPERCLIP_COMPANY_ID: randomUUID() }) })).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    });
+
+    test('uses COOLHAND_PRIVATE_KEY even when a stored client exists, and the stored client when it is not set', async () => {
+      await upsertClient({ client_id: 'c1', client_name: 'C One', private_key: 'stored-other-private-key', base_url: 'https://other.example.com', saved_at: new Date().toISOString() });
+      expect((await heartbeat()).code).toBe(0);
+      expect(coolhand.calls.length).toBeGreaterThan(0);
+      expect(coolhand.calls.every((c) => c.apiKey === COOLHAND_KEY)).toBe(true);
+
+      // With no key in the environment the stored client is used (here it points at the fake with the right key).
+      await upsertClient({ client_id: 'c1', client_name: 'C One', private_key: COOLHAND_KEY, base_url: coolhand.url, saved_at: new Date().toISOString() });
+      coolhand.calls.length = 0;
+      expect((await heartbeat({ env: { COOLHAND_PRIVATE_KEY: undefined } })).code).toBe(0);
+      expect(coolhand.calls.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('weekly parent and triage issue', () => {
+    test('creates a top-level weekly parent for the lead agent with a triage sub-issue listing the new items', async () => {
+      coolhand.add(HIGH_LOW);
+      coolhand.add({ ...MEDIUM_LOW, assignedDaysAgo: 9 });
+      const { code, runIssueId } = await heartbeat();
+      expect(code).toBe(0);
+
+      const parent = parentIssue()!;
+      // An explicit null keeps it from becoming a child of the run issue, which Paperclip would otherwise do.
+      expect(parent).toMatchObject({ parentId: null, assigneeAgentId: fake.leadId, projectId: 'project-1', idempotencyKey: `coolhand-weekly:${WEEK}` });
+      expect(parent.parentId).not.toBe(runIssueId);
+
+      const [triage] = triageIssues();
+      expect(triage).toMatchObject({ parentId: parent.id, assigneeAgentId: fake.leadId, title: `Triage Coolhand optimizations — week of ${WEEK}` });
+      expect(triage.description).toContain('`aaa111` Cache the system prompt (high_impact, low_complexity): unassigned');
+      expect(triage.description).toMatch(/`ccc333` .*assigned to Lead Agent 9 days ago \[STALE\]/);
+      expect(triage.description).toContain('coolhand claim-optimization <id>');
+      expect(triage.description).toContain('--reason-code <code>');
+      expect(triage.description).toContain('Items marked STALE');
+      expect(triage.description).not.toContain('Coolhand-Optimization:');
+      expect(implementationIssues()).toEqual([]);
+    });
+
+    test('a repeat run creates nothing', async () => {
+      coolhand.add(HIGH_LOW);
+      await heartbeat();
+      const before = fake.state.issues.length;
+      const writesBefore = fake.writes().length;
+
+      const { code, runIssueId } = await heartbeat();
+      expect(code).toBe(0);
+      expect(fake.state.issues).toHaveLength(before + 1); // only the new run issue
+      expect(fake.writes().slice(writesBefore).map((w) => `${w.method} ${w.path}`)).toEqual([`PATCH /api/issues/${runIssueId}`]);
+    });
+
+    test('adds only new items to the open triage issue as a comment, and opens a new triage issue once it is closed', async () => {
+      coolhand.add(HIGH_LOW);
+      await heartbeat();
+      coolhand.add(HIGH_MEDIUM);
+      await heartbeat();
+      const [triage] = triageIssues();
+      expect(triageIssues()).toHaveLength(1);
+      const [added] = commentsOn(triage.id);
+      expect(added).toContain('`bbb222`');
+      expect(added).not.toContain('`aaa111`');
+
+      fake.setIssueStatus(triage.id, 'done');
+      coolhand.add(MEDIUM_LOW);
+      await heartbeat();
+      expect(triageIssues()).toHaveLength(2);
+      const newest = triageIssues()[1];
+      expect(newest.description).toContain('`ccc333`');
+      expect(newest.description).not.toContain('`aaa111`');
+      expect(parentIssue()).toBeDefined();
+      expect(work().filter((i) => i.title === PARENT_TITLE)).toHaveLength(1);
+    });
+
+    test('a new week gets a new parent and asks again about what is still undecided', async () => {
+      coolhand.add(HIGH_LOW);
+      await heartbeat();
+      await heartbeat({ now: new Date(2026, 11, 8, 12, 0, 0) });
+      const parents = work().filter((i) => i.title.startsWith('Coolhand optimizations — week of'));
+      expect(parents.map((p) => p.title)).toEqual([PARENT_TITLE, 'Coolhand optimizations — week of 2026-12-07']);
+      expect(triageIssues()).toHaveLength(2);
+    });
+
+    test('without a run issue it still creates issues but updates none', async () => {
+      coolhand.add(HIGH_LOW);
+      await heartbeat();
+      coolhand.add(HIGH_MEDIUM);
+      const writesBefore = fake.writes().length;
+      const { code } = await heartbeat({ withIssue: false });
+      expect(code).toBe(0);
+      expect(fake.writes().slice(writesBefore)).toEqual([]);
+      expect(commentsOn(triageIssues()[0].id)).toEqual([]);
+
+      fake.setIssueStatus(triageIssues()[0].id, 'done');
+      await heartbeat({ withIssue: false });
+      expect(triageIssues()).toHaveLength(2);
+    });
+  });
+
+  describe('implementation issues', () => {
+    test('opens one per assigned optimization, best value first, up to the daily cap, and continues the next day', async () => {
+      await savePaperclipConfigWithCap(2);
+      coolhand.add({ ...MEDIUM_LOW, assignedDaysAgo: 1 });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 2 });
+      coolhand.add({ ...LOW_LOW, assignedDaysAgo: 0 });
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0 });
+
+      expect((await heartbeat()).code).toBe(0);
+      const parent = parentIssue()!;
+      expect(implementationIssues().map((i) => i.title)).toEqual([
+        'Coolhand optimization aaa111: Cache the system prompt',
+        'Coolhand optimization bbb222: Shorten the retrieval context',
+      ]);
+      const [first] = implementationIssues();
+      expect(first).toMatchObject({ parentId: parent.id, assigneeAgentId: fake.leadId, projectId: 'project-1', idempotencyKey: 'coolhand-optimization:aaa111' });
+      expect(first.description).toContain('## Goal\nCache the system prompt');
+      expect(first.description).toMatch(/\nCoolhand-Optimization: aaa111$/);
+      expect(triageIssues()).toEqual([]);
+      expect(printed()).toContain('2 assigned and waiting');
+
+      // Same day: the cap is used up.
+      await heartbeat();
+      expect(implementationIssues()).toHaveLength(2);
+
+      // A day later: the rest.
+      await heartbeat({ now: new Date(NOW.getTime() + 25 * 3600 * 1000) });
+      expect(implementationIssues().map((i) => i.title.split(':')[0])).toEqual([
+        'Coolhand optimization aaa111',
+        'Coolhand optimization bbb222',
+        'Coolhand optimization ccc333',
+        'Coolhand optimization ddd444',
+      ]);
+    });
+
+    test('never opens a second issue for an optimization that already has one, closed or not', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0 });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 0 });
+      seedIssue('aaa111', 'done');
+      seedIssue('bbb222', 'in_progress');
+      await heartbeat();
+      expect(implementationIssues().map((i) => i.title)).toEqual(['Coolhand optimization aaa111: seeded', 'Coolhand optimization bbb222: seeded']);
+    });
+
+    test('puts the optimization id in the title so equal titles do not collapse into one issue', async () => {
+      coolhand.add({ ...HIGH_LOW, title: 'Same title', assignedDaysAgo: 0 });
+      coolhand.add({ ...HIGH_MEDIUM, title: 'Same title', assignedDaysAgo: 0 });
+      await heartbeat();
+      expect(implementationIssues()).toHaveLength(2);
+    });
+
+    test('leaves an assignment that already points at another work item, and a stale one for the lead to review', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 1, workItemUrl: 'https://example.com/issues/9' });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 8 });
+      await heartbeat();
+      expect(implementationIssues()).toEqual([]);
+      const [triage] = triageIssues();
+      expect(triage.description).toContain('`bbb222`');
+      expect(triage.description).not.toContain('`aaa111`');
+    });
+
+    test('two runs at the same time create each issue once', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0 });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 0 });
+      coolhand.add(MEDIUM_LOW);
+      const results = await Promise.all([heartbeat(), heartbeat()]);
+      expect(results.map((r) => r.code)).toEqual([0, 0]);
+      expect(work().filter((i) => i.title === PARENT_TITLE)).toHaveLength(1);
+      expect(triageIssues()).toHaveLength(1);
+      expect(implementationIssues().map((i) => i.title.split(':')[0]).sort()).toEqual(['Coolhand optimization aaa111', 'Coolhand optimization bbb222']);
+    });
+
+    test('skips an optimization that has no brief any more', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0, brief: false });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 0 });
+      await heartbeat();
+      expect(implementationIssues().map((i) => i.title.split(':')[0])).toEqual(['Coolhand optimization bbb222']);
+      expect(printed()).toContain('aaa111 has no agent instructions');
+    });
+  });
+
+  describe('reconciling Paperclip back into Coolhand', () => {
+    test('a pull request on an open issue is recorded as the work item, once', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      const issue = seedIssue('aaa111');
+      fake.addWorkProduct(issue.id, { url: 'https://github.com/acme/app/pull/12' });
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([{ tool: 'claim_optimization', args: { id: 'aaa111', work_item_url: 'https://github.com/acme/app/pull/12' } }]);
+      await heartbeat();
+      expect(coolhand.writes()).toHaveLength(1);
+      expect(coolhand.optimizations.get('aaa111')).toMatchObject({ status: 'proposed', workItemUrl: 'https://github.com/acme/app/pull/12' });
+    });
+
+    test('finds the pull request in a comment, newest first, but not in its own comments', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      const issue = seedIssue('aaa111');
+      fake.addComment(issue.id, 'old https://github.com/acme/app/pull/1', { userId: 'u' });
+      fake.addComment(issue.id, 'Opened https://github.com/acme/app/pull/2/files for review', { userId: 'u' });
+      fake.addComment(issue.id, 'self https://github.com/acme/app/pull/3', { agentId });
+      await heartbeat();
+      expect(coolhand.writes()[0].args).toEqual({ id: 'aaa111', work_item_url: 'https://github.com/acme/app/pull/2' });
+    });
+
+    test('a done issue with a pull request completes the optimization with that link', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      const issue = seedIssue('aaa111', 'done', { identifier: 'ACM-77' });
+      fake.addWorkProduct(issue.id, { url: 'https://github.com/acme/app/pull/12', status: 'merged' });
+      await heartbeat();
+      const [write] = coolhand.writes();
+      expect(write.tool).toBe('complete_optimization');
+      expect(write.args).toMatchObject({ id: 'aaa111', pr_url: 'https://github.com/acme/app/pull/12' });
+      expect(write.args.note).toContain('ACM-77');
+      expect(coolhand.optimizations.get('aaa111')?.status).toBe('completed');
+
+      // The optimization is not in the triage list any more: a repeat run reports nothing.
+      await heartbeat();
+      expect(coolhand.writes()).toHaveLength(1);
+    });
+
+    test('a done issue without a pull request, or whose pull request was closed unmerged, is left alone', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 3 });
+      seedIssue('aaa111', 'done');
+      const abandoned = seedIssue('bbb222', 'done');
+      fake.addWorkProduct(abandoned.id, { url: 'https://github.com/acme/app/pull/5', status: 'closed' });
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([]);
+    });
+
+    test('a cancelled issue dismisses the optimization with a reason code', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      seedIssue('aaa111', 'cancelled', { identifier: 'ACM-9' });
+      await heartbeat();
+      const [write] = coolhand.writes();
+      expect(write).toMatchObject({ tool: 'close_optimization', args: { id: 'aaa111', reason_code: 'other' } });
+      expect(write.args.explanation).toContain('ACM-9');
+      expect(coolhand.optimizations.get('aaa111')).toMatchObject({ status: 'dismissed', reason_code: 'other' });
+      // And it is not put in front of the lead agent again.
+      expect(work().filter((i) => i.title.startsWith('Triage'))).toEqual([]);
+    });
+
+    test('one optimization failing to reconcile does not stop the others', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 3 });
+      const done = seedIssue('aaa111', 'done');
+      fake.addWorkProduct(done.id, { url: 'https://github.com/acme/app/pull/12' });
+      seedIssue('bbb222', 'cancelled');
+      coolhand.failTool.set('complete_optimization', 'Already completed');
+      const { code, runIssueId } = await heartbeat();
+      expect(code).toBe(0);
+      expect(coolhand.optimizations.get('bbb222')?.status).toBe('dismissed');
+      expect(commentsOn(runIssueId as string)[0]).toContain('Could not reconcile optimization aaa111');
+    });
+  });
+
+  describe('stale assignments', () => {
+    test('comment once on the related issue, asking the lead agent to review', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 9 });
+      const issue = seedIssue('aaa111');
+      await heartbeat();
+      const [comment] = commentsOn(issue.id);
+      expect(comment).toContain('Coolhand: stale assignment');
+      expect(comment).toContain('`aaa111`');
+      expect(comment).toContain('coolhand claim-optimization aaa111');
+      expect(printed()).toContain('1 stale review requested');
+
+      await heartbeat();
+      expect(commentsOn(issue.id)).toHaveLength(1);
+
+      // A week later it is worth asking again.
+      for (const c of fake.state.comments) {
+        c.createdAt = new Date(NOW.getTime() - 8 * 86_400_000).toISOString();
+      }
+      await heartbeat();
+      expect(commentsOn(issue.id)).toHaveLength(2);
+    });
+
+    test('recording a pull request counts as progress, so no reminder', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 9 });
+      const issue = seedIssue('aaa111');
+      fake.addWorkProduct(issue.id, { url: 'https://github.com/acme/app/pull/12' });
+      await heartbeat();
+      expect(commentsOn(issue.id)).toEqual([]);
+    });
+  });
+
+  describe('Paperclip limits', () => {
+    test('stays within 20 writes per run and carries the rest to the next heartbeat', async () => {
+      for (let n = 0; n < 30; n++) {
+        const id = `stale${String(n).padStart(2, '0')}`;
+        coolhand.add({ id, title: `Stale ${n}`, impact: 'low_impact', assignedDaysAgo: 9 });
+        seedIssue(id);
+      }
+      const first = await heartbeat();
+      expect(first.code).toBe(0);
+      const reminders = (): number => fake.state.comments.filter((c) => c.authorAgentId === agentId && c.body.startsWith('Coolhand: stale assignment')).length;
+      expect(reminders()).toBe(20);
+      expect(commentsOn(first.runIssueId as string).join('\n')).toContain("Stopped at Paperclip's limit of 20 writes");
+
+      await heartbeat();
+      expect(reminders()).toBe(30);
+    });
+
+    test('counts creations toward the limit and never reaches the server cap', async () => {
+      await savePaperclipConfigWithCap(50);
+      for (let n = 0; n < 25; n++) {
+        const id = `ready${String(n).padStart(2, '0')}`;
+        coolhand.add({ id, title: `Ready ${n}`, impact: 'low_impact', assignedDaysAgo: 0 });
+      }
+      const { code, runIssueId } = await heartbeat();
+      expect(code).toBe(0);
+      // The parent plus 19 implementation issues use the 20 writes; the other 6 wait.
+      expect(implementationIssues()).toHaveLength(19);
+      expect(commentsOn(runIssueId as string)[0]).toContain('6 assigned and waiting');
+    });
+
+    test('a 429 from Paperclip ends the work without failing the run', async () => {
+      await fake.close();
+      await start({ writeCap: 1 });
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 9 });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 9 });
+      seedIssue('aaa111');
+      seedIssue('bbb222');
+      const { code, runIssueId } = await heartbeat();
+      expect(code).toBe(0);
+      expect(fake.state.comments.filter((c) => c.body.startsWith('Coolhand: stale assignment'))).toHaveLength(1);
+      expect(issueById(runIssueId)).toMatchObject({ status: 'done' });
+    });
+  });
+
+  describe('dry run', () => {
+    test('lists the calls it would make and changes nothing', async () => {
+      coolhand.add(HIGH_LOW);
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 3 });
+      seedIssue('bbb222', 'cancelled');
+      const { code, runIssueId } = await heartbeat({ opts: { dryRun: true } });
+      expect(code).toBe(0);
+      expect(fake.writes()).toEqual([]);
+      expect(coolhand.writes()).toEqual([]);
+      expect(issueById(runIssueId)).toMatchObject({ status: 'in_progress' });
+      expect(printed()).toContain('Dry run: nothing was changed');
+      expect(printed()).toContain('Coolhand close_optimization');
+      expect(printed()).toContain('Paperclip POST');
+    });
+
+    test('--json prints the summary', async () => {
+      coolhand.add(HIGH_LOW);
+      await heartbeat({ opts: { json: true } });
+      const payload = JSON.parse(output[output.length - 1]);
+      expect(payload).toMatchObject({ ok: true, dry_run: false, summary: { pulled: 1, triage_items: 1 } });
+    });
+  });
+
+  describe('secrets', () => {
+    test('are never printed, written to Paperclip or sent to the wrong server', async () => {
+      coolhand.add(HIGH_LOW);
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 0 });
+      await heartbeat();
+      const everything = [
+        printed(),
+        ...fake.state.issues.flatMap((i) => [i.title, i.description ?? '']),
+        ...fake.state.comments.map((c) => c.body),
+      ].join('\n');
+      expect(everything).not.toContain(COOLHAND_KEY);
+      expect(everything).not.toContain(fake.agentToken(agentId));
+      // The Coolhand key only ever went to the Coolhand server, the run token only to Paperclip.
+      expect(fake.calls.every((c) => c.authorization === undefined || c.authorization === `Bearer ${fake.agentToken(agentId)}`)).toBe(true);
+    });
+  });
+
+  async function savePaperclipConfigWithCap(cap: number): Promise<void> {
+    const cfg = await loadPaperclipConfig();
+    await savePaperclipConfig({ ...(cfg as NonNullable<typeof cfg>), daily_cap: cap });
+  }
+});

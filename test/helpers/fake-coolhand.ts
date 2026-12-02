@@ -1,0 +1,147 @@
+import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
+import { AddressInfo } from 'net';
+
+type Obj = Record<string, any>;
+
+export interface FakeOptimization {
+  id: string;
+  title: string;
+  impact?: string;
+  complexity?: string;
+  status?: string;
+  /** Days since it was assigned; leave out for an unassigned optimization. */
+  assignedDaysAgo?: number;
+  workItemUrl?: string;
+  /** Set to false to model an optimization with no brief (it was resolved meanwhile). */
+  brief?: boolean;
+}
+
+export interface FakeCoolhand {
+  url: string;
+  /** The private key the server accepts; any other X-API-Key gets a 401. */
+  key: string;
+  optimizations: Map<string, Obj>;
+  /** Every tool call received (reads and writes), in order. */
+  calls: Array<{ tool: string; args: Obj; apiKey: string | undefined }>;
+  writes(): Array<{ tool: string; args: Obj }>;
+  /** Makes a tool fail with this error until cleared. */
+  failTool: Map<string, string>;
+  add(opt: FakeOptimization): Obj;
+  close(): Promise<void>;
+}
+
+const STALE_AFTER_DAYS = 7;
+
+/** A small in-memory stand-in for the Coolhand MCP tools the heartbeat calls (JSON-RPC over POST /mcp). */
+export async function startFakeCoolhand(key: string): Promise<FakeCoolhand> {
+  const optimizations = new Map<string, Obj>();
+  const calls: FakeCoolhand['calls'] = [];
+  const failTool = new Map<string, string>();
+
+  const view = (o: Obj, withBrief: boolean): Obj => {
+    const out: Obj = { id: o.id, title: o.title, status: o.status, impact: o.impact, complexity: o.complexity };
+    if (o.assignedDaysAgo !== undefined && o.status === 'proposed') {
+      out.assignment = {
+        assigned_to: { name: 'Lead Agent', type: 'user' },
+        assigned_at: new Date(Date.now() - o.assignedDaysAgo * 86_400_000).toISOString(),
+        days_ago: o.assignedDaysAgo,
+        stale: o.assignedDaysAgo >= STALE_AFTER_DAYS,
+        ...(o.workItemUrl ? { work_item_url: o.workItemUrl } : {}),
+      };
+    }
+    if (withBrief && o.brief !== false && o.status === 'proposed') {
+      out.agent_instructions = `## Goal\n${o.title}\n\nOpen a pull request.\n\nCoolhand-Optimization: ${o.id}`;
+    }
+    return out;
+  };
+  const rank = (v: unknown, order: string[]): number => (order.indexOf(String(v)) === -1 ? order.length : order.indexOf(String(v)));
+
+  function call(tool: string, args: Obj): Obj {
+    const failure = failTool.get(tool);
+    if (failure) {
+      return { error: failure };
+    }
+    const target = typeof args.id === 'string' ? optimizations.get(args.id) : undefined;
+    switch (tool) {
+      case 'triage_optimizations': {
+        const proposed = [...optimizations.values()].filter((o) => o.status === 'proposed');
+        proposed.sort(
+          (a, b) =>
+            rank(a.impact, ['high_impact', 'medium_impact', 'low_impact']) - rank(b.impact, ['high_impact', 'medium_impact', 'low_impact']) ||
+            rank(a.complexity, ['low_complexity', 'medium_complexity', 'high_complexity']) - rank(b.complexity, ['low_complexity', 'medium_complexity', 'high_complexity'])
+        );
+        const page = proposed.slice(0, Number(args.limit ?? 10));
+        return { optimizations: page.map((o) => view(o, true)), total_count: proposed.length, returned: page.length };
+      }
+      case 'get_optimization':
+        return target ? { optimization: view(target, true) } : { error: 'Optimization not found' };
+      case 'claim_optimization':
+        if (!target || target.status !== 'proposed') {
+          return { error: 'Optimization is not open for work' };
+        }
+        target.assignedDaysAgo = 0;
+        if (args.work_item_url) {
+          target.workItemUrl = args.work_item_url;
+        }
+        return { success: true, optimization: view(target, false) };
+      case 'complete_optimization':
+        if (!target || target.status !== 'proposed') {
+          return { error: 'Optimization is not open for work' };
+        }
+        Object.assign(target, { status: 'completed', completion_note: args.note, pr_url: args.pr_url });
+        return { success: true, optimization: view(target, false) };
+      case 'close_optimization':
+        if (!target || target.status !== 'proposed') {
+          return { error: 'Optimization is not open for work' };
+        }
+        Object.assign(target, { status: 'dismissed', reason_code: args.reason_code, explanation: args.explanation });
+        return { success: true, optimization: view(target, false) };
+      default:
+        return { error: `Unknown tool ${tool}` };
+    }
+  }
+
+  async function readJson(req: IncomingMessage): Promise<Obj> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      chunks.push(chunk as Buffer);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as Obj;
+  }
+
+  const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    void (async () => {
+      const body = await readJson(req);
+      const apiKey = req.headers['x-api-key'] as string | undefined;
+      const { name, arguments: args } = body.params as { name: string; arguments: Obj };
+      calls.push({ tool: name, args, apiKey });
+      res.setHeader('Content-Type', 'application/json');
+      if (apiKey !== key) {
+        res.statusCode = 401;
+        res.end(JSON.stringify({ error: 'Unauthorized' }));
+        return;
+      }
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: call(name, args) }));
+    })();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+
+  return {
+    url: `http://127.0.0.1:${port}`,
+    key,
+    optimizations,
+    calls,
+    writes: () =>
+      calls
+        .filter((c) => ['claim_optimization', 'complete_optimization', 'close_optimization'].includes(c.tool))
+        .map(({ tool, args }) => ({ tool, args })),
+    failTool,
+    add: (opt) => {
+      const stored = { status: 'proposed', ...opt };
+      optimizations.set(opt.id, stored);
+      return stored;
+    },
+    close: () => new Promise<void>((resolve) => { server.close(() => resolve()); }),
+  };
+}
