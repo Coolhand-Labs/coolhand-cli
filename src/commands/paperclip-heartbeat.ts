@@ -37,6 +37,8 @@ const WRITE_LIMIT = 20;
 /** The agent is killed at 10 minutes (install sets the timeout); stop starting new work well before that. */
 const RUN_BUDGET_MS = 450_000;
 const MAX_COUNT_PAGES = 5;
+/** Many warnings must not make the closing comment too large to post. */
+const MAX_COMMENT_LENGTH = 3000;
 /** Implementation issues that may fail to open in one run before it gives up on the rest. */
 const MAX_CREATE_FAILURES = 3;
 const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -732,7 +734,7 @@ function describe(s: Summary): string {
 }
 
 const failureComment = (ctx: Pick<Context, 'secrets'>, failure: unknown): string =>
-  `Coolhand heartbeat failed: ${scrub(ctx, (failure as Error)?.message ?? String(failure)).slice(0, 1000)}`;
+  `Coolhand heartbeat failed: ${scrub(ctx, (failure as Error)?.message ?? String(failure))}`.slice(0, MAX_COMMENT_LENGTH);
 
 /** Closes the run issue so Paperclip does not run the command again. Never throws: it must not hide the real outcome. */
 async function closeRunIssue(ctx: Context, failure: unknown): Promise<void> {
@@ -743,7 +745,7 @@ async function closeRunIssue(ctx: Context, failure: unknown): Promise<void> {
     if (!ctx.runIssueId || ctx.dryRun) {
       return;
     }
-    const comment = failure ? failureComment(ctx, failure) : `Coolhand heartbeat finished. ${describe(ctx.summary)}`;
+    const comment = failure ? failureComment(ctx, failure) : `Coolhand heartbeat finished. ${describe(ctx.summary)}`.slice(0, MAX_COMMENT_LENGTH);
     await ctx.client.patch(`/api/issues/${ctx.runIssueId}`, { status: 'done', comment });
   } catch (err) {
     logger.warn(`Could not close the run issue: ${scrub(ctx, (err as Error).message)}`);
