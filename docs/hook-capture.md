@@ -135,7 +135,7 @@ The git email is personal data. Pass `--anonymous` to keep it off the wire: it w
 }
 ```
 
-With `--hook-output claude` stdout is the `SessionStart` hook JSON or nothing. The same rules as `capture-turn` apply: always exit 0, nothing on stderr, failures in `~/.coolhand/capture-turns/hook.log`. It also never blocks the session start: the answer comes from a local cache and a detached background process refreshes it (see [`inbox`](./commands.md#inbox) for the cache, the 15 minute refresh and the output line), so the first session in a repository shows nothing and later ones show the line.
+With `--hook-output claude` stdout is the `SessionStart` hook JSON or nothing. It says something when optimizations apply to the repository, and also when none do yet but some are not matched to any repository (a client with no repository access never has a match), so the nudge to run the `coolhand-triage` skill does not stay silent; it is silent only when there are neither. The same rules as `capture-turn` apply: always exit 0, nothing on stderr, failures in `~/.coolhand/capture-turns/hook.log`. It also never blocks the session start: the answer comes from a local cache and a detached background process refreshes it (see [`inbox`](./commands.md#inbox) for the cache, the 15 minute refresh and the output line), so the first session in a repository shows nothing and later ones show the line.
 
 ## VS Code Copilot
 

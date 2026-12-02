@@ -124,8 +124,18 @@ describe('normalizeRepoRemote', () => {
 });
 
 describe('inboxLine', () => {
-  test('says nothing when no optimization applies, even if some are unmatched', () => {
-    expect(inboxLine(counts({ matching: 0, high_impact: 0, unmapped: 4 }))).toBeUndefined();
+  test('says nothing when none apply and none are unmatched, whatever else is counted', () => {
+    expect(inboxLine(counts({ matching: 0, high_impact: 0, unmapped: 0 }))).toBeUndefined();
+    expect(inboxLine(counts({ matching: 0, high_impact: 3, unmapped: 0, stale_assigned: 2 }))).toBeUndefined();
+  });
+
+  test('when none apply yet but some are not matched to a repo, points at the triage skill', () => {
+    expect(inboxLine(counts({ matching: 0, high_impact: 0, unmapped: 4 }))).toBe(
+      "4 Coolhand optimizations aren't matched to a repo yet. Run the coolhand-triage skill to review them."
+    );
+    expect(inboxLine(counts({ matching: 0, high_impact: 1, unmapped: 1, stale_assigned: 1 }))).toBe(
+      "1 Coolhand optimization isn't matched to a repo yet. Run the coolhand-triage skill to review them."
+    );
   });
 
   test('plain count', () => {
@@ -238,10 +248,17 @@ describe('inbox (the hook side)', () => {
     expect(printed).toEqual([]);
   });
 
-  test('zero matching optimizations prints nothing', async () => {
-    await seedCache({ checkedAgoMs: 1, counts: counts({ matching: 0, high_impact: 0, unmapped: 5 }) });
+  test('zero matching and zero unmapped optimizations prints nothing', async () => {
+    await seedCache({ checkedAgoMs: 1, counts: counts({ matching: 0, high_impact: 0, unmapped: 0 }) });
     await run({ repoAuto: true }, deps());
     expect(printed).toEqual([]);
+  });
+
+  test('zero matching but some unmapped prints the unmatched line, and still refreshes a stale cache', async () => {
+    await seedCache({ checkedAgoMs: INBOX_REFRESH_AFTER_MS + 1, counts: counts({ matching: 0, high_impact: 0, unmapped: 5 }) });
+    await run({ repoAuto: true }, deps());
+    expect(printed).toEqual(["5 Coolhand optimizations aren't matched to a repo yet. Run the coolhand-triage skill to review them.\n"]);
+    expect(spawned).toHaveLength(1);
   });
 
   test('the cache is per repository, and SSH and HTTPS clones share it', async () => {
@@ -318,9 +335,31 @@ describe('inbox (the hook side)', () => {
     });
 
     test.each(['claude', 'json', 'plain'] as const)('%s prints nothing when there is nothing to say', async (hookOutput) => {
-      await seedCache({ checkedAgoMs: 1, counts: counts({ matching: 0 }) });
+      await seedCache({ checkedAgoMs: 1, counts: counts({ matching: 0, unmapped: 0 }) });
       await run({ repoAuto: true, hookOutput }, deps());
       expect(printed).toEqual([]);
+    });
+
+    describe('nothing matches but some are not matched to a repo', () => {
+      const unmatched = counts({ matching: 0, high_impact: 0, unmapped: 3 });
+      const unmatchedLine = "3 Coolhand optimizations aren't matched to a repo yet. Run the coolhand-triage skill to review them.";
+      beforeEach(() => seedCache({ checkedAgoMs: 1, counts: unmatched }));
+
+      test('plain', async () => {
+        await run({ repoAuto: true, hookOutput: 'plain' }, deps());
+        expect(printed).toEqual([`${unmatchedLine}\n`]);
+      });
+
+      test('claude', async () => {
+        await run({ repoAuto: true, hookOutput: 'claude' }, deps());
+        expect(printed).toHaveLength(1);
+        expect(JSON.parse(printed[0])).toEqual({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: unmatchedLine } });
+      });
+
+      test('json', async () => {
+        await run({ repoAuto: true, hookOutput: 'json' }, deps());
+        expect(JSON.parse(printed[0])).toEqual({ ...unmatched, message: unmatchedLine });
+      });
     });
   });
 

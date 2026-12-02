@@ -124,10 +124,18 @@ async function writeCache(file: string, entry: CacheEntry): Promise<void> {
   await atomicWriteFile(file, `${JSON.stringify(entry)}\n`, 0o600);
 }
 
-/** The one line the session start shows, or `undefined` when nothing applies to this repository. */
+/**
+ * The one line the session start shows, or `undefined` when there is nothing to show. With nothing
+ * matched yet but some optimizations not matched to any repo (every optimization, for a client with
+ * no repository access), it still nudges, so the review that maps them is not silent forever.
+ */
 export function inboxLine(counts: InboxCounts): string | undefined {
   if (counts.matching < 1) {
-    return undefined;
+    if (counts.unmapped < 1) {
+      return undefined;
+    }
+    const only = counts.unmapped === 1 ? "1 Coolhand optimization isn't" : `${counts.unmapped} Coolhand optimizations aren't`;
+    return `${only} matched to a repo yet. Run the coolhand-triage skill to review them.`;
   }
   const details: string[] = [];
   if (counts.high_impact > 0) {
