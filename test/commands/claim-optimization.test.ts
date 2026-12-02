@@ -107,6 +107,16 @@ describe('claim-optimization repo flags', () => {
     spy.mockRestore();
   });
 
+  test('the follow-up commands it suggests repeat the repo flag', async () => {
+    (execFile as unknown as jest.Mock).mockImplementation((_cmd, _args, _opts, cb) => cb(null, 'git@github.com:acme/app.git\n'));
+    const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+    await run({ id: 'opt-1', repoAuto: true });
+    const out = spy.mock.calls.map(([m]) => m as string).join('\n');
+    expect(out).toContain('complete-optimization opt-1 --repo-auto --note');
+    expect(out).toContain('close-optimization opt-1 --repo-auto --reason-code');
+    spy.mockRestore();
+  });
+
   test('--repo-auto reads the origin remote and sends it', async () => {
     (execFile as unknown as jest.Mock).mockImplementation((_cmd, _args, _opts, cb) => cb(null, 'git@github.com:acme/app.git\n'));
     await run({ ...{ id: 'opt-1' }, repoAuto: true });

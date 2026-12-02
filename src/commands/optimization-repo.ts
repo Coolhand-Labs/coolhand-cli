@@ -7,6 +7,9 @@ const GIT_TIMEOUT_MS = 5000;
 export const REPO_FLAG_HELP =
   'Lets Coolhand learn which repo this optimization belongs to, so your next triage lists the right ones';
 
+export const REPO_AUTO_FLAG_HELP =
+  "Use the current directory's 'git remote get-url origin' as --repo (cannot be combined with --repo)";
+
 export interface RepoOptions {
   repo?: string;
   repoAuto?: boolean;
@@ -34,6 +37,14 @@ export function stripRemoteCredentials(remote: string): string {
 export async function resolveRepo(opts: RepoOptions): Promise<string | undefined> {
   const repo = opts.repoAuto ? await gitOriginUrl() : opts.repo;
   return repo === undefined ? undefined : stripRemoteCredentials(repo);
+}
+
+/** The flag to repeat in a suggested follow-up command so it sends the same repo; empty when none was used. */
+export function repoFlagHint(opts: RepoOptions, repo: string | undefined): string {
+  if (repo === undefined) {
+    return '';
+  }
+  return opts.repoAuto ? ' --repo-auto' : ` --repo '${repo}'`;
 }
 
 /** True for the generic JSON-RPC failure a server that does not know an argument returns (it reports `Internal error` only). */

@@ -589,7 +589,7 @@ server's response (`optimizations`, `total_count`, `returned`, `filters_applied`
 its `agent_instructions` brief, cut at 4,000 characters with `truncated: true`, and an `assignment` when
 assigned). `stale_ids` lists the ids whose assignment is stale (empty when none) and `guidance` always
 carries the stale-assignment instructions. With a repo flag each optimization also carries
-`repo_match` (`"mapped"` or `"unmapped"`); `unmapped_ids` lists the unmapped ones (empty without a repo flag).
+`repo_match` (`"mapped"` or `"unmapped"`; absent when the server predates it); `unmapped_ids` lists the unmapped ones (empty without a repo flag).
 When the server did not accept `include_unmapped`, `"unmapped_supported": false` is added.
 
 ### claim-optimization

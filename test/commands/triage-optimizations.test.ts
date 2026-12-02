@@ -212,6 +212,16 @@ describe('triage-optimizations command', () => {
       spy.mockRestore();
     });
 
+    test('the next-step hint repeats the repo flag so the claim maps the optimization', async () => {
+      const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      await run({ repo: 'git@github.com:acme/app.git' });
+      await run({});
+      const next = spy.mock.calls.map(([m]) => m as string).filter((m) => m.startsWith('Next:'));
+      expect(next[0]).toContain("claim-optimization <id> --repo 'git@github.com:acme/app.git' before");
+      expect(next[1]).toContain('claim-optimization <id> before');
+      spy.mockRestore();
+    });
+
     test('an older server that rejects include_unmapped is retried once without it', async () => {
       (mcpCall as jest.Mock)
         .mockRejectedValueOnce(new CliError('MCP_ERROR', 'MCP error: Internal error'))

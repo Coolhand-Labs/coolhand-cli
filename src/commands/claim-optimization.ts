@@ -1,6 +1,6 @@
 import { ExitCode } from '../errors.js';
 import { logger } from '../logger.js';
-import { mcpCallWithRepo, resolveRepo } from './optimization-repo.js';
+import { mcpCallWithRepo, repoFlagHint, resolveRepo } from './optimization-repo.js';
 import { assignmentOf, describeAssignment, optimizationOf, reportError } from './optimization-handoff.js';
 import type { ClaimOptimizationOptions } from '../types.js';
 
@@ -28,7 +28,7 @@ export async function run(opts: ClaimOptimizationOptions): Promise<number> {
       logger.info(`Repo sent: ${repo}`);
     }
     logger.info(
-      `Claiming again refreshes the timestamp. When the change ships: coolhand complete-optimization ${opts.id} --note "<what changed>" [--pr-url URL]. To turn it down: coolhand close-optimization ${opts.id} --reason-code <code>.`
+      `Claiming again refreshes the timestamp. When the change ships: coolhand complete-optimization ${opts.id}${repoFlagHint(opts, repo)} --note "<what changed>" [--pr-url URL]. To turn it down: coolhand close-optimization ${opts.id}${repoFlagHint(opts, repo)} --reason-code <code>.`
     );
     return ExitCode.OK;
   } catch (err) {

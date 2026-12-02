@@ -1,7 +1,7 @@
 import { ExitCode } from '../errors.js';
 import { logger } from '../logger.js';
 import { mcpCall } from './mcp-call.js';
-import { isInternalMcpError, resolveRepo } from './optimization-repo.js';
+import { isInternalMcpError, repoFlagHint, resolveRepo } from './optimization-repo.js';
 import {
   STALE_ASSIGNMENT_GUIDANCE,
   assignmentOf,
@@ -97,7 +97,7 @@ export async function run(opts: TriageOptimizationsOptions): Promise<number> {
     }
     if (items.length > 0) {
       logger.info(
-        'Next: coolhand get-optimization <id>  (full brief), then coolhand claim-optimization <id> before you start.'
+        `Next: coolhand get-optimization <id>  (full brief), then coolhand claim-optimization <id>${repoFlagHint(opts, repo)} before you start.`
       );
     }
     return ExitCode.OK;

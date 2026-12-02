@@ -13,7 +13,7 @@ import { run as runTriageOptimizations } from './commands/triage-optimizations.j
 import { run as runClaimOptimization } from './commands/claim-optimization.js';
 import { run as runCompleteOptimization } from './commands/complete-optimization.js';
 import { REASON_CODES, STALE_ASSIGNMENT_HELP } from './commands/optimization-handoff.js';
-import { REPO_FLAG_HELP, type RepoOptions } from './commands/optimization-repo.js';
+import { REPO_AUTO_FLAG_HELP, REPO_FLAG_HELP, type RepoOptions } from './commands/optimization-repo.js';
 import { run as runUpdate } from './commands/update.js';
 import { run as runAutoUpdate, maybeAutoUpdate } from './auto-update/index.js';
 import { run as runUpdateOptimization } from './commands/update-optimization.js';
@@ -213,7 +213,7 @@ const COMMANDS: CommandMeta[] = [
     usage: 'coolhand triage-optimizations [--repo REMOTE | --repo-auto] [--limit N] [options]',
     options: [
       { flag: '--repo REMOTE', description: 'Your git remote URL (SSH or HTTPS), sent to the server for repository matching; also lists optimizations not yet matched to any repo' },
-      { flag: '--repo-auto', description: "Use the current directory's 'git remote get-url origin' as --repo" },
+      { flag: '--repo-auto', description: REPO_AUTO_FLAG_HELP },
       { flag: '--limit N', description: 'How many to list (default: 10, max: 50)' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
@@ -226,7 +226,7 @@ const COMMANDS: CommandMeta[] = [
     usage: 'coolhand claim-optimization <id> [--work-item-url URL] [--repo REMOTE | --repo-auto] [options]',
     options: [
       { flag: '--repo REMOTE', description: `Your git remote URL (SSH or HTTPS). ${REPO_FLAG_HELP}` },
-      { flag: '--repo-auto', description: "Use the current directory's 'git remote get-url origin' as --repo" },
+      { flag: '--repo-auto', description: REPO_AUTO_FLAG_HELP },
       { flag: '--work-item-url URL', description: 'http(s) URL of the issue or pull request tracking the work' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
@@ -239,7 +239,7 @@ const COMMANDS: CommandMeta[] = [
     usage: 'coolhand complete-optimization <id> --note TEXT [--pr-url URL] [--repo REMOTE | --repo-auto] [options]',
     options: [
       { flag: '--repo REMOTE', description: `Your git remote URL (SSH or HTTPS). ${REPO_FLAG_HELP}` },
-      { flag: '--repo-auto', description: "Use the current directory's 'git remote get-url origin' as --repo" },
+      { flag: '--repo-auto', description: REPO_AUTO_FLAG_HELP },
       { flag: '--note TEXT', description: 'What was changed and where (required, max 5,000 characters)' },
       { flag: '--pr-url URL', description: 'http(s) URL of the pull request with the change' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
@@ -253,7 +253,7 @@ const COMMANDS: CommandMeta[] = [
     options: [
       { flag: '--reason-code CODE', description: `Why it is dismissed (required): ${REASON_CODES.join(', ')}` },
       { flag: '--repo REMOTE', description: `Your git remote URL (SSH or HTTPS). ${REPO_FLAG_HELP}` },
-      { flag: '--repo-auto', description: "Use the current directory's 'git remote get-url origin' as --repo (cannot be combined with --repo)" },
+      { flag: '--repo-auto', description: REPO_AUTO_FLAG_HELP },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
