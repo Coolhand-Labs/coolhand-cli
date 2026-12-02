@@ -630,7 +630,7 @@ description so the pull request can be traced back to the optimization.
 | `--repo REMOTE` | Your git remote URL (SSH or HTTPS; `user:token@` credentials are removed before it is sent). Lets Coolhand learn which repo this optimization belongs to, so your next triage lists the right ones |
 | `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo` |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
-| `--json` | Emit JSON output |
+| `--json` | Emit JSON output; `"repo"` is added with the remote that was sent when a repo flag was used |
 
 ### close-optimization
 
@@ -650,7 +650,7 @@ before reason codes existed, so existing `close-optimization <id> "<reason>"` ca
 | `--repo REMOTE` | Your git remote URL (SSH or HTTPS; `user:token@` credentials are removed before it is sent). Lets Coolhand learn which repo this optimization belongs to, so your next triage lists the right ones |
 | `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo` |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
-| `--json` | Emit JSON output |
+| `--json` | Emit JSON output; `"repo"` is added with the remote that was sent when a repo flag was used |
 
 With `--repo` or `--repo-auto` on `claim-optimization`, `complete-optimization` or `close-optimization`, the
 decision is also sent as `repo` and `--json` adds `"repo"` with the remote that was sent (credentials
