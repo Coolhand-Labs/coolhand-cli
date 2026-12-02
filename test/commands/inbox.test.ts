@@ -1,4 +1,4 @@
-import { promises as fs } from 'fs';
+import { promises as fs, readFileSync } from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
 import {
@@ -663,5 +663,36 @@ describe('arguments', () => {
       }
       expect(await hookLog()).toBe('');
     });
+  });
+});
+
+describe('the session-start fast path', () => {
+  const SRC = path.join(__dirname, '..', '..', 'src');
+
+  /** Every file reachable from `file` through value imports (`import type` costs nothing at run time), and every bare package they import. */
+  function reachable(file: string, seen = new Set<string>(), packages = new Set<string>()): { files: Set<string>; packages: Set<string> } {
+    if (seen.has(file)) {
+      return { files: seen, packages };
+    }
+    seen.add(file);
+    const source = readFileSync(file, 'utf8');
+    for (const match of source.matchAll(/^(?:import|export)\s+(?!type\b)[^;]*?from\s+'([^']+)'/gm)) {
+      const spec = match[1];
+      if (spec.startsWith('.')) {
+        reachable(path.resolve(path.dirname(file), spec.replace(/\.js$/, '.ts')), seen, packages);
+      } else if (!spec.startsWith('node:')) {
+        packages.add(spec);
+      }
+    }
+    return { files: seen, packages };
+  }
+
+  test('inbox.ts imports no API client, no coolhand-node and not the CLI itself (it runs on every session start)', () => {
+    const { files, packages } = reachable(path.join(SRC, 'commands', 'inbox.ts'));
+    const relative = [...files].map((f) => path.relative(SRC, f));
+    expect(relative).not.toContain('cli.ts');
+    expect(relative.filter((f) => f.startsWith('api'))).toEqual([]);
+    expect(relative).not.toContain(path.join('commands', 'mcp-call.ts'));
+    expect([...packages].filter((p) => !['fs', 'os', 'path', 'crypto', 'child_process', 'readline'].includes(p))).toEqual([]);
   });
 });
