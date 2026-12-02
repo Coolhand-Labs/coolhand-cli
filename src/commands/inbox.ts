@@ -9,7 +9,7 @@ import { CliError, ExitCode } from '../errors.js';
 import { logHookEvent } from '../hooks/hook-log.js';
 import { logger } from '../logger.js';
 import { type ConfigFile, DEFAULT_BASE_URL, type InboxHookOutput, type InboxOptions } from '../types.js';
-import { gitOriginUrl, stripRemoteCredentials } from './optimization-handoff.js';
+import { gitOriginUrl, stripRemoteCredentials } from './optimization-repo.js';
 
 /** A cached answer older than this is shown anyway and refreshed in the background. */
 export const INBOX_REFRESH_AFTER_MS = 15 * 60 * 1000;

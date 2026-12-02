@@ -1,4 +1,3 @@
-import { execFile } from 'child_process';
 import { CliError } from '../errors.js';
 import { logger, redact } from '../logger.js';
 
@@ -74,25 +73,4 @@ export function reportError(err: unknown, json: boolean | undefined): number {
     return err.exitCode;
   }
   throw err;
-}
-
-const GIT_TIMEOUT_MS = 5000;
-
-/** The `origin` remote of the repository in the current directory, for `--repo-auto`. */
-export function gitOriginUrl(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile('git', ['remote', 'get-url', 'origin'], { timeout: GIT_TIMEOUT_MS, windowsHide: true }, (err, stdout) => {
-      const url = err ? '' : String(stdout).trim();
-      if (url) {
-        resolve(url);
-      } else {
-        reject(new CliError('INVALID_ARGS', "--repo-auto could not read 'git remote get-url origin' here. Pass --repo <remote> instead."));
-      }
-    });
-  });
-}
-
-/** Drops `user:token@` from a scheme-style remote so a credential embedded in `origin` never leaves the machine. */
-export function stripRemoteCredentials(remote: string): string {
-  return remote.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1');
 }

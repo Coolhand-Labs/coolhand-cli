@@ -13,6 +13,7 @@ import { run as runTriageOptimizations } from './commands/triage-optimizations.j
 import { run as runClaimOptimization } from './commands/claim-optimization.js';
 import { run as runCompleteOptimization } from './commands/complete-optimization.js';
 import { REASON_CODES, STALE_ASSIGNMENT_HELP } from './commands/optimization-handoff.js';
+import { REPO_AUTO_FLAG_HELP, REPO_FLAG_HELP, type RepoOptions } from './commands/optimization-repo.js';
 import { run as runUpdate } from './commands/update.js';
 import { run as runAutoUpdate, maybeAutoUpdate } from './auto-update/index.js';
 import { run as runUpdateOptimization } from './commands/update-optimization.js';
@@ -212,8 +213,8 @@ const COMMANDS: CommandMeta[] = [
     oneLiner: 'List optimizations to work on next, with who is assigned and which assignments are stale',
     usage: 'coolhand triage-optimizations [--repo REMOTE | --repo-auto] [--limit N] [options]',
     options: [
-      { flag: '--repo REMOTE', description: 'Your git remote URL (SSH or HTTPS), sent to the server for repository matching' },
-      { flag: '--repo-auto', description: "Use the current directory's 'git remote get-url origin' as --repo" },
+      { flag: '--repo REMOTE', description: 'Your git remote URL (SSH or HTTPS), sent to the server for repository matching; also lists optimizations not yet matched to any repo' },
+      { flag: '--repo-auto', description: REPO_AUTO_FLAG_HELP },
       { flag: '--limit N', description: 'How many to list (default: 10, max: 50)' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
@@ -223,8 +224,10 @@ const COMMANDS: CommandMeta[] = [
   {
     name: 'claim-optimization',
     oneLiner: 'Assign an optimization to yourself (never conflicts; claiming again refreshes it)',
-    usage: 'coolhand claim-optimization <id> [--work-item-url URL] [options]',
+    usage: 'coolhand claim-optimization <id> [--work-item-url URL] [--repo REMOTE | --repo-auto] [options]',
     options: [
+      { flag: '--repo REMOTE', description: `Your git remote URL (SSH or HTTPS). ${REPO_FLAG_HELP}` },
+      { flag: '--repo-auto', description: REPO_AUTO_FLAG_HELP },
       { flag: '--work-item-url URL', description: 'http(s) URL of the issue or pull request tracking the work' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
@@ -234,8 +237,10 @@ const COMMANDS: CommandMeta[] = [
   {
     name: 'complete-optimization',
     oneLiner: 'Report that you implemented an optimization',
-    usage: 'coolhand complete-optimization <id> --note TEXT [--pr-url URL] [options]',
+    usage: 'coolhand complete-optimization <id> --note TEXT [--pr-url URL] [--repo REMOTE | --repo-auto] [options]',
     options: [
+      { flag: '--repo REMOTE', description: `Your git remote URL (SSH or HTTPS). ${REPO_FLAG_HELP}` },
+      { flag: '--repo-auto', description: REPO_AUTO_FLAG_HELP },
       { flag: '--note TEXT', description: 'What was changed and where (required, max 5,000 characters)' },
       { flag: '--pr-url URL', description: 'http(s) URL of the pull request with the change' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
@@ -245,13 +250,15 @@ const COMMANDS: CommandMeta[] = [
   {
     name: 'close-optimization',
     oneLiner: 'Dismiss an optimization with a reason code',
-    usage: 'coolhand close-optimization <id> --reason-code CODE [note] [options]',
+    usage: 'coolhand close-optimization <id> --reason-code CODE [note] [--repo REMOTE | --repo-auto] [options]',
     options: [
       { flag: '--reason-code CODE', description: `Why it is dismissed (required): ${REASON_CODES.join(', ')}` },
+      { flag: '--repo REMOTE', description: `Your git remote URL (SSH or HTTPS). ${REPO_FLAG_HELP}` },
+      { flag: '--repo-auto', description: REPO_AUTO_FLAG_HELP },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
-    notes: 'The optional positional note explains the dismissal (quote it if it contains spaces).',
+    notes: 'The optional positional note explains the dismissal (quote it if it contains spaces). With --repo or --repo-auto, --reason-code not_relevant marks the optimization rejected for that repo only.',
   },
   {
     name: 'update-optimization',
@@ -1016,6 +1023,7 @@ function closeOptimizationOptions(parsed: ParsedArgs): CloseOptimizationOptions 
     );
   }
   const opts: CloseOptimizationOptions = { id, reasonCode };
+  applyRepoFlags(parsed, opts);
   const reason = parsed.positional.slice(1).join(' ').trim();
   if (reason) {
     opts.reason = reason;
@@ -1029,8 +1037,7 @@ function closeOptimizationOptions(parsed: ParsedArgs): CloseOptimizationOptions 
   return opts;
 }
 
-function triageOptimizationsOptions(parsed: ParsedArgs): TriageOptimizationsOptions {
-  const opts: TriageOptimizationsOptions = {};
+function applyRepoFlags(parsed: ParsedArgs, opts: RepoOptions): void {
   if (parsed.flags['repo-auto'] === true && parsed.flags.repo !== undefined) {
     throw new CliError('INVALID_ARGS', '--repo and --repo-auto cannot be combined');
   }
@@ -1043,6 +1050,11 @@ function triageOptimizationsOptions(parsed: ParsedArgs): TriageOptimizationsOpti
   if (parsed.flags['repo-auto'] === true) {
     opts.repoAuto = true;
   }
+}
+
+function triageOptimizationsOptions(parsed: ParsedArgs): TriageOptimizationsOptions {
+  const opts: TriageOptimizationsOptions = {};
+  applyRepoFlags(parsed, opts);
   if (parsed.flags.limit !== undefined) {
     const raw = parsed.flags.limit;
     const n = typeof raw === 'string' ? parseInt(raw, 10) : NaN;
@@ -1066,6 +1078,7 @@ function claimOptimizationOptions(parsed: ParsedArgs): ClaimOptimizationOptions 
     throw new CliError('INVALID_ARGS', 'claim-optimization requires an <id> argument');
   }
   const opts: ClaimOptimizationOptions = { id };
+  applyRepoFlags(parsed, opts);
   if (parsed.flags['work-item-url'] !== undefined) {
     if (typeof parsed.flags['work-item-url'] !== 'string' || parsed.flags['work-item-url'].length === 0) {
       throw new CliError('INVALID_ARGS', '--work-item-url requires a URL');
@@ -1091,6 +1104,7 @@ function completeOptimizationOptions(parsed: ParsedArgs): CompleteOptimizationOp
     throw new CliError('INVALID_ARGS', 'complete-optimization requires --note (what was changed and where)');
   }
   const opts: CompleteOptimizationOptions = { id, note };
+  applyRepoFlags(parsed, opts);
   if (parsed.flags['pr-url'] !== undefined) {
     if (typeof parsed.flags['pr-url'] !== 'string' || parsed.flags['pr-url'].length === 0) {
       throw new CliError('INVALID_ARGS', '--pr-url requires a URL');
