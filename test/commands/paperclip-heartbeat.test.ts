@@ -8,6 +8,9 @@ import { startFakeCoolhand, FakeCoolhand, FakeOptimization } from '../helpers/fa
 import { startFakePaperclip, FakePaperclip, FakePaperclipOptions } from '../helpers/fake-paperclip.js';
 import { createTmpHome, TmpHome } from '../helpers/tmp-home.js';
 
+// Some cases make hundreds of requests to the fakes; leave room for a loaded machine.
+jest.setTimeout(30_000);
+
 const COOLHAND_KEY = 'test-coolhand-private-key-0123456789abcdef0123456789abcdef';
 const NOW = new Date(2026, 11, 2, 12, 0, 0); // Wednesday; its week starts Monday 2026-11-30
 const WEEK = '2026-11-30';
