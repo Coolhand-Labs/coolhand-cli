@@ -312,6 +312,42 @@ describe('paperclip install', () => {
       expect(fake.state.secrets).toHaveLength(1);
     });
 
+    test('a stuck agent whose command was fixed is patched first and then retried, so the new command is the one checked', async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bin-test-'));
+      const fixed = path.join(dir, 'coolhand.js');
+      await fs.writeFile(fixed, '');
+      try {
+        fake.behavior.badCommand = await fs.realpath(BIN);
+        await expect(install()).rejects.toThrow(/could not verify/);
+
+        fake.calls.length = 0;
+        expect(await run(opts(), { binPath: fixed })).toBe(0);
+
+        const order = fake.writes().filter((c) => /\/agents\/[^/]+(\/lifecycle\/retry)?$/.test(c.path)).map((c) => c.method + (c.path.endsWith('retry') ? ' retry' : ''));
+        expect(order).toEqual(['PATCH', 'POST retry']);
+        expect(coolhandAgents()[0].adapterConfig.command).toBe(await fs.realpath(fixed));
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    test('finds its agent by the mark when someone renamed it, instead of creating a second one', async () => {
+      await install();
+      const [agent] = coolhandAgents();
+      agent.name = 'Renamed by a person';
+      await install();
+      expect(fake.state.agents.filter((a) => a.metadata?.managed_by === 'coolhand-cli')).toHaveLength(1);
+      expect(coolhandAgents()).toEqual([]);
+    });
+
+    test('warns when the schedule trigger was disabled in Paperclip', async () => {
+      await install();
+      fake.state.routines[0].triggers[0].enabled = false;
+      output.length = 0;
+      await install();
+      expect(output.join('\n')).toMatch(/schedule trigger is disabled/);
+    });
+
     test('fails when the command of an existing agent no longer runs, even though its config is unchanged', async () => {
       await install();
       fake.behavior.failVerify = true;
@@ -371,6 +407,14 @@ describe('paperclip install', () => {
       expect(fake.state.skills).toHaveLength(1);
       expect(fake.state.agents.map((a) => a.id)).toContain(fake.leadId);
       expect(await loadPaperclipConfig()).toBeNull();
+      expect(output.join('\n')).toMatch(/Removed .*paperclip\.json/);
+    });
+
+    test('finds the agent by its mark when it was renamed', async () => {
+      await install();
+      coolhandAgents()[0].name = 'Renamed by a person';
+      await run(opts({ uninstall: true }));
+      expect(fake.state.agents.filter((a) => a.metadata?.managed_by === 'coolhand-cli')).toEqual([]);
     });
 
     test('is safe to repeat and to run before an install', async () => {
@@ -414,8 +458,10 @@ describe('paperclip install', () => {
       expect(await loadPaperclipConfig()).toBeNull();
       await install();
       await savePaperclipConfig({ ...(await loadPaperclipConfig())!, company_id: 'some-other-company' });
+      output.length = 0;
       await run({ paperclipUrl: fake.url, company: 'Acme', uninstall: true });
       expect(await loadPaperclipConfig()).not.toBeNull();
+      expect(output.join('\n')).toMatch(/Kept .*paperclip\.json/);
     });
 
     test('reads the Paperclip URL and company from the saved settings', async () => {

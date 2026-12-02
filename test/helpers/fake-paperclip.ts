@@ -23,7 +23,7 @@ export interface FakePaperclipOptions {
 export interface FakePaperclip {
   url: string;
   /** Flip while a test runs, e.g. `behavior.failVerify = false` after the user fixed the command. */
-  behavior: { failVerify: boolean };
+  behavior: { failVerify: boolean; badCommand?: string };
   companyId: string;
   leadId: string;
   state: {
@@ -66,9 +66,21 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
     skillSyncs: [],
   };
   const calls: FakePaperclip['calls'] = [];
-  const behavior = { failVerify: options.failVerify === true };
+  const behavior: FakePaperclip['behavior'] = { failVerify: options.failVerify === true };
+  const isBad = (a: Obj): boolean => a.adapterType === 'process' && (behavior.failVerify || (behavior.badCommand !== undefined && a.adapterConfig?.command === behavior.badCommand));
 
-  const agentView = (a: Obj): Obj => ({ ...a, lifecycleError: a.stuck ? 'The lifecycle step failed. Retry the operation.' : null });
+  // Verification is asynchronous like Paperclip's: after a retry (or a config edit on a stuck agent) the agent
+  // reads `verifying` once, then settles on the verdict for its current command.
+  const agentView = (a: Obj): Obj => {
+    if (a.reverify !== undefined) {
+      if (a.reverify++ < 1) {
+        return { ...a, lifecycleState: 'verifying', lifecycleError: null };
+      }
+      delete a.reverify;
+      a.stuck = isBad(a);
+    }
+    return { ...a, lifecycleState: a.stuck ? 'verifying' : 'ready', lifecycleError: a.stuck ? 'The lifecycle step failed. Retry the operation.' : null };
+  };
   const secretView = ({ value: _value, ...rest }: Obj): Obj => rest;
   const routineView = (r: Obj): Obj => ({ ...r, triggers: r.triggers.map((t: Obj) => ({ ...t })) });
 
@@ -88,7 +100,8 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
         return [200, list.map((i) => (kind === 'secrets' ? secretView(i) : kind === 'agents' ? agentView(i) : kind === 'routines' ? routineView(i) : i))];
       }
       if (kind === 'agents') {
-        const agent = { id: randomUUID(), companyId, status: 'idle', lifecycleState: 'ready', stuck: behavior.failVerify, ...body };
+        const agent = { id: randomUUID(), companyId, status: 'idle', lifecycleState: 'ready', ...body };
+        agent.stuck = isBad(agent);
         state.agents.push(agent);
         return [201, agentView(agent)];
       }
@@ -119,7 +132,7 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
       return [201, { imported: [skill], warnings: [] }];
     }
     if (method === 'POST' && /^\/api\/companies\/[^/]+\/adapters\/process\/test-environment$/.test(path)) {
-      return behavior.failVerify
+      return behavior.failVerify || (behavior.badCommand !== undefined && body?.adapterConfig?.command === behavior.badCommand)
         ? [200, { status: 'fail', checks: [{ level: 'error', message: 'Command is not executable: "/x"' }] }]
         : [200, { status: 'pass', checks: [] }];
     }
@@ -133,8 +146,9 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
         return [200, { warnings: [] }];
       }
       if (m[2] === 'lifecycle/retry') {
-        agent.stuck = behavior.failVerify;
-        return [200, agentView(agent)];
+        agent.reverify = 0;
+        agent.stuck = false;
+        return [200, { ...agent, lifecycleState: 'verifying', lifecycleError: null }];
       }
       if (m[2] === 'terminate') {
         agent.status = 'terminated';
@@ -147,7 +161,11 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
         const changes = { ...body };
         delete changes.replaceAdapterConfig;
         Object.assign(agent, changes);
-        return [200, agentView(agent)];
+        if (agent.stuck) {
+          agent.reverify = 0;
+          agent.stuck = false;
+        }
+        return [200, { ...agent, lifecycleError: null }];
       }
       if (method === 'DELETE') {
         if (options.agentDeleteFails) {

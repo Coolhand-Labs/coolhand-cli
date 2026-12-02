@@ -146,7 +146,7 @@ export class PaperclipClient {
     if (typeof version !== 'string') {
       throw new CliError(
         'PAPERCLIP_UNSUPPORTED_VERSION',
-        `Paperclip at ${this.baseUrl} did not report its version${this.token ? '' : ' (an authenticated server only does so for a signed-in caller)'}.`
+        `Paperclip at ${this.baseUrl} did not report its version${this.token ? '' : ' (an authenticated server only does so for a caller with a credential; `coolhand paperclip install` needs a board key in COOLHAND_PAPERCLIP_BOARD_KEY)'}.`
       );
     }
     if (!this.allowUntestedVersion && !isTestedVersion(version)) {

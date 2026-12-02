@@ -70,6 +70,12 @@ describe('coolhand paperclip install flags', () => {
     expect(runPaperclipInstall).not.toHaveBeenCalled();
   });
 
+  test('a --skill that is not a plain skill name is rejected', async () => {
+    expect(await run(['paperclip', 'install', '--skill', '../x'])).toBe(1);
+    expect(await run(['paperclip', 'install', '--skill', 'a/b'])).toBe(1);
+    expect(runPaperclipInstall).not.toHaveBeenCalled();
+  });
+
   test('an unknown subcommand is rejected', async () => {
     expect(await run(['paperclip', 'frobnicate'])).toBe(1);
     expect(await run(['paperclip'])).toBe(1);

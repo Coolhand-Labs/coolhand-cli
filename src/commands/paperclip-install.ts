@@ -58,6 +58,7 @@ interface TriggerRecord {
   id: string;
   kind: string;
   label?: string | null;
+  enabled?: boolean;
   archived?: boolean;
 }
 
@@ -95,6 +96,7 @@ interface Action {
 interface Report {
   actions: Action[];
   warnings: string[];
+  notes: string[];
   webhook?: { url: string; secret: string };
 }
 
@@ -336,13 +338,19 @@ async function waitUntilReady(client: PaperclipClient, companyId: string, agent:
   }
 }
 
-/** The Coolhand agent install created earlier, if any. Refuses (before anything is written) to adopt another agent of that name. */
-function findManagedAgent(agents: AgentRecord[]): AgentRecord | undefined {
-  const existing = agents.find((a) => a.name === AGENT_NAME && a.status !== 'terminated');
-  if (existing && !isManaged(existing)) {
+/** The live agent this command created, found by its mark (not its name, which someone may have changed). */
+function liveManagedAgent(agents: AgentRecord[], savedId: string | undefined): AgentRecord | undefined {
+  const managed = agents.filter((a) => isManaged(a) && a.status !== 'terminated');
+  return managed.find((a) => a.id === savedId) ?? managed[0];
+}
+
+/** Like `liveManagedAgent`, but refuses (before anything is written) when another agent already has the Coolhand name. */
+function findManagedAgent(agents: AgentRecord[], savedId: string | undefined): AgentRecord | undefined {
+  const managed = liveManagedAgent(agents, savedId);
+  if (!managed && agents.some((a) => a.name === AGENT_NAME && a.status !== 'terminated')) {
     throw new CliError('PAPERCLIP_ERROR', `An agent named "${AGENT_NAME}" already exists that this command did not create; rename it before installing.`);
   }
-  return existing;
+  return managed;
 }
 
 async function ensureAgent(
@@ -363,16 +371,16 @@ async function ensureAgent(
     addAction(report, { resource: 'agent', action: 'create', name: AGENT_NAME, id: agent.id });
   } else {
     agent = existing;
-    if (existing.lifecycleError) {
-      // An earlier run left it stuck in verification; Paperclip only re-verifies on request.
-      await client.post(`/api/agents/${existing.id}/lifecycle/retry`, {});
-      verifying = true;
-    }
     if (agentMatches(existing, desired)) {
       addAction(report, { resource: 'agent', action: 'unchanged', name: AGENT_NAME, id: existing.id });
     } else {
       await client.patch(`/api/agents/${existing.id}`, { ...desired, replaceAdapterConfig: true });
       addAction(report, { resource: 'agent', action: 'update', name: AGENT_NAME, id: existing.id });
+    }
+    if (existing.lifecycleError) {
+      // An earlier run left it stuck in verification. Retry after any config fix so the new command is the one checked.
+      await client.post(`/api/agents/${existing.id}/lifecycle/retry`, {});
+      verifying = true;
     }
   }
   if (client.dryRun) {
@@ -487,6 +495,9 @@ async function ensureTriggers(client: PaperclipClient, routine: RoutineState, we
   const schedule = has(SCHEDULE_LABEL);
   if (schedule) {
     addAction(report, { resource: 'trigger', action: 'unchanged', name: SCHEDULE_LABEL, id: schedule.id });
+    if (schedule.enabled === false) {
+      report.warnings.push(`The "${SCHEDULE_LABEL}" schedule trigger is disabled in Paperclip; enable it there for the routine to run.`);
+    }
   } else {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     const created = await client.post<{ trigger?: { id: string } }>(`/api/routines/${routine.id}/triggers`, {
@@ -529,21 +540,21 @@ async function install(opts: PaperclipInstallOptions, deps: InstallDeps): Promis
   const command = await resolveCoolhandCommand(deps.binPath);
   const { key, baseUrl: coolhandBaseUrl } = await resolvePrivateKey(opts);
   const { client, health } = await connect(opts, url);
-  const report: Report = { actions: [], warnings: [] };
+  const report: Report = { actions: [], warnings: [], notes: [] };
 
   // Saved ids are only meaningful on the server and company they came from.
   const sameServer = saved?.paperclip_url === client.baseUrl;
   const company = await resolveCompany(client, opts.company, sameServer ? saved?.company_id : undefined);
   const sameCompany = sameServer && saved?.company_id === company.id;
   if (saved && !sameCompany) {
-    report.warnings.push(`Saved settings pointed at another Paperclip company (${saved.company_id}) and now point at this one; that install is still in place (remove it with --uninstall --company ${saved.company_id}).`);
+    report.warnings.push(`Saved settings pointed at another Paperclip company (${saved.company_id}) and now point at this one; that install is still in place (remove it with --uninstall --company ${saved.company_id}${sameServer ? '' : ` --paperclip-url ${saved.paperclip_url}`}).`);
   }
   const agents = await client.get<AgentRecord[]>(`/api/companies/${company.id}/agents`);
   const lead = pick(agents, opts.leadAgent, 'agent');
   if (lead.name.toLowerCase() === AGENT_NAME.toLowerCase()) {
     throw new CliError('INVALID_ARGS', `--lead-agent must be the agent that implements optimizations, not the "${AGENT_NAME}" agent itself.`);
   }
-  const existingAgent = findManagedAgent(agents);
+  const existingAgent = findManagedAgent(agents, sameCompany ? saved?.agent_id : undefined);
   const project = await ensureProject(client, company.id, opts.project, sameCompany ? saved?.project_id : undefined, report);
   const secretId = await ensureSecret(client, company.id, key, report);
   const agent = await ensureAgent(client, company.id, existingAgent, command, secretId, lead.id, report);
@@ -585,6 +596,7 @@ async function terminateAndDelete(client: PaperclipClient, agent: AgentRecord, r
       break;
     }
     if (Date.now() > deadline) {
+      addAction(report, { resource: 'agent', action: 'remove', name: AGENT_NAME, id: agent.id, note: 'terminating; not deleted yet' });
       report.warnings.push(`The "${AGENT_NAME}" agent is still terminating; delete it in Paperclip once it has stopped.`);
       return;
     }
@@ -604,7 +616,7 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
   const saved = await loadPaperclipConfig();
   const url = opts.paperclipUrl ?? saved?.paperclip_url ?? DEFAULT_PAPERCLIP_URL;
   const { client } = await connect(opts, url);
-  const report: Report = { actions: [], warnings: [] };
+  const report: Report = { actions: [], warnings: [], notes: [] };
   const sameServer = saved?.paperclip_url === client.baseUrl;
   const company = await resolveCompany(client, opts.company, sameServer ? saved?.company_id : undefined);
 
@@ -622,13 +634,12 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
   }
 
   const agents = await client.get<AgentRecord[]>(`/api/companies/${company.id}/agents`);
-  const named = agents.filter((a) => a.name === AGENT_NAME && a.status !== 'terminated');
-  const agent = named.find(isManaged);
+  const agent = liveManagedAgent(agents, sameServer ? saved?.agent_id : undefined);
   if (agent) {
     await terminateAndDelete(client, agent, report);
   } else {
     addAction(report, { resource: 'agent', action: 'absent', name: AGENT_NAME });
-    if (named.length > 0) {
+    if (agents.some((a) => a.name === AGENT_NAME && a.status !== 'terminated')) {
       report.warnings.push(`An agent named "${AGENT_NAME}" exists that this command did not create; it was left alone.`);
     }
   }
@@ -645,6 +656,9 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
   // Only the install in the saved company is tracked; removing a different one leaves the saved settings alone.
   if (!opts.dryRun && saved && sameServer && saved.company_id === company.id) {
     await deletePaperclipConfig();
+    report.notes.push(`Removed ${paperclipConfigPath()}.`);
+  } else if (saved && !opts.dryRun) {
+    report.notes.push(`Kept ${paperclipConfigPath()}: it belongs to a different install.`);
   }
   return { report, client };
 }
@@ -654,7 +668,7 @@ const FUTURE: Record<Verb, string> = { create: 'would create', update: 'would up
 
 function printReport(opts: PaperclipInstallOptions, report: Report, calls: PlannedCall[], extra: Record<string, unknown>): void {
   if (opts.json) {
-    logger.json({ ok: true, dry_run: opts.dryRun === true, ...extra, actions: report.actions, planned_calls: opts.dryRun ? calls : undefined, warnings: report.warnings, webhook: report.webhook });
+    logger.json({ ok: true, dry_run: opts.dryRun === true, ...extra, actions: report.actions, planned_calls: opts.dryRun ? calls : undefined, warnings: report.warnings, notes: report.notes, webhook: report.webhook });
     return;
   }
   const words = opts.dryRun ? FUTURE : PAST;
@@ -664,7 +678,7 @@ function printReport(opts: PaperclipInstallOptions, report: Report, calls: Plann
   for (const a of report.actions) {
     const id = a.id ? ` (${a.id})` : '';
     const note = a.note ? `: ${a.note}` : '';
-    logger.info(`  ${words[a.action]} ${a.resource} "${stripAnsiEscapes(a.name)}"${id}${note}`);
+    logger.info(`  ${words[a.action]} ${a.resource} "${a.name}"${id}${note}`);
   }
   if (opts.dryRun) {
     logger.info('Planned API calls:');
@@ -678,6 +692,9 @@ function printReport(opts: PaperclipInstallOptions, report: Report, calls: Plann
   if (report.webhook) {
     // Shown once: Paperclip cannot return the secret again. Written directly because logger.info masks long hex strings.
     process.stdout.write(`Webhook URL: ${stripAnsiEscapes(report.webhook.url)}\nWebhook secret (shown once; send as "Authorization: Bearer <secret>"): ${stripAnsiEscapes(report.webhook.secret)}\n`);
+  }
+  for (const n of report.notes) {
+    logger.info(n);
   }
   if (!opts.dryRun && !opts.uninstall) {
     logger.info(`Saved settings to ${paperclipConfigPath()}.`);

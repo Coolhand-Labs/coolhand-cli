@@ -922,6 +922,10 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
   }
   const skills = stringListFlag(parsed.flags.skill);
   if (skills) {
+    const bad = skills.find((name) => !/^[a-z0-9][a-z0-9-]*$/i.test(name));
+    if (bad !== undefined) {
+      throw new CliError('INVALID_ARGS', `--skill "${bad}" is not a skill name in Coolhand-Labs/skills (letters, digits and dashes only).`);
+    }
     opts.skills = skills;
   }
   for (const [flag, key] of [
