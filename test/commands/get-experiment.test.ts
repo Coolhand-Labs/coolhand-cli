@@ -59,6 +59,18 @@ describe('get-experiment command', () => {
     spy.mockRestore();
   });
 
+  test('a status-only response (public key in the private slot) is an error, not a crash', async () => {
+    const statusOnly = Object.fromEntries(
+      Object.entries(experimentDetail).filter(([k]) => !['arms', 'revisions', 'result'].includes(k))
+    );
+    mockGetExperimentByKey.mockResolvedValue(statusOnly);
+    const text = await output(() => runByKey({ key: 'checkout-copy' }));
+    expect(text).toContain('status-only view');
+    expect(text).toContain("Run 'coolhand login --scope private' to store one.");
+    expect(text).not.toContain('was rejected');
+    expect(text).toContain('[EXPERIMENT_ERROR]');
+  });
+
   test('a 404 names the id', async () => {
     mockGetExperiment.mockRejectedValue(new HttpError('Experiment request failed (404): {}', 404));
     const text = await output(() => run({ id: 'exp_9' }));
@@ -86,15 +98,32 @@ describe('get-experiment-by-key command', () => {
     expect(spy).toHaveBeenCalledWith({
       ok: false,
       error: 'EXPERIMENT_ERROR',
-      message: 'No experiment with key "nope" for this client.',
+      message: 'No experiment with key "nope" for this client (or the stored key isn\'t a private key).',
     });
     spy.mockRestore();
   });
 
-  test('a key coolhand-node refuses before sending is reported, not thrown', async () => {
-    mockGetExperimentByKey.mockRejectedValue(new Error('getExperimentByKey: key must not contain "." or ".." path segments'));
-    const text = await output(() => runByKey({ key: 'a/../b' }));
-    expect(text).toContain('path segments');
-    expect(text).toContain('[EXPERIMENT_ERROR]');
+  test('a key coolhand-node refuses before sending points at get-experiment <id>', async () => {
+    mockGetExperimentByKey.mockRejectedValue(
+      new Error('getExperimentByKey: key must not contain "//" (got: "a//b")')
+    );
+    const text = await output(() => runByKey({ key: 'a//b' }));
+    expect(text).toBe(
+      'Error: Key "a//b" can\'t be looked up by key (key must not contain "//"); use coolhand get-experiment <id> [EXPERIMENT_ERROR]'
+    );
+  });
+
+  test('a key the server could not hold is reported as INVALID_ARGS', async () => {
+    mockGetExperimentByKey.mockRejectedValue(
+      new Error('getExperimentByKey: key must not have leading or trailing whitespace (got: " exp")')
+    );
+    const spy = jest.spyOn(logger, 'json');
+    expect(await runByKey({ key: ' exp', json: true })).toBe(1);
+    expect(spy).toHaveBeenCalledWith({
+      ok: false,
+      error: 'INVALID_ARGS',
+      message: '" exp" is not a valid experiment key (key must not have leading or trailing whitespace)',
+    });
+    spy.mockRestore();
   });
 });

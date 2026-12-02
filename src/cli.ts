@@ -125,6 +125,12 @@ const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-
 /** Flags whose repeated occurrences accumulate into an array instead of overwriting. */
 const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclude-skill', 'source', 'arm']);
 
+/**
+ * Repeatable flags whose command rejects an occurrence without a value. Once given bare, the flag
+ * stays `true` so neither an earlier nor a later value can hide the missing one.
+ */
+const STICKY_BARE_FLAGS = new Set(['arm']);
+
 const COMMANDS: CommandMeta[] = [
   {
     name: 'login',
@@ -627,10 +633,10 @@ const COMMANDS: CommandMeta[] = [
     usage: 'coolhand update-experiment <experiment-id> [options]',
     options: [
       { flag: '--name NAME', description: 'New display name' },
-      { flag: '--hypothesis TEXT', description: 'New hypothesis' },
+      { flag: '--hypothesis TEXT', description: 'New hypothesis (max 2000 characters)' },
       { flag: '--primary-metric VALUE', description: 'New primary metric (running tests only; re-scores it)' },
       { flag: '--evaluate-at TS', description: 'New conclusion time, ISO8601 (running tests only)' },
-      { flag: '--status VALUE', description: 'End the test: concluded (scores it one last time) or cancelled. An ended test cannot be reopened' },
+      { flag: '--status VALUE', description: "End the test: concluded (scores it one last time) or cancelled. A test that hasn't started can only be cancelled. An ended test cannot be reopened" },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
@@ -819,6 +825,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
   const setValueFlag = (name: string, value: string): void => {
     const prev = flags[name];
+    if (STICKY_BARE_FLAGS.has(name) && prev === true) {
+      return;
+    }
     if (REPEATABLE_FLAGS.has(name) && typeof prev === 'string') {
       flags[name] = [prev, value];
     } else if (REPEATABLE_FLAGS.has(name) && Array.isArray(prev)) {
@@ -1709,11 +1718,41 @@ function listExperimentsOptions(parsed: ParsedArgs): ListExperimentsOptions {
   return opts;
 }
 
-function getExperimentOptions(parsed: ParsedArgs): GetExperimentOptions {
+/**
+ * These commands read one positional, and `parseArgs` makes everything after `--` positional, so
+ * a flag typed after `--` (or a stray second argument) would otherwise be dropped without a word.
+ */
+function rejectExtraPositionals(parsed: ParsedArgs, command: string, argName: string, example: string): void {
+  const extra = parsed.positional[1];
+  if (extra !== undefined) {
+    throw new CliError(
+      'INVALID_ARGS',
+      `${command} takes one ${argName} argument but also got "${extra}"; flags go before --, as in ${example}`
+    );
+  }
+}
+
+/**
+ * The `<experiment-id>` positional. coolhand-node refuses a blank, `.` or `..` id before sending
+ * (URL parsing would resolve the dot segments away), so it is reported as a usage error instead.
+ */
+function experimentIdArg(parsed: ParsedArgs, command: string): string {
   const id = parsed.positional[0];
   if (!id) {
-    throw new CliError('INVALID_ARGS', 'get-experiment requires an <experiment-id> argument');
+    throw new CliError('INVALID_ARGS', `${command} requires an <experiment-id> argument`);
   }
+  if (id.trim() === '' || id === '.' || id === '..') {
+    throw new CliError(
+      'INVALID_ARGS',
+      `${command}: "${id}" is not an experiment ID; use the ID that coolhand list-experiments prints`
+    );
+  }
+  rejectExtraPositionals(parsed, command, '<experiment-id>', `coolhand ${command} --json -- ${id}`);
+  return id;
+}
+
+function getExperimentOptions(parsed: ParsedArgs): GetExperimentOptions {
+  const id = experimentIdArg(parsed, 'get-experiment');
   const opts: GetExperimentOptions = { id };
   if (typeof parsed.flags['client-id'] === 'string') {
     opts.clientId = parsed.flags['client-id'];
@@ -1727,8 +1766,12 @@ function getExperimentOptions(parsed: ParsedArgs): GetExperimentOptions {
 function getExperimentByKeyOptions(parsed: ParsedArgs): GetExperimentByKeyOptions {
   const key = parsed.positional[0];
   if (!key) {
-    throw new CliError('INVALID_ARGS', 'get-experiment-by-key requires a <key> argument');
+    throw new CliError(
+      'INVALID_ARGS',
+      'get-experiment-by-key requires a <key> argument (for a key starting with "-", put -- before it and any flags before --: coolhand get-experiment-by-key --json -- -abc)'
+    );
   }
+  rejectExtraPositionals(parsed, 'get-experiment-by-key', '<key>', 'coolhand get-experiment-by-key --json -- -abc');
   const opts: GetExperimentByKeyOptions = { key };
   if (typeof parsed.flags['client-id'] === 'string') {
     opts.clientId = parsed.flags['client-id'];
@@ -1744,6 +1787,9 @@ function registerExperimentOptions(parsed: ParsedArgs): RegisterExperimentOption
   const name = textFlag(parsed, 'name');
   const evaluateAt = timestampFlag(parsed, 'evaluate-at');
   const armFlag = parsed.flags['arm'];
+  if (armFlag === true) {
+    throw new CliError('INVALID_ARGS', '--arm requires a value (key=K,role=champion|challenger[,...])');
+  }
   const armSpecs = Array.isArray(armFlag) ? armFlag : typeof armFlag === 'string' ? [armFlag] : [];
   if (key === undefined || name === undefined || evaluateAt === undefined || armSpecs.length === 0) {
     throw new CliError('INVALID_ARGS', 'register-experiment requires --key, --name, --evaluate-at and an --arm for each arm');
@@ -1780,10 +1826,7 @@ function registerExperimentOptions(parsed: ParsedArgs): RegisterExperimentOption
 }
 
 function updateExperimentOptions(parsed: ParsedArgs): UpdateExperimentOptions {
-  const id = parsed.positional[0];
-  if (!id) {
-    throw new CliError('INVALID_ARGS', 'update-experiment requires an <experiment-id> argument');
-  }
+  const id = experimentIdArg(parsed, 'update-experiment');
   const changes: UpdateExperimentParams = {};
   const name = textFlag(parsed, 'name');
   if (name !== undefined) {

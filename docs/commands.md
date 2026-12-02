@@ -407,8 +407,9 @@ belonging to another client all return "not found".
 
 ## Experiments
 
-An experiment is an A/B test Coolhand scores nightly against its `primary_metric`: one it detected
-in your traffic, one registered over the API, or one Squishling runs on live calls. These commands
+An experiment is an A/B test Coolhand scores nightly against its `primary_metric`. Its origin says
+where it came from: detected in your traffic, a bake-off, set up by an admin, registered over the API,
+or run by Squishling on live calls. These commands
 list, read, register and end them. All five require a **private** key (`coolhand login --scope
 private`); a public key is rejected. Experiment ids are hashids. The experiment service that reports
 Squishling's exposures has no CLI command: it belongs inside your app (see coolhand-node's
@@ -447,8 +448,14 @@ Fetches one experiment, by the hashid `list-experiments` returns or by the key i
 with. Both print its fields, its arms, its Squishling revisions (one per fingerprint, with its share
 of traffic) and its last evaluation (`result`, as JSON). An arm with no template is scored on the
 logs tagged with it, and the command prints the `declared` value to send on those logs. Quote a key
-that contains `#` or `?`. A key with an empty, `.` or `..` path part (`a//b`, `a/../b`) can't be
-looked up by key; use its id. An unknown id or key, and another client's, return "not found".
+that contains `#` or `?`. Put `--` before a key that starts with `-`, or it is read as a flag, and
+put any flags before `--`: `coolhand get-experiment-by-key --json -- -abc`. Everything after `--` is
+read as an argument, so a second argument (such as a flag typed after `--`) is rejected as
+`INVALID_ARGS`, as it is for `get-experiment` and `update-experiment`. A key with an empty, `.` or `..` path part (`a//b`,
+`exp/`, `a/../b`) can't be looked up by key; use its id. A key no experiment can have (blank, over
+255 characters, leading or trailing whitespace, control or invisible characters) is rejected as
+`INVALID_ARGS` without a request. An unknown id or key, and another client's, return "not found"
+(by key, a public key stored in the private-key slot can too).
 
 | Flag | Description |
 |------|-------------|
@@ -465,9 +472,9 @@ coolhand register-experiment --key KEY --name NAME --evaluate-at TS \
   [--client-id ID] [--json]
 ```
 
-Registers an A/B test and prints it. Give one `--arm` per arm: 2 to 10 of them, exactly one with
-`role=champion` (your current behaviour); the server enforces both. Each `--arm` is comma-separated
-`FIELD=VALUE` pairs (values can't contain commas):
+Registers an A/B test and prints it. Give one `--arm` per arm: 2 to 10 of them, no two on the same
+template, and exactly one with `role=champion` (your current behaviour); the server enforces these.
+Each `--arm` is comma-separated `FIELD=VALUE` pairs (values can't contain commas):
 
 | Arm field | Description |
 |-----------|-------------|
@@ -484,7 +491,7 @@ set or too many running tests is reported with the server's field errors.
 
 | Flag | Description |
 |------|-------------|
-| `--key KEY` | Your key for the experiment, unique within the client: letters, digits and `_.:#/?!-`, not starting with `auto-` (required) |
+| `--key KEY` | Your key for the experiment, unique within the client: up to 255 letters, digits and `_.:#/?!-`, not starting with `auto-` (required) |
 | `--name NAME` | Display name (required) |
 | `--evaluate-at TS` | When the test concludes, ISO8601 (required) |
 | `--arm SPEC` | One per arm, see above (required, repeatable) |
@@ -506,16 +513,17 @@ coolhand update-experiment <experiment-id> [--name NAME] [--hypothesis TEXT] [--
 Changes an experiment and prints it; only the flags given are sent, and at least one is required.
 `--primary-metric` and `--evaluate-at` apply only while the test is running (a new metric re-scores
 it). `--status concluded` ends a running test and scores it one last time over its traffic so far;
-`--status cancelled` stops it. A concluded or cancelled test can't be reopened. Works on detected
+`--status cancelled` stops it. A test that hasn't started yet can only be cancelled (the server
+refuses `concluded` with a `422`). A concluded or cancelled test can't be reopened. Works on detected
 tests too.
 
 | Flag | Description |
 |------|-------------|
 | `--name NAME` | New display name |
-| `--hypothesis TEXT` | New hypothesis |
+| `--hypothesis TEXT` | New hypothesis (max 2000 characters) |
 | `--primary-metric VALUE` | New primary metric (running tests only) |
 | `--evaluate-at TS` | New conclusion time, ISO8601 (running tests only) |
-| `--status VALUE` | End the test: `concluded` or `cancelled` |
+| `--status VALUE` | End the test: `concluded` or `cancelled` (a test that hasn't started can only be `cancelled`) |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
 

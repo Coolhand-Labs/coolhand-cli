@@ -725,12 +725,65 @@ describe('run', () => {
     expect(runGetExperimentByKeyCommand).toHaveBeenCalledWith({ key: 'TicketTriage#call/haiku_is_enough' });
   });
 
+  test('get-experiment-by-key takes a key starting with "-" after --', async () => {
+    await run(['get-experiment-by-key', '--', '-abc']);
+    expect(runGetExperimentByKeyCommand).toHaveBeenCalledWith({ key: '-abc' });
+  });
+
+  test('get-experiment-by-key takes flags before -- and the key after it', async () => {
+    await run(['get-experiment-by-key', '--json', '--client-id', 'acme', '--', '-abc']);
+    expect(runGetExperimentByKeyCommand).toHaveBeenLastCalledWith({ key: '-abc', clientId: 'acme', json: true });
+  });
+
+  test.each([
+    [['get-experiment-by-key', '--', '-abc', '--json', '--client-id', 'acme'], '--json'],
+    [['get-experiment-by-key', 'k1', 'k2'], 'k2'],
+    [['get-experiment', '--', 'exp_1', '--client-id', 'acme'], '--client-id'],
+    [['get-experiment', 'exp_1', 'exp_2'], 'exp_2'],
+    [['update-experiment', '--name', 'x', '--', 'exp_1', '--status', 'cancelled'], '--status'],
+  ])('%j rejects the extra argument as INVALID_ARGS before calling the command', async (argv, extra) => {
+    (runGetExperimentCommand as jest.Mock).mockClear();
+    (runGetExperimentByKeyCommand as jest.Mock).mockClear();
+    (runUpdateExperimentCommand as jest.Mock).mockClear();
+    const spy = jest.spyOn(logger, 'json');
+    expect(await run([argv[0], '--json', ...argv.slice(1)])).toBe(1);
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ok: false,
+        error: 'INVALID_ARGS',
+        message: expect.stringMatching(new RegExp(`also got "${extra}"; flags go before --`)),
+      })
+    );
+    spy.mockRestore();
+    expect(runGetExperimentCommand).not.toHaveBeenCalled();
+    expect(runGetExperimentByKeyCommand).not.toHaveBeenCalled();
+    expect(runUpdateExperimentCommand).not.toHaveBeenCalled();
+  });
+
   test.each(['get-experiment', 'get-experiment-by-key', 'update-experiment'])(
     '%s without its positional argument returns exit 1',
     async (command) => {
       expect(await run([command, '--name', 'x'])).toBe(1);
     }
   );
+
+  test.each([
+    [['get-experiment', '.']],
+    [['get-experiment', '..']],
+    [['get-experiment', ' ']],
+    [['update-experiment', '..', '--name', 'x']],
+  ])('%j rejects the id as INVALID_ARGS before calling the command', async (argv) => {
+    (runGetExperimentCommand as jest.Mock).mockClear();
+    (runUpdateExperimentCommand as jest.Mock).mockClear();
+    const spy = jest.spyOn(logger, 'json');
+    expect(await run([...argv, '--json'])).toBe(1);
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({ ok: false, error: 'INVALID_ARGS', message: expect.stringContaining('is not an experiment ID') })
+    );
+    spy.mockRestore();
+    expect(runGetExperimentCommand).not.toHaveBeenCalled();
+    expect(runUpdateExperimentCommand).not.toHaveBeenCalled();
+  });
 
   test('register-experiment builds the experiment, one arm per --arm', async () => {
     const code = await run([
@@ -799,6 +852,23 @@ describe('run', () => {
   ])('register-experiment rejects %j with exit 1 before calling the command', async (argv) => {
     (runRegisterExperimentCommand as jest.Mock).mockClear();
     expect(await run(argv)).toBe(1);
+    expect(runRegisterExperimentCommand).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [[...registerBase, '--arm', 'key=a,role=champion', '--arm', 'key=b,role=challenger', '--arm']],
+    [[...registerBase, '--arm', '--arm', 'key=a,role=champion', '--arm', 'key=b,role=challenger']],
+  ])('register-experiment reports a bare --arm in %j as missing its value', async (argv) => {
+    (runRegisterExperimentCommand as jest.Mock).mockClear();
+    const infoSpy = jest.spyOn(logger, 'info').mockImplementation(() => {});
+    try {
+      expect(await run(argv)).toBe(1);
+      const text = infoSpy.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(text).toContain('--arm requires a value (key=K,role=champion|challenger[,...])');
+      expect(text).toContain('[INVALID_ARGS]');
+    } finally {
+      infoSpy.mockRestore();
+    }
     expect(runRegisterExperimentCommand).not.toHaveBeenCalled();
   });
 
