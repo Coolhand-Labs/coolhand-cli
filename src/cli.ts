@@ -313,7 +313,7 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--hook-output claude|plain|json', description: "claude: the SessionStart hook JSON that adds the line as context; plain: the line (default); json: the counts and the line" },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
     ],
-    notes: `Never waits on the network: it prints from the cache and refreshes it in a background process when it is older than ${INBOX_REFRESH_AFTER_MS / 60_000} minutes. Prints nothing, and exits 0, when no optimization applies or on any failure (no key, offline, not a git repository); failures are logged to ~/.coolhand/capture-turns/hook.log. Needs a private key.`,
+    notes: `Never waits on the network: it prints from the cache and refreshes it in a background process when it is older than ${INBOX_REFRESH_AFTER_MS / 60_000} minutes. Prints nothing, and exits 0, when no optimization applies to this repository and none is waiting to be matched to a repo, or on any failure (no key, offline, not a git repository); failures are logged to ~/.coolhand/capture-turns/hook.log. Needs a private key.`,
   },
   {
     name: 'search-feedback',
