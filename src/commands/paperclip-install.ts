@@ -270,6 +270,8 @@ async function ensureSecret(client: PaperclipClient, companyId: string, key: str
   return created.id;
 }
 
+const secretRef = (secretId: string): EnvBinding => ({ type: 'secret_ref', secretId, version: 'latest' });
+
 function desiredAgent(command: string, secretId: string, leadId: string): Record<string, unknown> {
   return {
     name: AGENT_NAME,
@@ -283,7 +285,7 @@ function desiredAgent(command: string, secretId: string, leadId: string): Record
       args: ['paperclip', 'heartbeat'],
       cwd: os.homedir(),
       timeoutSec: AGENT_TIMEOUT_SEC,
-      env: { [SECRET_ENV]: { type: 'secret_ref', secretId, version: 'latest' } },
+      env: { [SECRET_ENV]: secretRef(secretId) },
     },
     // The routine drives the agent, not Paperclip's own timer.
     runtimeConfig: { heartbeat: { enabled: false } },
@@ -294,8 +296,8 @@ function desiredAgent(command: string, secretId: string, leadId: string): Record
 function agentMatches(agent: AgentRecord, desired: Record<string, unknown>): boolean {
   const want = desired.adapterConfig as Record<string, unknown>;
   const have = agent.adapterConfig ?? {};
-  const ref = (have.env as Record<string, { secretId?: string; version?: string }> | undefined)?.[SECRET_ENV];
-  const wantRef = (want.env as Record<string, { secretId?: string; version?: string }>)[SECRET_ENV];
+  const ref = have.env?.[SECRET_ENV];
+  const wantRef = (want.env as Record<string, EnvBinding>)[SECRET_ENV];
   return (
     have.command === want.command &&
     JSON.stringify(have.args) === JSON.stringify(want.args) &&
@@ -422,8 +424,6 @@ async function ensureAgent(
   }
   return agent;
 }
-
-const secretRef = (secretId: string): EnvBinding => ({ type: 'secret_ref', secretId, version: 'latest' });
 
 /** A binding to this install's secret, whatever version it is pinned to. */
 function isBoundTo(binding: EnvBinding | undefined, secretId: string): boolean {
@@ -646,7 +646,7 @@ async function install(opts: PaperclipInstallOptions, deps: InstallDeps): Promis
   if (leadBound) {
     report.notes.push(`The lead agent "${lead.name}" will be able to read the Coolhand private key (${SECRET_ENV} in its environment); it can read everything for this client. Re-run without --bind-key-to-lead to remove it.`);
   } else if (!opts.bindKeyToLead) {
-    report.notes.push(`The lead agent "${lead.name}" has no Coolhand key, so claim-optimization, complete-optimization and close-optimization only work if it has one of its own for this client; --bind-key-to-lead gives it this one (it can read everything for this client). See docs/paperclip.md.`);
+    report.notes.push(`Install gave the lead agent "${lead.name}" no Coolhand key, so claim-optimization, complete-optimization and close-optimization only work if it has one of its own for this client; --bind-key-to-lead gives it this one (it can read everything for this client). See docs/paperclip.md.`);
   }
   const routine = await ensureRoutine(client, company.id, project.id, agent.id, report);
   await ensureTriggers(client, routine, opts.webhook === true, report);

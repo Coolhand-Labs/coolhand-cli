@@ -462,7 +462,7 @@ describe('paperclip install', () => {
       expect(leadPatches()).toEqual([]);
       expect(lead().adapterConfig.env.COOLHAND_PRIVATE_KEY).toBeUndefined();
       const text = output.join('\n');
-      expect(text).toMatch(/lead agent "Eng Lead" has no Coolhand key.*--bind-key-to-lead/);
+      expect(text).toMatch(/gave the lead agent "Eng Lead" no Coolhand key.*--bind-key-to-lead/);
       expect(text).not.toMatch(/will be able to read/);
     });
 
@@ -474,7 +474,7 @@ describe('paperclip install', () => {
       expect(coolhandAgents()[0].adapterConfig.env.COOLHAND_PRIVATE_KEY).toEqual(ref());
       const text = everythingPrinted();
       expect(text).toMatch(/lead agent "Eng Lead" will be able to read the Coolhand private key.*can read everything for this client/);
-      expect(text).not.toMatch(/has no Coolhand key/);
+      expect(text).not.toMatch(/no Coolhand key/);
       expect(text).not.toContain(PRIVATE_KEY);
       expect(JSON.stringify(fake.state.agents)).not.toContain(PRIVATE_KEY);
     });
