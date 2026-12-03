@@ -1,4 +1,5 @@
 import type { ExperimentArm, ExperimentDetail, ExperimentSummary } from 'coolhand-node';
+import { redact, stripAnsiEscapes } from './logger.js';
 
 const SUMMARY_FIELDS: Array<{ key: keyof ExperimentSummary; label: string }> = [
   { key: 'id', label: 'ID' },
@@ -64,4 +65,14 @@ export function experimentLines(e: ExperimentDetail): string[] {
     lines.push('', 'Result', '------', JSON.stringify(e.result, null, 2));
   }
   return lines;
+}
+
+/**
+ * Text output goes through `logger.info`, which masks hex runs that look like API keys. A key or `declared`
+ * value made of such a run would print as REDACTED, and copying it would tag logs with the wrong value.
+ */
+export function redactionNote(text: string): string | undefined {
+  return redact(text) === stripAnsiEscapes(text)
+    ? undefined
+    : 'Some values look like API keys and are shown as REDACTED; use --json for the exact values.';
 }
