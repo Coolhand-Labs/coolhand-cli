@@ -646,7 +646,10 @@ async function install(opts: PaperclipInstallOptions, deps: InstallDeps): Promis
   if (leadBound) {
     report.notes.push(`The lead agent "${lead.name}" will be able to read the Coolhand private key (${SECRET_ENV} in its environment); it can read everything for this client. Re-run without --bind-key-to-lead to remove it.`);
   } else if (!opts.bindKeyToLead) {
-    report.notes.push(`Install gave the lead agent "${lead.name}" no Coolhand key, so claim-optimization, complete-optimization and close-optimization only work if it has one of its own for this client; --bind-key-to-lead gives it this one (it can read everything for this client). See docs/paperclip.md.`);
+    const how = ADAPTERS_WITHOUT_ENV.has(lead.adapterType ?? '')
+      ? `its ${lead.adapterType} adapter takes no environment variables, so it needs a credential another way`
+      : '--bind-key-to-lead gives it this one (it can read everything for this client)';
+    report.notes.push(`Install gave the lead agent "${lead.name}" no Coolhand key, so claim-optimization, complete-optimization and close-optimization only work if it has one of its own for this client; ${how}. See docs/paperclip.md.`);
   }
   const routine = await ensureRoutine(client, company.id, project.id, agent.id, report);
   await ensureTriggers(client, routine, opts.webhook === true, report);

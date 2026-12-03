@@ -466,6 +466,13 @@ describe('paperclip install', () => {
       expect(text).not.toMatch(/will be able to read/);
     });
 
+    test('the reminder does not suggest the flag to a lead whose adapter takes no environment', async () => {
+      lead().adapterType = 'http';
+      await install();
+      expect(output.join('\n')).toMatch(/http adapter takes no environment variables.*another way/);
+      expect(output.join('\n')).not.toMatch(/--bind-key-to-lead gives it/);
+    });
+
     test('binds the same secret as COOLHAND_PRIVATE_KEY, keeps the lead\'s other settings, and prints a notice', async () => {
       await install({ bindKeyToLead: true });
 
