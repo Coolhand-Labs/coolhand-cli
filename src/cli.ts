@@ -136,7 +136,7 @@ interface CommandMeta {
   notes?: string;
 }
 
-const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version', 'repo-auto']);
+const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version', 'repo-auto', 'adopt']);
 
 /** Flags whose repeated occurrences accumulate into an array instead of overwriting. */
 const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclude-skill', 'source', 'arm']);
@@ -316,6 +316,7 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--webhook', description: 'Also add a webhook trigger; its URL and secret are shown once' },
       { flag: '--skill NAME', description: 'Skill to import from Coolhand-Labs/skills (repeatable; default: coolhand-triage)' },
       { flag: '--uninstall', description: 'Remove the agent, routine and secret; issues are left alone' },
+      { flag: '--adopt', description: 'Take over the one existing routine and secret with the Coolhand names that were not created by this command (the secret value is replaced); they are then marked as managed' },
       { flag: '--dry-run', description: 'Print the planned changes and API calls without changing anything' },
       { flag: '--allow-untested-version', description: 'Continue on a Paperclip version this CLI was not tested with' },
       { flag: '--client-id ID', description: 'Use a specific stored client (its private key is stored in Paperclip)' },
@@ -737,7 +738,7 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--name NAME', description: 'New display name' },
       { flag: '--hypothesis TEXT', description: 'New hypothesis (max 2000 characters)' },
       { flag: '--primary-metric VALUE', description: 'New primary metric (running tests only; re-scores it)' },
-      { flag: '--evaluate-at TS', description: 'New conclusion time, ISO8601 (running tests only)' },
+      { flag: '--evaluate-at TS', description: 'New conclusion time, ISO8601 (running tests only; re-scores it)' },
       { flag: '--status VALUE', description: "End the test: concluded (scores it one last time) or cancelled. A test that hasn't started can only be cancelled. An ended test cannot be reopened" },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
@@ -1098,6 +1099,7 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
   for (const [flag, key] of [
     ['webhook', 'webhook'],
     ['uninstall', 'uninstall'],
+    ['adopt', 'adopt'],
     ['dry-run', 'dryRun'],
     ['allow-untested-version', 'allowUntestedVersion'],
     ['json', 'json'],
@@ -1107,7 +1109,7 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
     }
   }
   if (opts.uninstall) {
-    const installOnly = [['--lead-agent', opts.leadAgent], ['--client-id', opts.clientId], ['--project', opts.project], ['--daily-cap', opts.dailyCap], ['--skill', opts.skills], ['--webhook', opts.webhook]]
+    const installOnly = [['--lead-agent', opts.leadAgent], ['--client-id', opts.clientId], ['--project', opts.project], ['--daily-cap', opts.dailyCap], ['--skill', opts.skills], ['--webhook', opts.webhook], ['--adopt', opts.adopt]]
       .filter(([, value]) => value !== undefined)
       .map(([flag]) => flag);
     if (installOnly.length > 0) {
@@ -1949,15 +1951,26 @@ function enumFlag<T extends string>(parsed: ParsedArgs, name: string, allowed: r
   return value;
 }
 
-/** `--arm key=K,role=R[,name=N][,template_id=ID][,template_external_key=K]`. Values can't contain commas. */
+const ARM_NEEDS_VALUE = '--arm requires a value (key=K,role=champion|challenger[,...])';
+
+/** `--arm key=K,role=R[,name=N][,template_id=ID|,template_external_key=K]`. Values can't contain commas. */
 function parseArm(spec: string): RegisterExperimentArm {
+  if (spec.trim() === '') {
+    throw new CliError('INVALID_ARGS', ARM_NEEDS_VALUE);
+  }
   const fields: Partial<Record<(typeof ARM_FIELDS)[number], string>> = {};
   for (const part of spec.split(',')) {
+    if (part.trim() === '') {
+      throw new CliError('INVALID_ARGS', `--arm "${spec}": empty part (stray comma?)`);
+    }
     const eq = part.indexOf('=');
     const field = ARM_FIELDS.find((f) => eq > 0 && f === part.slice(0, eq).trim());
     const value = part.slice(eq + 1).trim();
-    if (field === undefined || value.length === 0) {
+    if (field === undefined) {
       throw new CliError('INVALID_ARGS', `--arm "${spec}": each part must be FIELD=VALUE, FIELD one of: ${ARM_FIELDS.join(', ')}`);
+    }
+    if (value.length === 0) {
+      throw new CliError('INVALID_ARGS', `--arm "${spec}": ${field} needs a value`);
     }
     if (fields[field] !== undefined) {
       throw new CliError('INVALID_ARGS', `--arm "${spec}": ${field} is given more than once`);
@@ -1969,10 +1982,34 @@ function parseArm(spec: string): RegisterExperimentArm {
   if (key === undefined || armRole === undefined) {
     throw new CliError('INVALID_ARGS', `--arm "${spec}" needs key=... and role=champion or role=challenger`);
   }
+  if (rest.template_id !== undefined && rest.template_external_key !== undefined) {
+    throw new CliError('INVALID_ARGS', `--arm "${spec}": give template_id or template_external_key, not both`);
+  }
   return { key, role: armRole, ...rest };
 }
 
+/** For a command with no positional arguments: a stray one is usually the rest of an unquoted flag value. */
+function rejectPositionals(parsed: ParsedArgs, command: string): void {
+  const stray = parsed.positional[0];
+  if (stray !== undefined) {
+    throw new CliError(
+      'INVALID_ARGS',
+      `${command} takes no arguments but got "${stray}"; quote a flag value that contains spaces`
+    );
+  }
+}
+
+/** For the experiment write commands, where a mistyped flag would register or keep the wrong value for good. */
+function rejectUnknownFlags(parsed: ParsedArgs, command: string): void {
+  const known = new Set(findCommand(command)?.options.map((o) => o.flag.split(' ')[0].replace(/^--/, '')));
+  const unknown = Object.keys(parsed.flags).find((name) => !known.has(name));
+  if (unknown !== undefined) {
+    throw new CliError('INVALID_ARGS', `${command} has no --${unknown} flag; run coolhand help ${command}`);
+  }
+}
+
 function listExperimentsOptions(parsed: ParsedArgs): ListExperimentsOptions {
+  rejectPositionals(parsed, 'list-experiments');
   const opts: ListExperimentsOptions = {};
   const status = enumFlag(parsed, 'status', EXPERIMENT_STATUSES);
   if (status !== undefined) {
@@ -2009,14 +2046,14 @@ function listExperimentsOptions(parsed: ParsedArgs): ListExperimentsOptions {
 
 /**
  * These commands read one positional, and `parseArgs` makes everything after `--` positional, so
- * a flag typed after `--` (or a stray second argument) would otherwise be dropped without a word.
+ * a flag typed after `--` (or the rest of an unquoted flag value) would otherwise be dropped without a word.
  */
-function rejectExtraPositionals(parsed: ParsedArgs, command: string, argName: string, example: string): void {
+function rejectExtraPositionals(parsed: ParsedArgs, command: string, argName: string): void {
   const extra = parsed.positional[1];
   if (extra !== undefined) {
     throw new CliError(
       'INVALID_ARGS',
-      `${command} takes one ${argName} argument but also got "${extra}"; flags go before --, as in ${example}`
+      `${command} takes one ${argName} argument but also got "${extra}"; quote a flag value that contains spaces, and put any flags before --`
     );
   }
 }
@@ -2036,7 +2073,7 @@ function experimentIdArg(parsed: ParsedArgs, command: string): string {
       `${command}: "${id}" is not an experiment ID; use the ID that coolhand list-experiments prints`
     );
   }
-  rejectExtraPositionals(parsed, command, '<experiment-id>', `coolhand ${command} --json -- ${id}`);
+  rejectExtraPositionals(parsed, command, '<experiment-id>');
   return id;
 }
 
@@ -2055,12 +2092,9 @@ function getExperimentOptions(parsed: ParsedArgs): GetExperimentOptions {
 function getExperimentByKeyOptions(parsed: ParsedArgs): GetExperimentByKeyOptions {
   const key = parsed.positional[0];
   if (!key) {
-    throw new CliError(
-      'INVALID_ARGS',
-      'get-experiment-by-key requires a <key> argument (for a key starting with "-", put -- before it and any flags before --: coolhand get-experiment-by-key --json -- -abc)'
-    );
+    throw new CliError('INVALID_ARGS', 'get-experiment-by-key requires a <key> argument');
   }
-  rejectExtraPositionals(parsed, 'get-experiment-by-key', '<key>', 'coolhand get-experiment-by-key --json -- -abc');
+  rejectExtraPositionals(parsed, 'get-experiment-by-key', '<key>');
   const opts: GetExperimentByKeyOptions = { key };
   if (typeof parsed.flags['client-id'] === 'string') {
     opts.clientId = parsed.flags['client-id'];
@@ -2072,12 +2106,14 @@ function getExperimentByKeyOptions(parsed: ParsedArgs): GetExperimentByKeyOption
 }
 
 function registerExperimentOptions(parsed: ParsedArgs): RegisterExperimentOptions {
+  rejectPositionals(parsed, 'register-experiment');
+  rejectUnknownFlags(parsed, 'register-experiment');
   const key = textFlag(parsed, 'key');
   const name = textFlag(parsed, 'name');
   const evaluateAt = timestampFlag(parsed, 'evaluate-at');
   const armFlag = parsed.flags['arm'];
   if (armFlag === true) {
-    throw new CliError('INVALID_ARGS', '--arm requires a value (key=K,role=champion|challenger[,...])');
+    throw new CliError('INVALID_ARGS', ARM_NEEDS_VALUE);
   }
   const armSpecs = Array.isArray(armFlag) ? armFlag : typeof armFlag === 'string' ? [armFlag] : [];
   if (key === undefined || name === undefined || evaluateAt === undefined || armSpecs.length === 0) {
@@ -2116,6 +2152,7 @@ function registerExperimentOptions(parsed: ParsedArgs): RegisterExperimentOption
 
 function updateExperimentOptions(parsed: ParsedArgs): UpdateExperimentOptions {
   const id = experimentIdArg(parsed, 'update-experiment');
+  rejectUnknownFlags(parsed, 'update-experiment');
   const changes: UpdateExperimentParams = {};
   const name = textFlag(parsed, 'name');
   if (name !== undefined) {

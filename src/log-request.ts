@@ -1,6 +1,7 @@
 import { Coolhand, type CoolhandCallData } from 'coolhand-node';
 import { CliError } from './errors.js';
 import { loadConfig, getClient } from './config.js';
+import { selectKey } from './env-key.js';
 import { DEFAULT_BASE_URL } from './types.js';
 import { PACKAGE_IDENTIFIER } from './version.js';
 
@@ -32,15 +33,15 @@ export async function logRequest(
     throw new CliError('CLIENT_NOT_FOUND', `No client "${opts.clientId}" is configured.`);
   }
 
-  const apiKey = client?.api_key ?? process.env.COOLHAND_API_KEY;
+  const baseUrl = client?.base_url ?? DEFAULT_BASE_URL;
+  // The environment key is only for the default server, never a stored client's custom host.
+  const apiKey = selectKey(client?.api_key, 'COOLHAND_API_KEY', baseUrl);
   if (!apiKey) {
     throw new CliError(
       'NOT_CONFIGURED',
       'Not logged in. Run `coolhand login` to authenticate.'
     );
   }
-
-  const baseUrl = client?.base_url ?? DEFAULT_BASE_URL;
 
   let coolhand: Coolhand;
   try {

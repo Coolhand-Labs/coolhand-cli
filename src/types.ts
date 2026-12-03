@@ -541,6 +541,8 @@ export interface PaperclipInstallOptions {
   dailyCap?: number;
   /** Skills to import from Coolhand-Labs/skills (--skill, repeatable). */
   skills?: string[];
+  /** Take over the one existing routine and secret with the Coolhand names that this command did not create (--adopt). */
+  adopt?: boolean;
   /** Continue on a Paperclip version outside the tested range. */
   allowUntestedVersion?: boolean;
 }

@@ -1,4 +1,5 @@
 import type { ExperimentArm, ExperimentDetail, ExperimentSummary } from 'coolhand-node';
+import { redact, stripAnsiEscapes } from './logger.js';
 
 const SUMMARY_FIELDS: Array<{ key: keyof ExperimentSummary; label: string }> = [
   { key: 'id', label: 'ID' },
@@ -35,6 +36,14 @@ function armLine(a: ExperimentArm): string {
   return `  ${a.key}${name} (${a.role}, ${a.arm_type})${source ? `  ${source}` : ''}`;
 }
 
+// `logger.info` redacts any run of 40+ hex characters as a possible API key, which would hide a full-length
+// fingerprint, so text mode shows a git-style prefix and `--json` carries the whole value.
+const FINGERPRINT_PREFIX = 12;
+
+function shortFingerprint(fingerprint: string): string {
+  return fingerprint.length > FINGERPRINT_PREFIX ? `${fingerprint.slice(0, FINGERPRINT_PREFIX)}…` : fingerprint;
+}
+
 /** The human-readable view of one experiment, shared by the get, register and update commands. */
 export function experimentLines(e: ExperimentDetail): string[] {
   const lines: string[] = [];
@@ -49,11 +58,21 @@ export function experimentLines(e: ExperimentDetail): string[] {
     lines.push('', 'Revisions', '---------');
     for (const r of e.revisions) {
       const traffic = r.traffic_percent === null ? '' : `, ${r.traffic_percent}% of traffic`;
-      lines.push(`  ${r.fingerprint}  (${r.status}${traffic})`);
+      lines.push(`  ${shortFingerprint(r.fingerprint)}  (${r.status}${traffic})`);
     }
   }
   if (Object.keys(e.result).length > 0) {
     lines.push('', 'Result', '------', JSON.stringify(e.result, null, 2));
   }
   return lines;
+}
+
+/**
+ * Text output goes through `logger.info`, which masks hex runs that look like API keys. A key or `declared`
+ * value made of such a run would print as REDACTED, and copying it would tag logs with the wrong value.
+ */
+export function redactionNote(text: string): string | undefined {
+  return redact(text) === stripAnsiEscapes(text)
+    ? undefined
+    : 'Some values look like API keys and are shown as REDACTED; use --json for the exact values.';
 }

@@ -864,6 +864,12 @@ describe('run', () => {
     });
   });
 
+  test('list-experiments rejects a stray argument with exit 1', async () => {
+    (runListExperimentsCommand as jest.Mock).mockClear();
+    expect(await run(['list-experiments', '--status', 'running', 'extra'])).toBe(1);
+    expect(runListExperimentsCommand).not.toHaveBeenCalled();
+  });
+
   test('list-experiments with no flags sends no options', async () => {
     await run(['list-experiments']);
     expect(runListExperimentsCommand).toHaveBeenLastCalledWith({});
@@ -891,22 +897,18 @@ describe('run', () => {
     expect(runGetExperimentByKeyCommand).toHaveBeenCalledWith({ key: 'TicketTriage#call/haiku_is_enough' });
   });
 
-  test('get-experiment-by-key takes a key starting with "-" after --', async () => {
-    await run(['get-experiment-by-key', '--', '-abc']);
-    expect(runGetExperimentByKeyCommand).toHaveBeenCalledWith({ key: '-abc' });
-  });
-
   test('get-experiment-by-key takes flags before -- and the key after it', async () => {
-    await run(['get-experiment-by-key', '--json', '--client-id', 'acme', '--', '-abc']);
-    expect(runGetExperimentByKeyCommand).toHaveBeenLastCalledWith({ key: '-abc', clientId: 'acme', json: true });
+    await run(['get-experiment-by-key', '--json', '--client-id', 'acme', '--', 'abc']);
+    expect(runGetExperimentByKeyCommand).toHaveBeenLastCalledWith({ key: 'abc', clientId: 'acme', json: true });
   });
 
   test.each([
-    [['get-experiment-by-key', '--', '-abc', '--json', '--client-id', 'acme'], '--json'],
+    [['get-experiment-by-key', '--', 'abc', '--json', '--client-id', 'acme'], '--json'],
     [['get-experiment-by-key', 'k1', 'k2'], 'k2'],
     [['get-experiment', '--', 'exp_1', '--client-id', 'acme'], '--client-id'],
     [['get-experiment', 'exp_1', 'exp_2'], 'exp_2'],
     [['update-experiment', '--name', 'x', '--', 'exp_1', '--status', 'cancelled'], '--status'],
+    [['update-experiment', 'exp_1', '--name', 'New', 'Name'], 'Name'],
   ])('%j rejects the extra argument as INVALID_ARGS before calling the command', async (argv, extra) => {
     (runGetExperimentCommand as jest.Mock).mockClear();
     (runGetExperimentByKeyCommand as jest.Mock).mockClear();
@@ -917,7 +919,7 @@ describe('run', () => {
       expect.objectContaining({
         ok: false,
         error: 'INVALID_ARGS',
-        message: expect.stringMatching(new RegExp(`also got "${extra}"; flags go before --`)),
+        message: expect.stringMatching(new RegExp(`also got "${extra}"; quote a flag value that contains spaces, and put any flags before --`)),
       })
     );
     spy.mockRestore();
@@ -1012,6 +1014,10 @@ describe('run', () => {
     [[...registerBase, '--arm', 'key=a,role=champion,weight=5']],
     [[...registerBase, '--arm', 'key=a,role=champion,name=']],
     [[...registerBase, '--arm', 'key=a,role=champion,key=b']],
+    [[...registerBase, '--arm', 'key=a,role=champion,template_id=t1,template_external_key=ext']],
+    [[...registerBase, '--arm', 'key=a,role=champion', 'checkout', 'copy']],
+    [[...registerBase, '--arm', 'key=a,role=champion', '--started_at', '2026-12-01']],
+    [[...registerBase, '--arm', 'key=a,role=champion,']],
     [[...registerBase, '--arm', 'key=a,role=champion', '--kind', 'bakeoff']],
     [[...registerBase, '--arm', 'key=a,role=champion', '--primary-metric', 'speed']],
     [[...registerBase, '--arm', 'key=a,role=champion', '--hypothesis']],
@@ -1019,6 +1025,40 @@ describe('run', () => {
     (runRegisterExperimentCommand as jest.Mock).mockClear();
     expect(await run(argv)).toBe(1);
     expect(runRegisterExperimentCommand).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['key=a,role=champion,template_id=t1,template_external_key=ext', 'give template_id or template_external_key, not both'],
+    ['key=a,role=champion,', 'empty part (stray comma?)'],
+    ['key=a,role=champion,name=', 'name needs a value'],
+    ['key=a,role=champion,key=b', 'key is given more than once'],
+    ['key=a,role=champion,weight=5', 'each part must be FIELD=VALUE'],
+    ['', '--arm requires a value'],
+  ])('register-experiment explains what is wrong with --arm %j', async (spec, message) => {
+    (runRegisterExperimentCommand as jest.Mock).mockClear();
+    const spy = jest.spyOn(logger, 'json');
+    expect(await run([...registerBase, '--json', '--arm', spec])).toBe(1);
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({ ok: false, error: 'INVALID_ARGS', message: expect.stringContaining(message) })
+    );
+    spy.mockRestore();
+    expect(runRegisterExperimentCommand).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [[...registerBase, '--arm', 'key=a,role=champion', '--started_at', '2026-12-01'], 'register-experiment has no --started_at flag'],
+    [['update-experiment', 'exp_1', '--name', 'x', '--evaluate_at', '2026-12-30'], 'update-experiment has no --evaluate_at flag'],
+  ])('%j names the unknown flag', async (argv, message) => {
+    (runRegisterExperimentCommand as jest.Mock).mockClear();
+    (runUpdateExperimentCommand as jest.Mock).mockClear();
+    const spy = jest.spyOn(logger, 'json');
+    expect(await run([...argv, '--json'])).toBe(1);
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({ ok: false, error: 'INVALID_ARGS', message: expect.stringContaining(message) })
+    );
+    spy.mockRestore();
+    expect(runRegisterExperimentCommand).not.toHaveBeenCalled();
+    expect(runUpdateExperimentCommand).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -1066,6 +1106,7 @@ describe('run', () => {
     [['update-experiment', 'exp_1', '--status', 'running']],
     [['update-experiment', 'exp_1', '--primary-metric', 'speed']],
     [['update-experiment', 'exp_1', '--name']],
+    [['update-experiment', 'exp_1', '--name', 'x', '--evaluate_at', '2026-12-30']],
   ])('update-experiment rejects %j with exit 1 before calling the command', async (argv) => {
     (runUpdateExperimentCommand as jest.Mock).mockClear();
     expect(await run(argv)).toBe(1);

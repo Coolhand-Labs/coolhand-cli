@@ -55,6 +55,10 @@ Commands where `resolveClient` is NOT appropriate (they use `getClient` or no cl
 
 The help center reads (`search-help-articles`, `get-help-article`, `list-help-categories`) are also exempt: the endpoints are public, so they must work with no stored client and never prompt. They accept `--client-id` and use `selectStoredClient` in `src/config.ts`, a non-prompting variant of the same priority chain.
 
+## Exiting
+
+Never call `process.exit` straight after writing output: on a pipe it drops whatever the pipe has not taken yet, so a `--json` reply over 64 KB reached the reader cut off. `run()` returns the exit code and `bin.ts` exits through `exitAfterFlush` (`src/exit.ts`), which drains stdout and stderr first; use it anywhere else that has to exit explicitly after printing. `inbox` sets `process.exitCode` and returns instead, and silent commands such as `capture-turn` pay only one empty write per stream.
+
 ## Docs
 
 When adding, removing, or changing any CLI command or its flags, update `docs/commands.md` to match. This is the canonical flag reference — the README only has a short command table that links to it.

@@ -2,12 +2,13 @@ import { HttpError, HelpCenterDocsService } from 'coolhand-node';
 import { CliError } from '../errors.js';
 import { loadConfig, selectStoredClient } from '../config.js';
 import { logger, stripAnsiEscapes } from '../logger.js';
+import { isDefaultOrigin } from '../env-key.js';
 import { DEFAULT_BASE_URL } from '../types.js';
 
 export interface HelpCenterClient {
   service: HelpCenterDocsService;
   /** True when a stored client's key is sent; false when the call has no stored key (node may still
-   *  add `COOLHAND_API_KEY` from the environment, except for a `--base-url` the key was not issued for). */
+   *  add `COOLHAND_API_KEY` from the environment, but only for the default server). */
   usesStoredKey: boolean;
 }
 
@@ -20,7 +21,8 @@ function sameServer(a: string, b: string): boolean {
  * service is constructed without a key and the call is anonymous. When a client is selected its key
  * is sent (it lifts the anonymous rate limit), unless `--base-url` points at a different server —
  * a stored key must never be sent to a host the user did not log in to, so in that case the call is
- * anonymous: the key is withheld and `COOLHAND_API_KEY` is not consulted either.
+ * anonymous: the key is withheld and `COOLHAND_API_KEY` is not consulted either. `COOLHAND_API_KEY` is also
+ * never read for a stored client whose own `base_url` is not the default server and that has no key (see src/env-key.ts).
  */
 export async function getHelpCenterClient(
   opts: { clientId?: string; baseUrl?: string } = {}
@@ -45,8 +47,10 @@ export async function getHelpCenterClient(
   }
 
   try {
-    // '' (not undefined) tells node not to fall back to COOLHAND_API_KEY for a host no key was issued for.
-    const service = new HelpCenterDocsService({ apiKey: opts.baseUrl !== undefined && !keyAllowed ? '' : key, baseUrl, silent: true });
+    // With no stored key, node would read COOLHAND_API_KEY itself. '' (not undefined) tells it not to: for a
+    // --base-url the key was not issued for, and for any server other than the default one (see src/env-key.ts).
+    const withholdEnvKey = (opts.baseUrl !== undefined && !keyAllowed) || !isDefaultOrigin(baseUrl);
+    const service = new HelpCenterDocsService({ apiKey: key ?? (withholdEnvKey ? '' : undefined), baseUrl, silent: true });
     return { service, usesStoredKey: key !== undefined };
   } catch (err) {
     throw new CliError('INVALID_BASE_URL', `Invalid base URL: ${baseUrl} (${(err as Error).message})`);

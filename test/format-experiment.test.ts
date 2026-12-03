@@ -1,5 +1,6 @@
 import { experimentLines, experimentRow } from '../src/format-experiment.js';
 import { experimentDetail } from './fixtures/experiment.js';
+import { redact } from '../src/logger.js';
 
 describe('experimentRow', () => {
   test('shows id, key, status and name', () => {
@@ -58,5 +59,15 @@ describe('experimentLines', () => {
     expect(text).toContain('  3f9a1c2b4d5e  (running, 10% of traffic)');
     expect(text).toContain('  aaaaaaaaaaaa  (concluded)');
     expect(text).toContain('Result\n------\n{\n  "window": {\n    "from": "2026-12-01"\n  }\n}');
+  });
+
+  test('shortens a long fingerprint so redaction cannot swallow it', () => {
+    const fingerprint = 'ab'.repeat(32);
+    const lines = experimentLines({
+      ...experimentDetail,
+      revisions: [{ fingerprint, status: 'running', traffic_percent: null, registered_at: null, ended_at: null }],
+    });
+    expect(lines).toContain('  abababababab…  (running)');
+    expect(redact(lines.join('\n'))).not.toContain('REDACTED');
   });
 });

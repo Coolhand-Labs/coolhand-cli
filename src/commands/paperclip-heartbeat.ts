@@ -13,6 +13,9 @@
  * description (the first line, and the last when the brief ends with it), found with the `?q=` search,
  * which also covers closed issues. Nothing is stored on either side, so a repeated or concurrent run
  * finds the same issues. Lists and search cut descriptions short, so a hit that may be cut is read whole.
+ * The line alone is not trusted: anyone who can write an issue can write it, so only issues created by
+ * Coolhand's own agent (or, with no agent creator, inside Coolhand's project) are matched, and only
+ * https pull request links are sent to Coolhand.
  */
 import { createHash } from 'crypto';
 import { CliError, ExitCode } from '../errors.js';
@@ -49,7 +52,8 @@ const PARENT_TITLE = 'Coolhand optimizations';
 const TRIAGE_TITLE = 'Triage Coolhand optimizations';
 const STALE_PREFIX = 'Coolhand: stale assignment';
 const CANCELLED_REASON_CODE = 'other';
-const PR_URL = /https?:\/\/[^\s<>()"'\]]+\/(?:pull|pulls|merge_requests|pull-requests)\/\d+/;
+/** Any http(s) link that looks like a pull request, so an insecure one is noticed (and skipped) rather than missed. Global: use it with `matchAll` only, never `.test` or `.exec`. */
+const PR_URL = /https?:\/\/[^\s<>()"'\]]+\/(?:pull|pulls|merge_requests|pull-requests)\/\d+/gi;
 /** A pull request that ended without merging says nothing about a done issue. */
 const ABANDONED_PR_STATUSES = new Set(['closed', 'failed', 'archived']);
 const IMPACT_RANK: Record<string, number> = { high_impact: 0, medium_impact: 1, low_impact: 2 };
@@ -74,6 +78,7 @@ interface Issue {
   completedAt?: string | null;
   cancelledAt?: string | null;
   createdByAgentId?: string | null;
+  projectId?: string | null;
   deduplicated?: boolean;
   deduplicationReason?: string;
 }
@@ -169,6 +174,32 @@ function ensureTime(ctx: Context): void {
 
 /** Untrusted text (an optimization title, an assignee name) as one line, so it cannot add lines to an issue, a marker line least of all. */
 const oneLine = (text: string): string => stripAnsiEscapes(text).replace(/\s+/g, ' ').trim();
+
+/**
+ * Whether Coolhand's own agent made this issue, or, when no agent made it (a person did), whether it sits in
+ * Coolhand's project. Other agents' issues are never ours, whatever text they carry: the marker line is not a credential.
+ */
+function isOurs(ctx: Pick<Context, 'cfg' | 'agentId'>, issue: Issue): boolean {
+  if (issue.createdByAgentId) {
+    // The install's agent, or the agent whose token this run holds (the same one unless the heartbeat was moved to another agent).
+    return issue.createdByAgentId === ctx.cfg.agent_id || issue.createdByAgentId === ctx.agentId;
+  }
+  return issue.projectId === ctx.cfg.project_id;
+}
+
+/** The link if it is a plain https URL (no embedded credentials); the only kind that is sent to Coolhand. */
+function httpsLink(raw: string | undefined): string | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  try {
+    const url = new URL(raw.trim());
+    // The parsed form, so characters the URL parser drops (tabs, newlines) are not sent on.
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** The same link, ignoring a trailing slash, a fragment and the case of the host. */
 function sameUrl(a: string | undefined, b: string): boolean {
@@ -272,7 +303,7 @@ async function prepare(opts: PaperclipHeartbeatOptions, env: NodeJS.ProcessEnv, 
     throw new CliError('INVALID_ARGS', `This run belongs to Paperclip company ${companyId}, but the saved settings are for ${cfg.company_id}. Run \`coolhand paperclip install\` for this company.`);
   }
   const privateKey = env.COOLHAND_PRIVATE_KEY;
-  const warnings = agentId === cfg.agent_id ? [] : [`This run is agent ${agentId}, but the install created agent ${cfg.agent_id}; the daily cap counts issues opened by this run's agent.`];
+  const warnings = agentId === cfg.agent_id ? [] : [`This run is agent ${agentId}, but the install created agent ${cfg.agent_id}; issues made by either are recognised as Coolhand's, but the daily cap counts only issues opened by this run's agent.`];
   return {
     cfg,
     client: new PaperclipClient({
@@ -350,13 +381,54 @@ interface Created {
 
 async function createIssue(ctx: Context, issue: NewIssue): Promise<Created> {
   const body = { ...issue, assigneeAgentId: ctx.cfg.lead_agent_id, projectId: ctx.cfg.project_id };
-  const result = await paperclipWrite(ctx, () => ctx.client.post<Issue>(`/api/companies/${ctx.cfg.company_id}/issues`, body));
+  const post = (payload: Record<string, unknown>): Promise<Issue> => ctx.client.post<Issue>(`/api/companies/${ctx.cfg.company_id}/issues`, payload);
+  const result = await paperclipWrite(ctx, async () => {
+    const first = await post(body);
+    if (first.deduplicated !== true) {
+      return first;
+    }
+    // A reply that does not say who made the issue is read in full before deciding: our own concurrent run's issue must not be doubled.
+    const read = async (reply: Issue): Promise<Issue> =>
+      typeof reply.createdByAgentId === 'string' || reply.projectId !== undefined ? reply : { ...(await ctx.client.get<Issue>(`/api/issues/${reply.id}`)), deduplicated: true, deduplicationReason: reply.deduplicationReason };
+    const firstRead = await read(first);
+    if (isOurs(ctx, firstRead)) {
+      return firstRead;
+    }
+    // Paperclip answered with someone else's issue (same title, or a key they used first): make our own beside it instead of working in theirs.
+    if (ctx.writesUsed >= WRITE_LIMIT) {
+      throw new StopWork('write_limit');
+    }
+    ctx.writesUsed += 1;
+    const own = await post({ ...body, allowDuplicate: true, idempotencyKey: `${issue.idempotencyKey}:own` });
+    const ownRead = own.deduplicated === true ? await read(own) : own;
+    if (own.deduplicated === true && !isOurs(ctx, ownRead)) {
+      throw new Error(`Paperclip returned an issue Coolhand did not create for "${issue.title.slice(0, 80)}"; nothing was opened for it.`);
+    }
+    return ownRead;
+  });
   return { issue: result, created: result.deduplicated !== true, reason: result.deduplicationReason };
 }
 
-async function searchIssues(ctx: Context, query: string): Promise<Issue[]> {
-  const params = new URLSearchParams({ q: query, limit: String(PAGE_SIZE) });
-  return asList<Issue>(await ctx.client.get(`/api/companies/${ctx.cfg.company_id}/issues?${params}`));
+/**
+ * Every issue the search returns that passes `keep`, page by page while pages are full: many look-alike issues
+ * from others must not push Coolhand's own out of sight.
+ */
+async function searchIssues(ctx: Context, query: string, keep: (issue: Issue) => boolean): Promise<Issue[]> {
+  const kept: Issue[] = [];
+  const seen = new Set<string>();
+  for (let page = 0; page < MAX_COUNT_PAGES; page++) {
+    ensureTime(ctx);
+    const params = new URLSearchParams({ q: query, limit: String(PAGE_SIZE), ...(page > 0 ? { offset: String(page * PAGE_SIZE) } : {}) });
+    const found = asList<Issue>(await ctx.client.get(`/api/companies/${ctx.cfg.company_id}/issues?${params}`));
+    const fresh = found.filter((i) => !seen.has(i.id));
+    fresh.forEach((i) => seen.add(i.id));
+    kept.push(...fresh.filter(keep));
+    // Stop at a short page, or a page of issues already seen (a server that ignores `offset`).
+    if (found.length < PAGE_SIZE || fresh.length === 0) {
+      break;
+    }
+  }
+  return kept;
 }
 
 const assignedAtOf = (item: Optimization): string | undefined => str((assignmentOf(item) as { assigned_at?: unknown } | undefined)?.assigned_at);
@@ -383,8 +455,9 @@ async function closedForCurrentAssignment(ctx: Context, issue: Issue, item: Opti
 
 /** The issue carrying this optimization's marker line; an open one wins over a done or cancelled one. */
 async function findIssue(ctx: Context, item: Optimization, id: string): Promise<Issue | undefined> {
+  // The creator test first (no reads), then the marker test, which may read a cut description whole.
   const matches: Issue[] = [];
-  for (const hit of await searchIssues(ctx, `${MARKER} ${id}`)) {
+  for (const hit of await searchIssues(ctx, `${MARKER} ${id}`, (i) => isOurs(ctx, i))) {
     if (await hasMarkerWhole(ctx, hit, id)) {
       matches.push(hit);
     }
@@ -395,6 +468,7 @@ async function findIssue(ctx: Context, item: Optimization, id: string): Promise<
   }
   const closed: Issue[] = [];
   for (const issue of matches) {
+    ensureTime(ctx);
     if (await closedForCurrentAssignment(ctx, issue, item)) {
       closed.push(issue);
     }
@@ -412,16 +486,25 @@ interface Evidence {
 async function collectEvidence(ctx: Context, issue: Issue): Promise<Evidence> {
   const products = asList<WorkProduct>(await ctx.client.get(`/api/issues/${issue.id}/work-products`));
   const comments = asList<Comment>(await ctx.client.get(`/api/issues/${issue.id}/comments`));
+  const skipInsecure = (): void => warnOnce(ctx, 'Ignored at least one pull request link that is not an https link.');
   const requests = products.filter((p) => p.type === 'pull_request' && str(p.url));
-  const product = requests.find((p) => !ABANDONED_PR_STATUSES.has(p.status ?? '')) ?? requests[0];
+  const secure = requests.filter((p) => httpsLink(p.url ?? undefined));
+  if (secure.length < requests.length) {
+    skipInsecure();
+  }
+  const product = secure.find((p) => !ABANDONED_PR_STATUSES.has(p.status ?? '')) ?? secure[0];
   if (product) {
-    return { prUrl: str(product.url), prStatus: product.status, comments };
+    return { prUrl: httpsLink(product.url ?? undefined), prStatus: product.status, comments };
   }
   for (const comment of comments) {
     // Newest first. Skip our own comments: they quote nothing worth linking.
-    const url = comment.authorAgentId === ctx.agentId ? undefined : PR_URL.exec(comment.body ?? '')?.[0];
+    const links = comment.authorAgentId === ctx.agentId ? [] : [...(comment.body ?? '').matchAll(PR_URL)].map((m) => m[0]);
+    const url = links.map(httpsLink).find(Boolean);
     if (url) {
       return { prUrl: url, comments };
+    }
+    if (links.length > 0) {
+      skipInsecure();
     }
   }
   return { comments };
@@ -485,11 +568,11 @@ function triageBody(entries: Entry[], cap: number): string {
 }
 
 async function findParent(ctx: Context, title: string): Promise<Issue | undefined> {
-  return (await searchIssues(ctx, title)).find((i) => i.title === title && !i.parentId);
+  return (await searchIssues(ctx, title, (i) => i.title === title && !i.parentId && isOurs(ctx, i)))[0];
 }
 
 async function triageIssuesOf(ctx: Context, parent: Issue): Promise<Issue[]> {
-  return (await searchIssues(ctx, TRIAGE_TITLE)).filter((i) => i.parentId === parent.id && i.title?.startsWith(TRIAGE_TITLE));
+  return searchIssues(ctx, TRIAGE_TITLE, (i) => i.parentId === parent.id && Boolean(i.title?.startsWith(TRIAGE_TITLE)) && isOurs(ctx, i));
 }
 
 /**
@@ -523,6 +606,7 @@ async function recentImplementationCount(ctx: Context): Promise<number> {
 async function textOfTriageIssues(ctx: Context, issues: Issue[]): Promise<string> {
   const parts: string[] = [];
   for (const issue of issues) {
+    ensureTime(ctx);
     parts.push(await fullDescription(ctx, issue));
     for (const comment of asList<Comment>(await ctx.client.get(`/api/issues/${issue.id}/comments`))) {
       parts.push(comment.body ?? '');
@@ -666,8 +750,9 @@ async function announce(ctx: Context, fresh: Entry[], open: Issue | undefined, p
   if (created.created) {
     ctx.summary.triage_issue = label(created.issue);
     ctx.summary.triage_items = fresh.length;
-  } else if (created.reason === 'recent_open_title') {
+  } else if (created.reason === 'recent_open_title' && isOurs(ctx, created.issue)) {
     // An open triage issue the search did not show us (a concurrent run's): add to it instead of dropping the items.
+    // One someone else made is not ours to comment on; the items are offered again next run.
     if (ctx.runIssueId) {
       await comment(created.issue);
     } else {
@@ -729,6 +814,9 @@ async function sync(ctx: Context): Promise<void> {
       try {
         entries.push({ id, item, issue: await findIssue(ctx, item, id) });
       } catch (err) {
+        if (err instanceof StopWork) {
+          throw err;
+        }
         ctx.summary.warnings.push(`Could not look up the issue for optimization ${id}: ${scrub(ctx, (err as Error).message)}`);
         entries.push({ id, item, unknown: true });
       }
