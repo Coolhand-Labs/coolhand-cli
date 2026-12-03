@@ -447,6 +447,208 @@ describe('paperclip install', () => {
     });
   });
 
+  describe('--bind-key-to-lead', () => {
+    const lead = (): Record<string, any> => fake.state.agents.find((a) => a.id === fake.leadId) as Record<string, any>;
+    const leadPatches = (): Array<{ body: any }> => fake.writes().filter((c) => c.method === 'PATCH' && c.path === `/api/agents/${fake.leadId}`);
+    const ref = (): Record<string, any> => ({ type: 'secret_ref', secretId: fake.state.secrets[0].id, version: 'latest' });
+
+    beforeEach(() => {
+      // As a person set it up: a working directory and two env values of their own (one plain, one a bare string).
+      lead().adapterConfig = { cwd: '/work', env: { KEEP: { type: 'plain', value: 'keep-me' }, BARE: 'bare-me' } };
+    });
+
+    test('is off by default: the lead is left alone and a one-line reminder is printed', async () => {
+      await install();
+      expect(leadPatches()).toEqual([]);
+      expect(lead().adapterConfig.env.COOLHAND_PRIVATE_KEY).toBeUndefined();
+      const text = output.join('\n');
+      expect(text).toMatch(/gave the lead agent "Eng Lead" no Coolhand key.*--bind-key-to-lead/);
+      expect(text).not.toMatch(/will be able to read/);
+    });
+
+    test('the reminder does not suggest the flag to a lead whose adapter takes no environment', async () => {
+      lead().adapterType = 'http';
+      await install();
+      expect(output.join('\n')).toMatch(/http adapter takes no environment variables.*another way/);
+      expect(output.join('\n')).not.toMatch(/--bind-key-to-lead gives it/);
+    });
+
+    test('binds the same secret as COOLHAND_PRIVATE_KEY, keeps the lead\'s other settings, and prints a notice', async () => {
+      await install({ bindKeyToLead: true });
+
+      expect(fake.state.secrets).toHaveLength(1);
+      expect(lead().adapterConfig).toEqual({ cwd: '/work', env: { KEEP: { type: 'plain', value: 'keep-me' }, BARE: 'bare-me', COOLHAND_PRIVATE_KEY: ref() } });
+      expect(coolhandAgents()[0].adapterConfig.env.COOLHAND_PRIVATE_KEY).toEqual(ref());
+      const text = everythingPrinted();
+      expect(text).toMatch(/lead agent "Eng Lead" will be able to read the Coolhand private key.*can read everything for this client/);
+      expect(text).not.toMatch(/no Coolhand key/);
+      expect(text).not.toContain(PRIVATE_KEY);
+      expect(JSON.stringify(fake.state.agents)).not.toContain(PRIVATE_KEY);
+    });
+
+    test('a second run changes nothing on the lead', async () => {
+      await install({ bindKeyToLead: true });
+      const before = JSON.stringify(lead());
+      fake.calls.length = 0;
+      output.length = 0;
+
+      await install({ bindKeyToLead: true });
+
+      expect(leadPatches()).toEqual([]);
+      expect(JSON.stringify(lead())).toBe(before);
+      expect(output.join('\n')).toMatch(/unchanged binding "COOLHAND_PRIVATE_KEY on lead agent Eng Lead"/);
+    });
+
+    test('a later run without the flag removes the binding and keeps the lead\'s other env', async () => {
+      await install({ bindKeyToLead: true });
+      output.length = 0;
+
+      await install();
+
+      expect(lead().adapterConfig).toEqual({ cwd: '/work', env: { KEEP: { type: 'plain', value: 'keep-me' }, BARE: 'bare-me' } });
+      expect(output.join('\n')).toMatch(/removed binding/);
+    });
+
+    test('moves the binding when another agent becomes the lead', async () => {
+      fake.state.agents.push({ id: 'other-lead', name: 'Other Lead', status: 'idle', adapterType: 'codex_local', lifecycleState: 'ready', adapterConfig: { env: { THEIRS: 'x' } } });
+      await install({ bindKeyToLead: true });
+      expect(lead().adapterConfig.env.COOLHAND_PRIVATE_KEY).toEqual(ref());
+
+      await install({ bindKeyToLead: true, leadAgent: 'Other Lead' });
+
+      expect(lead().adapterConfig.env).toEqual({ KEEP: { type: 'plain', value: 'keep-me' }, BARE: 'bare-me' });
+      expect(fake.state.agents.find((a) => a.id === 'other-lead')?.adapterConfig.env).toEqual({ THEIRS: 'x', COOLHAND_PRIVATE_KEY: ref() });
+    });
+
+    test('does not undo an edit made to the lead while install was working', async () => {
+      const original = global.fetch;
+      let edited = false;
+      jest.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
+        // The skill sync runs between the agent list and the binding: someone adds a variable to the lead then.
+        if (!edited && init?.method === 'POST' && String(input).endsWith('/skills/sync')) {
+          edited = true;
+          lead().adapterConfig.env.ADDED_LATE = 'late';
+        }
+        return original(input, init);
+      });
+      await install({ bindKeyToLead: true });
+      expect(Object.keys(lead().adapterConfig.env).sort()).toEqual(['ADDED_LATE', 'BARE', 'COOLHAND_PRIVATE_KEY', 'KEEP']);
+    });
+
+    test('a binding to this secret pinned to a version is brought back to latest, and removed on uninstall', async () => {
+      await install();
+      lead().adapterConfig.env.COOLHAND_PRIVATE_KEY = { ...ref(), version: 1 };
+      output.length = 0;
+      await install({ bindKeyToLead: true });
+      expect(lead().adapterConfig.env.COOLHAND_PRIVATE_KEY).toEqual(ref());
+      expect(output.join('\n')).toMatch(/updated binding/);
+      lead().adapterConfig.env.COOLHAND_PRIVATE_KEY = { ...ref(), version: 1 };
+
+      await run(opts({ uninstall: true }));
+
+      expect(lead().adapterConfig.env.COOLHAND_PRIVATE_KEY).toBeUndefined();
+    });
+
+    test('is refused, before anything is written, for a lead waiting for approval', async () => {
+      lead().status = 'pending_approval';
+      await expect(install({ bindKeyToLead: true })).rejects.toThrow(/waiting for board approval/);
+      expect(fake.writes()).toEqual([]);
+    });
+
+    test('--uninstall finds the binding without the saved settings', async () => {
+      await install({ bindKeyToLead: true });
+      await fs.rm(paperclipConfigPath());
+
+      await run(opts({ uninstall: true }));
+
+      expect(lead().adapterConfig.env.COOLHAND_PRIVATE_KEY).toBeUndefined();
+    });
+
+    test('leaves a COOLHAND_PRIVATE_KEY the lead already has of its own, and says so', async () => {
+      lead().adapterConfig.env.COOLHAND_PRIVATE_KEY = { type: 'plain', value: 'their-own' };
+      await install({ bindKeyToLead: true });
+      await install();
+
+      expect(leadPatches()).toEqual([]);
+      expect(lead().adapterConfig.env.COOLHAND_PRIVATE_KEY).toEqual({ type: 'plain', value: 'their-own' });
+      expect(output.join('\n')).toMatch(/already has its own COOLHAND_PRIVATE_KEY setting; it was left unchanged/);
+      expect(output.join('\n')).not.toMatch(/will be able to read/);
+    });
+
+    test('is refused, before anything is written, for a lead whose adapter takes no environment', async () => {
+      lead().adapterType = 'http';
+      await expect(install({ bindKeyToLead: true })).rejects.toMatchObject({ code: 'INVALID_ARGS', message: expect.stringMatching(/http adapter, which takes no environment/) });
+      expect(fake.writes()).toEqual([]);
+    });
+
+    test('fails loudly when Paperclip does not keep the binding', async () => {
+      const original = global.fetch;
+      jest.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
+        const res = await original(input, init);
+        return init?.method === 'PATCH' && String(input).endsWith(`/api/agents/${fake.leadId}`)
+          ? new Response(JSON.stringify({ adapterConfig: { env: {} } }), { status: 200 })
+          : res;
+      });
+      await expect(install({ bindKeyToLead: true })).rejects.toThrow(/did not keep the COOLHAND_PRIVATE_KEY binding/);
+    });
+
+    test('--dry-run shows the binding and the local settings write, and changes nothing', async () => {
+      expect(await install({ bindKeyToLead: true, dryRun: true })).toBe(0);
+
+      expect(fake.writes()).toEqual([]);
+      await expect(fs.access(paperclipConfigPath())).rejects.toThrow();
+      const text = output.join('\n');
+      expect(text).toMatch(/would create binding "COOLHAND_PRIVATE_KEY on lead agent Eng Lead"/);
+      expect(text).toContain(`PATCH /api/agents/${fake.leadId}`);
+      expect(text).toContain(`would create file "${paperclipConfigPath()}"`);
+      expect(text).toMatch(/will be able to read/);
+      expect(text).not.toContain(PRIVATE_KEY);
+    });
+
+    test('--dry-run without the flag shows no binding but still lists the local settings write', async () => {
+      await install({ dryRun: true });
+      const text = output.join('\n');
+      expect(text).not.toMatch(/binding/);
+      expect(text).toContain(`would create file "${paperclipConfigPath()}"`);
+      await install();
+      output.length = 0;
+      await install({ dryRun: true });
+      expect(output.join('\n')).toContain(`would update file "${paperclipConfigPath()}"`);
+    });
+
+    test('--uninstall removes the binding (and only that) from the lead', async () => {
+      await install({ bindKeyToLead: true });
+
+      await run(opts({ uninstall: true }));
+
+      expect(lead().adapterConfig).toEqual({ cwd: '/work', env: { KEEP: { type: 'plain', value: 'keep-me' }, BARE: 'bare-me' } });
+      expect(fake.state.secrets).toEqual([]);
+    });
+
+    test('--uninstall leaves the lead alone when its key was never bound, or is its own', async () => {
+      lead().adapterConfig.env.COOLHAND_PRIVATE_KEY = { type: 'plain', value: 'their-own' };
+      await install();
+      fake.calls.length = 0;
+
+      await run(opts({ uninstall: true }));
+
+      expect(leadPatches()).toEqual([]);
+      expect(lead().adapterConfig.env.COOLHAND_PRIVATE_KEY).toEqual({ type: 'plain', value: 'their-own' });
+    });
+
+    test('--uninstall --dry-run lists the unbinding and the removal of the local settings', async () => {
+      await install({ bindKeyToLead: true });
+      output.length = 0;
+
+      await run(opts({ uninstall: true, dryRun: true }));
+
+      const text = output.join('\n');
+      expect(text).toMatch(/would remove binding/);
+      expect(text).toContain(`would remove file "${paperclipConfigPath()}"`);
+      expect(lead().adapterConfig.env.COOLHAND_PRIVATE_KEY).toEqual(ref());
+    });
+  });
+
   describe('--uninstall', () => {
     test('removes the agent, routine, triggers and secret, keeps the project and skills, and drops saved settings', async () => {
       await install({ webhook: true });

@@ -34,6 +34,8 @@ const DEFAULT_DAILY_CAP = 3;
 const AGENT_TIMEOUT_SEC = 600;
 const READY_TIMEOUT_MS = 30_000;
 const READY_POLL_MS = 1_000;
+/** Adapters that run no local process of their own, so an `env` binding on them reaches nothing. */
+const ADAPTERS_WITHOUT_ENV = new Set(['http', 'openclaw_gateway']);
 /** skills/import makes Paperclip fetch from GitHub, which can be slow. */
 const REQUEST_TIMEOUT_MS = 120_000;
 
@@ -43,9 +45,15 @@ interface Named {
   status?: string;
 }
 
+interface EnvBinding {
+  type?: string;
+  secretId?: string;
+  version?: string | number;
+}
+
 interface AgentRecord extends Named {
   adapterType?: string;
-  adapterConfig?: Record<string, unknown>;
+  adapterConfig?: { env?: Record<string, EnvBinding> } & Record<string, unknown>;
   title?: string | null;
   reportsTo?: string | null;
   metadata?: { managed_by?: string } | null;
@@ -262,6 +270,8 @@ async function ensureSecret(client: PaperclipClient, companyId: string, key: str
   return created.id;
 }
 
+const secretRef = (secretId: string): EnvBinding => ({ type: 'secret_ref', secretId, version: 'latest' });
+
 function desiredAgent(command: string, secretId: string, leadId: string): Record<string, unknown> {
   return {
     name: AGENT_NAME,
@@ -275,7 +285,7 @@ function desiredAgent(command: string, secretId: string, leadId: string): Record
       args: ['paperclip', 'heartbeat'],
       cwd: os.homedir(),
       timeoutSec: AGENT_TIMEOUT_SEC,
-      env: { [SECRET_ENV]: { type: 'secret_ref', secretId, version: 'latest' } },
+      env: { [SECRET_ENV]: secretRef(secretId) },
     },
     // The routine drives the agent, not Paperclip's own timer.
     runtimeConfig: { heartbeat: { enabled: false } },
@@ -286,8 +296,8 @@ function desiredAgent(command: string, secretId: string, leadId: string): Record
 function agentMatches(agent: AgentRecord, desired: Record<string, unknown>): boolean {
   const want = desired.adapterConfig as Record<string, unknown>;
   const have = agent.adapterConfig ?? {};
-  const ref = (have.env as Record<string, { secretId?: string; version?: string }> | undefined)?.[SECRET_ENV];
-  const wantRef = (want.env as Record<string, { secretId?: string; version?: string }>)[SECRET_ENV];
+  const ref = have.env?.[SECRET_ENV];
+  const wantRef = (want.env as Record<string, EnvBinding>)[SECRET_ENV];
   return (
     have.command === want.command &&
     JSON.stringify(have.args) === JSON.stringify(want.args) &&
@@ -413,6 +423,55 @@ async function ensureAgent(
     report.warnings.push(`The "${AGENT_NAME}" agent is waiting for board approval in Paperclip; approve it so the routine can run.`);
   }
   return agent;
+}
+
+/** A binding to this install's secret, whatever version it is pinned to. */
+function isBoundTo(binding: EnvBinding | undefined, secretId: string): boolean {
+  return binding?.type === 'secret_ref' && binding.secretId === secretId;
+}
+
+/**
+ * Binds (or, with `want` false, removes) the Coolhand secret on the lead agent's environment. Paperclip replaces
+ * the whole `env` object on an update, so the lead's other variables are sent back as read (plain values come
+ * back as a placeholder that the server restores); the agent is read again first, so an edit made while install
+ * was working is not undone. Only a binding to this install's secret is ever changed. Returns whether the lead
+ * is bound afterwards.
+ */
+async function ensureLeadKey(client: PaperclipClient, listed: AgentRecord, secretId: string, want: boolean, report: Report): Promise<boolean> {
+  const lead = await client.get<AgentRecord>(`/api/agents/${listed.id}`);
+  const env = { ...(lead.adapterConfig?.env ?? {}) };
+  const current = env[SECRET_ENV];
+  const ours = isBoundTo(current, secretId);
+  const name = `${SECRET_ENV} on lead agent ${lead.name}`;
+  if (want && ours && current?.version === 'latest') {
+    addAction(report, { resource: 'binding', action: 'unchanged', name, id: lead.id });
+    return true;
+  }
+  if (want && current !== undefined && !ours) {
+    report.warnings.push(`The lead agent "${lead.name}" already has its own ${SECRET_ENV} setting; it was left unchanged, so it does not use the key stored here.`);
+    return false;
+  }
+  if (!want && !ours) {
+    return false;
+  }
+  if (want) {
+    env[SECRET_ENV] = secretRef(secretId);
+  } else {
+    delete env[SECRET_ENV];
+  }
+  const updated = await client.patch<AgentRecord>(`/api/agents/${lead.id}`, { adapterConfig: { env } });
+  if (!client.dryRun && want && !isBoundTo(updated?.adapterConfig?.env?.[SECRET_ENV], secretId)) {
+    throw new CliError('PAPERCLIP_ERROR', `Paperclip did not keep the ${SECRET_ENV} binding on the lead agent "${lead.name}" (adapter ${lead.adapterType ?? 'unknown'}).`);
+  }
+  addAction(report, { resource: 'binding', action: want ? (ours ? 'update' : 'create') : 'remove', name, id: lead.id });
+  return want;
+}
+
+/** Removes this install's key binding from every agent except the Coolhand agent and `keepId` (found by the binding, so it needs no saved settings). */
+async function unbindLeads(client: PaperclipClient, agents: AgentRecord[], secretId: string, keepId: string | undefined, report: Report): Promise<void> {
+  for (const agent of agents.filter((a) => a.id !== keepId && !isManaged(a) && a.status !== 'terminated' && isBoundTo(a.adapterConfig?.env?.[SECRET_ENV], secretId))) {
+    await ensureLeadKey(client, agent, secretId, false, report);
+  }
 }
 
 /** Short commit for the report; a full 40-hex string would be masked by the logger as a token. */
@@ -572,14 +631,32 @@ async function install(opts: PaperclipInstallOptions, deps: InstallDeps): Promis
   if (lead.id === existingAgent?.id || isManaged(lead)) {
     throw new CliError('INVALID_ARGS', `--lead-agent must be the agent that implements optimizations, not the "${AGENT_NAME}" agent itself.`);
   }
+  if (opts.bindKeyToLead && ADAPTERS_WITHOUT_ENV.has(lead.adapterType ?? '')) {
+    throw new CliError('INVALID_ARGS', `--bind-key-to-lead cannot work: the lead agent "${lead.name}" uses the ${lead.adapterType} adapter, which takes no environment variables.`);
+  }
+  if (opts.bindKeyToLead && lead.status === 'pending_approval') {
+    throw new CliError('PAPERCLIP_ERROR', `The lead agent "${lead.name}" is waiting for board approval, and Paperclip does not allow changing its configuration until then. Approve it in Paperclip, then run install again.`);
+  }
   const project = await ensureProject(client, company.id, opts.project, sameCompany ? saved?.project_id : undefined, report);
   const secretId = await ensureSecret(client, company.id, key, report);
   const agent = await ensureAgent(client, company.id, existingAgent, command, secretId, lead.id, report);
   await ensureSkills(client, company.id, lead.id, opts.skills ?? DEFAULT_SKILLS, report);
+  const leadBound = await ensureLeadKey(client, lead, secretId, opts.bindKeyToLead === true, report);
+  await unbindLeads(client, agents, secretId, lead.id, report);
+  if (leadBound) {
+    report.notes.push(`The lead agent "${lead.name}" will be able to read the Coolhand private key (${SECRET_ENV} in its environment); it can read everything for this client. Re-run without --bind-key-to-lead to remove it.`);
+  } else if (!opts.bindKeyToLead) {
+    const how = ADAPTERS_WITHOUT_ENV.has(lead.adapterType ?? '')
+      ? `its ${lead.adapterType} adapter takes no environment variables, so it needs a credential another way`
+      : '--bind-key-to-lead gives it this one (it can read everything for this client)';
+    report.notes.push(`Install gave the lead agent "${lead.name}" no Coolhand key, so claim-optimization, complete-optimization and close-optimization only work if it has one of its own for this client; ${how}. See docs/paperclip.md.`);
+  }
   const routine = await ensureRoutine(client, company.id, project.id, agent.id, report);
   await ensureTriggers(client, routine, opts.webhook === true, report);
 
-  if (!opts.dryRun) {
+  if (opts.dryRun) {
+    addAction(report, { resource: 'file', action: saved ? 'update' : 'create', name: paperclipConfigPath() });
+  } else {
     await savePaperclipConfig({
       version: 1,
       paperclip_url: client.baseUrl,
@@ -665,6 +742,7 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
   const secrets = await client.get<Array<{ id: string; key: string; status?: string }>>(`/api/companies/${company.id}/secrets`);
   const secret = secrets.find((s) => s.key === SECRET_KEY && s.status !== 'deleted');
   if (secret) {
+    await unbindLeads(client, agents, secret.id, undefined, report);
     await client.delete(`/api/secrets/${secret.id}`);
     addAction(report, { resource: 'secret', action: 'remove', name: SECRET_KEY, id: secret.id });
   } else {
@@ -672,9 +750,13 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
   }
 
   // Only the install in the saved company is tracked; removing a different one leaves the saved settings alone.
-  if (!opts.dryRun && saved && saved.company_id === company.id) {
-    await deletePaperclipConfig();
-    report.notes.push(`Removed ${paperclipConfigPath()}.`);
+  if (saved && saved.company_id === company.id) {
+    if (opts.dryRun) {
+      addAction(report, { resource: 'file', action: 'remove', name: paperclipConfigPath() });
+    } else {
+      await deletePaperclipConfig();
+      report.notes.push(`Removed ${paperclipConfigPath()}.`);
+    }
   } else if (saved && !opts.dryRun) {
     report.notes.push(`Kept ${paperclipConfigPath()}: it belongs to a different install.`);
   }
