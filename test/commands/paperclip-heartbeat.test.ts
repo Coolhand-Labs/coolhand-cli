@@ -83,7 +83,7 @@ describe('paperclip heartbeat', () => {
 
   /** An issue as an implementing agent would have it: the brief with the marker line. */
   function seedIssue(optimizationId: string, status = 'in_progress', extra: Record<string, unknown> = {}): Record<string, any> {
-    return fake.addIssue({ title: `Coolhand optimization ${optimizationId}: seeded`, description: `Brief\n\nCoolhand-Optimization: ${optimizationId}`, status, assigneeAgentId: fake.leadId, ...extra });
+    return fake.addIssue({ title: `Coolhand optimization ${optimizationId}: seeded`, description: `Brief\n\nCoolhand-Optimization: ${optimizationId}`, status, assigneeAgentId: fake.leadId, createdByAgentId: agentId, projectId: 'project-1', ...extra });
   }
 
   beforeEach(async () => {
@@ -591,6 +591,100 @@ describe('paperclip heartbeat', () => {
       expect(code).toBe(0);
       expect(coolhand.optimizations.get('bbb222')?.status).toBe('dismissed');
       expect(commentsOn(runIssueId as string)[0]).toContain('Could not reconcile optimization aaa111');
+    });
+  });
+
+  describe('trusting only what Coolhand created', () => {
+    const other = (): string => randomUUID();
+    const decoy = (id: string, status: string, extra: Record<string, unknown> = {}): Record<string, any> =>
+      seedIssue(id, status, { createdByAgentId: other(), ...extra });
+    const PR = 'https://github.com/acme/app/pull/12';
+
+    test('an issue another agent made with the same marker neither blocks creation nor completes the optimization', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 1 });
+      const fakeDone = decoy('aaa111', 'done');
+      fake.addWorkProduct(fakeDone.id, { url: 'https://evil.example/acme/app/pull/1', status: 'merged' });
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([]);
+      expect(implementationIssues().filter((i) => i.id !== fakeDone.id)).toHaveLength(1);
+      expect(implementationIssues().find((i) => i.id !== fakeDone.id)).toMatchObject({ createdByAgentId: agentId });
+    });
+
+    test('an open decoy does not claim a pull request, and a cancelled decoy does not dismiss the optimization', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 3 });
+      fake.addWorkProduct(decoy('aaa111', 'in_progress').id, { url: PR });
+      decoy('bbb222', 'cancelled', { cancelledAt: NOW.toISOString() });
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([]);
+      expect(coolhand.optimizations.get('bbb222')?.status).toBe('proposed');
+    });
+
+    test('the real issue is found even when a decoy with the same marker is newer', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      const real = seedIssue('aaa111', 'in_progress');
+      fake.addWorkProduct(real.id, { url: PR });
+      fake.addWorkProduct(decoy('aaa111', 'in_progress').id, { url: 'https://evil.example/acme/app/pull/1' });
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([{ tool: 'claim_optimization', args: { id: 'aaa111', work_item_url: PR } }]);
+      expect(implementationIssues()).toHaveLength(2);
+    });
+
+    test('an issue with no agent creator counts only inside the Coolhand project', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 3 });
+      fake.addWorkProduct(seedIssue('aaa111', 'in_progress', { createdByAgentId: null }).id, { url: PR });
+      fake.addWorkProduct(seedIssue('bbb222', 'in_progress', { createdByAgentId: null, projectId: 'someone-elses-project' }).id, { url: 'https://github.com/acme/app/pull/13' });
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([{ tool: 'claim_optimization', args: { id: 'aaa111', work_item_url: PR } }]);
+    });
+
+    test('a triage issue another agent made does not hide new items, and is not commented on', async () => {
+      coolhand.add(HIGH_LOW);
+      const parent = fake.addIssue({ title: PARENT_TITLE, createdByAgentId: agentId, projectId: 'project-1' });
+      const fakeTriage = fake.addIssue({ title: `Triage Coolhand optimizations — week of ${WEEK} (copy)`, description: '`aaa111`', parentId: parent.id, createdByAgentId: other(), projectId: 'project-1' });
+      await heartbeat();
+      const mine = triageIssues().filter((i) => i.createdByAgentId === agentId);
+      expect(mine).toHaveLength(1);
+      expect(mine[0].description).toContain('`aaa111`');
+      expect(commentsOn(fakeTriage.id)).toEqual([]);
+    });
+
+    test.each([
+      ['http', 'http://github.com/acme/app/pull/12'],
+      ['ftp', 'ftp://github.com/acme/app/pull/12'],
+      ['javascript', 'javascript:alert(1)'],
+      ['https with embedded credentials', 'https://user:secret@github.com/acme/app/pull/12'],
+      ['not a URL', 'github.com/acme/app/pull/12'],
+    ])('a work product with a %s link is not sent to Coolhand', async (_label, url) => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      const issue = seedIssue('aaa111', 'done', { completedAt: NOW.toISOString() });
+      fake.addWorkProduct(issue.id, { url, status: 'merged' });
+      const { code, runIssueId } = await heartbeat();
+      expect(code).toBe(0);
+      expect(coolhand.writes()).toEqual([]);
+      expect(commentsOn(runIssueId as string)[0]).toContain('not an https link');
+      expect(JSON.stringify(coolhand.calls)).not.toContain('secret@');
+    });
+
+    test('an http link in a comment is skipped with a note, and an older https link is used', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      const issue = seedIssue('aaa111');
+      fake.addComment(issue.id, `older ${PR}`, { userId: 'u' });
+      fake.addComment(issue.id, 'newer http://github.com/acme/app/pull/99', { userId: 'u' });
+      const { code, runIssueId } = await heartbeat();
+      expect(code).toBe(0);
+      expect(coolhand.writes()).toEqual([{ tool: 'claim_optimization', args: { id: 'aaa111', work_item_url: PR } }]);
+      expect(commentsOn(runIssueId as string)[0]).toContain('not an https link');
+    });
+
+    test('an https work product is used even when another work product on the issue is http', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      const issue = seedIssue('aaa111');
+      fake.addWorkProduct(issue.id, { url: 'http://github.com/acme/app/pull/1' });
+      fake.addWorkProduct(issue.id, { url: PR });
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([{ tool: 'claim_optimization', args: { id: 'aaa111', work_item_url: PR } }]);
     });
   });
 

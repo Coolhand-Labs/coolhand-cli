@@ -4,7 +4,7 @@ import * as path from 'path';
 import { run, resolveCoolhandCommand } from '../../src/commands/paperclip-install.js';
 import { upsertClient } from '../../src/config.js';
 import { logger } from '../../src/logger.js';
-import { loadPaperclipConfig, paperclipConfigPath, savePaperclipConfig } from '../../src/paperclip/config.js';
+import { deletePaperclipConfig, loadPaperclipConfig, paperclipConfigPath, savePaperclipConfig } from '../../src/paperclip/config.js';
 import type { PaperclipInstallOptions } from '../../src/types.js';
 import { startFakePaperclip, FakePaperclip, FakePaperclipOptions } from '../helpers/fake-paperclip.js';
 import { createTmpHome, TmpHome } from '../helpers/tmp-home.js';
@@ -414,6 +414,117 @@ describe('paperclip install', () => {
       fake.calls.length = 0;
       await install();
       expect(coolhandAgents()[0].runtimeConfig).toEqual({ heartbeat: { enabled: false } });
+    });
+  });
+
+  describe('only touches the routine and secret it created', () => {
+    const foreignSecret = (): Record<string, any> => ({ id: 'foreign-secret', status: 'active', key: 'coolhand_private_key', value: 'theirs', description: 'Another team\'s key' });
+    const foreignRoutine = (): Record<string, any> => ({ id: 'foreign-routine', title: 'Coolhand optimization sync', description: 'Not ours', status: 'active', triggers: [{ id: 'foreign-trigger', kind: 'schedule', label: 'coolhand-daily', archived: false }] });
+    /** What an install from before the mark existed left behind. */
+    const stripMarks = (): void => {
+      delete fake.state.secrets[0].description;
+      delete fake.state.routines[0].description;
+    };
+
+    test('stamps both with the Managed-By line', async () => {
+      await install();
+      expect(fake.state.secrets[0].description).toMatch(/^Managed-By: coolhand-cli$/m);
+      expect(fake.state.routines[0].description).toMatch(/^Managed-By: coolhand-cli$/m);
+    });
+
+    test('refuses a secret with its key that it did not create, before writing anything, and never rotates it', async () => {
+      fake.state.secrets.push(foreignSecret() as any);
+      await expect(install()).rejects.toThrow(/secret with the key "coolhand_private_key" already exists that this command did not create/);
+      expect(fake.writes()).toEqual([]);
+      expect(fake.state.secrets[0].value).toBe('theirs');
+    });
+
+    test('refuses a routine with its title that it did not create, before writing anything, and never edits it', async () => {
+      fake.state.routines.push(foreignRoutine());
+      await expect(install()).rejects.toThrow(/routine named "Coolhand optimization sync" already exists that this command did not create/);
+      expect(fake.writes()).toEqual([]);
+      expect(fake.state.routines[0]).toMatchObject({ id: 'foreign-routine', description: 'Not ours' });
+      expect(fake.state.routines[0]).not.toHaveProperty('assigneeAgentId');
+    });
+
+    test('keeps using its own routine when another one with the same title appears beside it', async () => {
+      await install();
+      const ours = fake.state.routines[0];
+      fake.state.routines.unshift(foreignRoutine());
+      fake.calls.length = 0;
+      await install();
+      expect(fake.state.routines).toHaveLength(2);
+      expect(fake.writes().some((c) => c.path.includes('foreign-routine'))).toBe(false);
+      expect((await loadPaperclipConfig())?.routine_id).toBe(ours.id);
+    });
+
+    test('upgrades an install made before the mark existed: adopts the routine and secret the saved settings and the agent point at, and says so', async () => {
+      await install();
+      const [routine] = fake.state.routines;
+      const [secret] = fake.state.secrets;
+      stripMarks();
+      output.length = 0;
+      fake.calls.length = 0;
+
+      expect(await install()).toBe(0);
+
+      expect(fake.state.routines).toHaveLength(1);
+      expect(fake.state.secrets).toHaveLength(1);
+      expect(fake.state.routines[0].id).toBe(routine.id);
+      expect(fake.state.secrets[0].id).toBe(secret.id);
+      expect(fake.writes().map((c) => c.path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, 'ID'))).toEqual(['/api/secrets/ID/rotate', '/api/agents/ID/skills/sync']);
+      expect(output.join('\n')).toMatch(/adopted.*older version.*secret|secret.*adopted/s);
+      expect(output.join('\n')).toMatch(/routine.*adopted/);
+      expect((await loadPaperclipConfig())?.routine_id).toBe(routine.id);
+    });
+
+    test('does not adopt an unmarked routine or secret once nothing records it as the install\'s', async () => {
+      await install();
+      stripMarks();
+      await savePaperclipConfig({ ...(await loadPaperclipConfig())!, routine_id: 'something-else' });
+      fake.calls.length = 0;
+      await expect(install()).rejects.toThrow(/routine named .* did not create/);
+      expect(fake.writes()).toEqual([]);
+
+      await deletePaperclipConfig();
+      await expect(install()).rejects.toThrow(/did not create/);
+      expect(fake.writes()).toEqual([]);
+
+      // An unmarked secret the agent does not use is refused too.
+      fake.state.routines[0].description = 'Managed-By: coolhand-cli';
+      coolhandAgents()[0].adapterConfig.env.COOLHAND_PRIVATE_KEY.secretId = 'another-secret';
+      await expect(install()).rejects.toThrow(/secret with the key .* did not create/);
+      expect(fake.writes()).toEqual([]);
+    });
+
+    test('uninstall leaves a routine and secret it did not create alone, and says so', async () => {
+      fake.state.routines.push(foreignRoutine());
+      fake.state.secrets.push(foreignSecret() as any);
+      expect(await run(opts({ uninstall: true }))).toBe(0);
+      expect(fake.writes()).toEqual([]);
+      expect(fake.state.routines[0]).toMatchObject({ status: 'active', triggers: [expect.objectContaining({ id: 'foreign-trigger' })] });
+      expect(fake.state.secrets).toHaveLength(1);
+      expect(output.join('\n')).toMatch(/routine named "Coolhand optimization sync" exists that this command did not create/);
+      expect(output.join('\n')).toMatch(/secret with the key "coolhand_private_key" exists that this command did not create/);
+    });
+
+    test('uninstall archives only its own routine when another has the same title', async () => {
+      await install();
+      const ours = fake.state.routines[0];
+      fake.state.routines.unshift(foreignRoutine());
+      await run(opts({ uninstall: true }));
+      expect(ours).toMatchObject({ status: 'archived', triggers: [] });
+      expect(fake.state.routines[0]).toMatchObject({ id: 'foreign-routine', status: 'active', triggers: [expect.objectContaining({ id: 'foreign-trigger' })] });
+      expect(fake.state.secrets).toEqual([]);
+    });
+
+    test('uninstall removes what an install from before the mark existed made, by the ids it recorded', async () => {
+      await install();
+      stripMarks();
+      expect(await run(opts({ uninstall: true }))).toBe(0);
+      expect(fake.state.secrets).toEqual([]);
+      expect(fake.state.routines[0]).toMatchObject({ status: 'archived', triggers: [] });
+      expect(output.join('\n')).toMatch(/older version/);
     });
   });
 
