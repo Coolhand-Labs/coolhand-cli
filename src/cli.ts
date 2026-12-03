@@ -635,7 +635,7 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--name NAME', description: 'New display name' },
       { flag: '--hypothesis TEXT', description: 'New hypothesis (max 2000 characters)' },
       { flag: '--primary-metric VALUE', description: 'New primary metric (running tests only; re-scores it)' },
-      { flag: '--evaluate-at TS', description: 'New conclusion time, ISO8601 (running tests only)' },
+      { flag: '--evaluate-at TS', description: 'New conclusion time, ISO8601 (running tests only; re-scores it)' },
       { flag: '--status VALUE', description: "End the test: concluded (scores it one last time) or cancelled. A test that hasn't started can only be cancelled. An ended test cannot be reopened" },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
@@ -1686,7 +1686,19 @@ function parseArm(spec: string): RegisterExperimentArm {
   return { key, role: armRole, ...rest };
 }
 
+/** For a command with no positional arguments: a stray one is usually the rest of an unquoted flag value. */
+function rejectPositionals(parsed: ParsedArgs, command: string): void {
+  const stray = parsed.positional[0];
+  if (stray !== undefined) {
+    throw new CliError(
+      'INVALID_ARGS',
+      `${command} takes no arguments but got "${stray}"; quote a flag value that contains spaces`
+    );
+  }
+}
+
 function listExperimentsOptions(parsed: ParsedArgs): ListExperimentsOptions {
+  rejectPositionals(parsed, 'list-experiments');
   const opts: ListExperimentsOptions = {};
   const status = enumFlag(parsed, 'status', EXPERIMENT_STATUSES);
   if (status !== undefined) {
@@ -1783,6 +1795,7 @@ function getExperimentByKeyOptions(parsed: ParsedArgs): GetExperimentByKeyOption
 }
 
 function registerExperimentOptions(parsed: ParsedArgs): RegisterExperimentOptions {
+  rejectPositionals(parsed, 'register-experiment');
   const key = textFlag(parsed, 'key');
   const name = textFlag(parsed, 'name');
   const evaluateAt = timestampFlag(parsed, 'evaluate-at');

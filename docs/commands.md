@@ -485,7 +485,8 @@ Each `--arm` is comma-separated `FIELD=VALUE` pairs (values can't contain commas
 An arm with neither template field is scored on the logs you tag with it: the output shows the
 `declared` value to send on each of its logs. Traffic counts from `--started-at` (default: now)
 until `--evaluate-at`, when the test concludes. Arms can't be changed later. A taken key, a bad arm
-set or too many running tests is reported with the server's field errors.
+set or too many running tests is reported with the server's field errors. Quote any value that
+contains spaces: a stray argument is rejected as `INVALID_ARGS` rather than dropped.
 
 | Flag | Description |
 |------|-------------|
@@ -509,8 +510,8 @@ coolhand update-experiment <experiment-id> [--name NAME] [--hypothesis TEXT] [--
 ```
 
 Changes an experiment and prints it; only the flags given are sent, and at least one is required.
-`--primary-metric` and `--evaluate-at` apply only while the test is running (a new metric re-scores
-it). `--status concluded` ends a running test and scores it one last time over its traffic so far;
+`--primary-metric` and `--evaluate-at` apply only while the test is running (changing either
+re-scores it). `--status concluded` ends a running test and scores it one last time over its traffic so far;
 `--status cancelled` stops it. A test that hasn't started yet can only be cancelled (the server
 refuses `concluded` with a `422`). A concluded or cancelled test can't be reopened. Works on detected
 tests too.
@@ -519,8 +520,8 @@ tests too.
 |------|-------------|
 | `--name NAME` | New display name |
 | `--hypothesis TEXT` | New hypothesis (max 2000 characters) |
-| `--primary-metric VALUE` | New primary metric (running tests only) |
-| `--evaluate-at TS` | New conclusion time, ISO8601 (running tests only) |
+| `--primary-metric VALUE` | New primary metric (running tests only; re-scores it) |
+| `--evaluate-at TS` | New conclusion time, ISO8601 (running tests only; re-scores it) |
 | `--status VALUE` | End the test: `concluded` or `cancelled` (a test that hasn't started can only be `cancelled`) |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
