@@ -310,9 +310,9 @@ describe('mcpCall', () => {
       await expect(mcpCall('close_optimization', {})).rejects.toMatchObject({ code: 'MCP_ERROR', message: invalidArgs });
     });
 
-    test('joins several text blocks and skips blocks without text', async () => {
+    test('joins text blocks and ignores non-text and empty ones', async () => {
       mockFetch.mockResolvedValue(
-        okResponse({ content: [{ type: 'text', text: 'first' }, { type: 'image', text: 'not text' }, { type: 'text', text: 'second' }], isError: true })
+        okResponse({ content: [{ type: 'text', text: 'first' }, { type: 'text', text: '' }, { type: 'image', text: 'not text' }, { type: 'text', text: 'second' }], isError: true })
       );
       await expect(mcpCall('tool', {})).rejects.toMatchObject({ code: 'MCP_ERROR', message: 'first\nsecond' });
     });

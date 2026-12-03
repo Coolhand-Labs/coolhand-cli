@@ -121,8 +121,10 @@ function toolFailureMessage(result: unknown): string | undefined {
   const content = (result as { content?: unknown }).content;
   const text = Array.isArray(content)
     ? content
-        .map((block) => block as { type?: unknown; text?: unknown } | null)
-        .map((block) => (block?.type === 'text' ? block.text : undefined))
+        .map((block) => {
+          const b = block as { type?: unknown; text?: unknown } | null;
+          return b?.type === 'text' ? b.text : undefined;
+        })
         .filter((t): t is string => typeof t === 'string' && t.length > 0)
         .join('\n')
     : '';
