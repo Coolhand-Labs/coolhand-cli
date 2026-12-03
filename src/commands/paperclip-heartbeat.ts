@@ -352,10 +352,11 @@ async function createIssue(ctx: Context, issue: NewIssue): Promise<Created> {
       return first;
     }
     // A reply that does not say who made the issue is read in full before deciding: our own concurrent run's issue must not be doubled.
-    const ours = async (reply: Issue): Promise<boolean> =>
-      isOurs(ctx, reply.createdByAgentId !== undefined || reply.projectId !== undefined ? reply : await ctx.client.get<Issue>(`/api/issues/${reply.id}`));
-    if (await ours(first)) {
-      return first;
+    const read = async (reply: Issue): Promise<Issue> =>
+      typeof reply.createdByAgentId === 'string' || reply.projectId !== undefined ? reply : { ...(await ctx.client.get<Issue>(`/api/issues/${reply.id}`)), deduplicated: true, deduplicationReason: reply.deduplicationReason };
+    const firstRead = await read(first);
+    if (isOurs(ctx, firstRead)) {
+      return firstRead;
     }
     // Paperclip answered with someone else's issue (same title, or a key they used first): make our own beside it instead of working in theirs.
     if (ctx.writesUsed >= WRITE_LIMIT) {
@@ -363,10 +364,11 @@ async function createIssue(ctx: Context, issue: NewIssue): Promise<Created> {
     }
     ctx.writesUsed += 1;
     const own = await post({ ...body, allowDuplicate: true, idempotencyKey: `${issue.idempotencyKey}:own` });
-    if (own.deduplicated === true && !(await ours(own))) {
+    const ownRead = own.deduplicated === true ? await read(own) : own;
+    if (own.deduplicated === true && !isOurs(ctx, ownRead)) {
       throw new Error(`Paperclip returned an issue Coolhand did not create for "${issue.title.slice(0, 80)}"; nothing was opened for it.`);
     }
-    return own;
+    return ownRead;
   });
   return { issue: result, created: result.deduplicated !== true, reason: result.deduplicationReason };
 }

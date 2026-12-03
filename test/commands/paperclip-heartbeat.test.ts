@@ -387,6 +387,18 @@ describe('paperclip heartbeat', () => {
       expect(implementationIssues().map((i) => i.title.split(':')[0]).sort()).toEqual(['Coolhand optimization aaa111', 'Coolhand optimization bbb222']);
     });
 
+    test('two runs at the same time still create each issue once when a duplicate reply does not say who made the issue', async () => {
+      await fake.close();
+      await start({ bareDedupReplies: true });
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0 });
+      coolhand.add(MEDIUM_LOW);
+      const results = await Promise.all([heartbeat(), heartbeat()]);
+      expect(results.map((r) => r.code)).toEqual([0, 0]);
+      expect(work().filter((i) => i.title === PARENT_TITLE)).toHaveLength(1);
+      expect(triageIssues()).toHaveLength(1);
+      expect(implementationIssues()).toHaveLength(1);
+    });
+
     test('opens the next ready optimization when one has no brief, so the daily cap is still used', async () => {
       await savePaperclipConfigWithCap(1);
       coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0, brief: false });
