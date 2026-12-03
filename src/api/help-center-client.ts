@@ -2,12 +2,13 @@ import { HttpError, HelpCenterDocsService } from 'coolhand-node';
 import { CliError } from '../errors.js';
 import { loadConfig, selectStoredClient } from '../config.js';
 import { logger, stripAnsiEscapes } from '../logger.js';
+import { isDefaultOrigin } from '../env-key.js';
 import { DEFAULT_BASE_URL } from '../types.js';
 
 export interface HelpCenterClient {
   service: HelpCenterDocsService;
   /** True when a stored client's key is sent; false when the call has no stored key (node may still
-   *  add `COOLHAND_API_KEY` from the environment, except for a `--base-url` the key was not issued for). */
+   *  add `COOLHAND_API_KEY` from the environment, but only for the default server). */
   usesStoredKey: boolean;
 }
 
@@ -45,8 +46,9 @@ export async function getHelpCenterClient(
   }
 
   try {
-    // '' (not undefined) tells node not to fall back to COOLHAND_API_KEY for a host no key was issued for.
-    const service = new HelpCenterDocsService({ apiKey: opts.baseUrl !== undefined && !keyAllowed ? '' : key, baseUrl, silent: true });
+    // With no stored key, node would read COOLHAND_API_KEY itself. '' (not undefined) tells it not to,
+    // which is right for any server other than the default one (see src/env-key.ts).
+    const service = new HelpCenterDocsService({ apiKey: key ?? (isDefaultOrigin(baseUrl) ? undefined : ''), baseUrl, silent: true });
     return { service, usesStoredKey: key !== undefined };
   } catch (err) {
     throw new CliError('INVALID_BASE_URL', `Invalid base URL: ${baseUrl} (${(err as Error).message})`);

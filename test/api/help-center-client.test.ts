@@ -121,6 +121,24 @@ describe('getHelpCenterClient', () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
+  describe('environment API key', () => {
+    test('node may not read COOLHAND_API_KEY for a stored client with a custom base_url and no key', async () => {
+      (loadConfig as jest.Mock).mockResolvedValue(
+        config([{ ...storedClient, api_key: undefined as never, private_key: undefined as never, base_url: 'https://staging.example.com' }])
+      );
+      await getHelpCenterClient();
+      expect(mockServiceCtor).toHaveBeenCalledWith({ apiKey: '', baseUrl: 'https://staging.example.com', silent: true });
+    });
+
+    test('node may still read COOLHAND_API_KEY for a default-host client without a key', async () => {
+      (loadConfig as jest.Mock).mockResolvedValue(
+        config([{ ...storedClient, api_key: undefined as never, private_key: undefined as never }])
+      );
+      await getHelpCenterClient();
+      expect(mockServiceCtor).toHaveBeenCalledWith({ apiKey: undefined, baseUrl: 'https://coolhandlabs.com', silent: true });
+    });
+  });
+
   describe('selecting among stored clients never prompts', () => {
     const many = config([storedClient, otherClient]);
 

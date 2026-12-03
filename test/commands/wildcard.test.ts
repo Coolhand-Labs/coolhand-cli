@@ -205,6 +205,68 @@ describe('wildcard command', () => {
     }
   });
 
+  describe('environment API key', () => {
+    let saved: string | undefined;
+
+    beforeEach(() => {
+      saved = process.env.COOLHAND_API_KEY;
+      process.env.COOLHAND_API_KEY = 'env_key';
+    });
+
+    afterEach(() => {
+      if (saved === undefined) {
+        delete process.env.COOLHAND_API_KEY;
+      } else {
+        process.env.COOLHAND_API_KEY = saved;
+      }
+    });
+
+    test('is not sent to a stored client with a custom base_url and no key of its own', async () => {
+      (resolveClient as jest.Mock).mockResolvedValueOnce({
+        client_id: 'staging',
+        client_name: 'Staging',
+        private_key: 'ch_priv_xxx',
+        base_url: 'https://staging.example.com',
+        saved_at: 'now',
+      });
+      const code = await run({ complaint: 'x', agentName: 'a' });
+      expect(code).toBe(0);
+      expect(Coolhand).not.toHaveBeenCalled();
+      expect(createFeedbackMock).not.toHaveBeenCalled();
+      expect(savePendingMock).toHaveBeenCalled();
+    });
+
+    test('is still the fallback for a default-host client without a key', async () => {
+      (resolveClient as jest.Mock).mockResolvedValueOnce({
+        client_id: 'priv-only',
+        client_name: 'Priv Only',
+        private_key: 'ch_priv_xxx',
+        base_url: 'https://coolhandlabs.com',
+        saved_at: 'now',
+      });
+      await run({ complaint: 'x', agentName: 'a' });
+      expect(Coolhand).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'env_key', baseUrl: 'https://coolhandlabs.com' }));
+    });
+
+    test('is still used when no client resolves', async () => {
+      (resolveClient as jest.Mock).mockRejectedValueOnce(new CliError('NOT_CONFIGURED', 'Not logged in.'));
+      await run({ complaint: 'x', agentName: 'a' });
+      expect(Coolhand).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'env_key', baseUrl: 'https://coolhandlabs.com' }));
+    });
+
+    test('does not replace the stored key of a custom-host client', async () => {
+      (resolveClient as jest.Mock).mockResolvedValueOnce({
+        client_id: 'staging',
+        client_name: 'Staging',
+        api_key: 'stored_pub',
+        base_url: 'https://staging.example.com',
+        saved_at: 'now',
+      });
+      await run({ complaint: 'x', agentName: 'a' });
+      expect(Coolhand).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'stored_pub', baseUrl: 'https://staging.example.com' }));
+    });
+  });
+
   test('forwards clientId to resolveClient when provided', async () => {
     await run({ complaint: 'x', agentName: 'a', clientId: 'acme' });
     expect(resolveClient).toHaveBeenCalledWith(expect.anything(), 'acme');

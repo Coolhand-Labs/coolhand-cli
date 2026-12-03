@@ -4,6 +4,7 @@ import { PACKAGE_IDENTIFIER } from '../version.js';
 import { logger, redact } from '../logger.js';
 import { loadConfig, resolveClient } from '../config.js';
 import { savePendingRecord } from '../pending-store.js';
+import { selectKey } from '../env-key.js';
 import { DEFAULT_BASE_URL, type ComplaintBoxOptions } from '../types.js';
 
 // Terminal guidance that breaks the agent out of its retry loop. The missing
@@ -89,8 +90,9 @@ export async function run(opts: ComplaintBoxOptions): Promise<number> {
     // bypasses the three-way warning discriminator below and the "Client: ..." stderr label; this
     // is intentional — wildcard is best-effort and using the env key is better than dropping the
     // record. mcp-call explicitly does NOT allow this fallback (it surfaces the resolution error).
-    const apiKey = client?.api_key ?? process.env.COOLHAND_API_KEY;
     const baseUrl = client?.base_url ?? DEFAULT_BASE_URL;
+    // The environment key is only for the default server, never a stored client's custom host.
+    const apiKey = selectKey(client?.api_key, 'COOLHAND_API_KEY', baseUrl);
 
     if (!apiKey) {
       // No usable API key: save the blocker locally so it isn't lost. Uploads on

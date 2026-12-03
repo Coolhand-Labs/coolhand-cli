@@ -1,5 +1,6 @@
 import { loadConfig, getClient } from '../config.js';
 import { isAllowedBaseUrlScheme } from '../base-url.js';
+import { selectKey } from '../env-key.js';
 import { DEFAULT_BASE_URL } from '../types.js';
 
 /**
@@ -9,7 +10,7 @@ import { DEFAULT_BASE_URL } from '../types.js';
  *
  * Queries the `/api/v2/llm_request_logs` index for the single newest `claude_code` row. The server
  * has no default sort, so newest-first is requested explicitly via `q[s]`. Index reads require the
- * client's PRIVATE key (`private_key`, or the `COOLHAND_PRIVATE_KEY` env var); the public ingest
+ * client's PRIVATE key (`private_key`, or the `COOLHAND_PRIVATE_KEY` env var on the default server only); the public ingest
  * key is write-only and the server answers it with a 401.
  *
  * It NEVER throws: any problem (no private key, bad base url, 401, network failure, non-JSON body,
@@ -27,8 +28,9 @@ export async function fetchLastSync(opts: { clientId?: string } = {}): Promise<D
   try {
     const cfg = await loadConfig();
     const client = getClient(cfg, opts.clientId);
-    apiKey = client?.private_key ?? process.env.COOLHAND_PRIVATE_KEY;
     baseUrl = client?.base_url ?? DEFAULT_BASE_URL;
+    // The environment key is only for the default server, never a stored client's custom host.
+    apiKey = selectKey(client?.private_key, 'COOLHAND_PRIVATE_KEY', baseUrl);
   } catch {
     return null;
   }
