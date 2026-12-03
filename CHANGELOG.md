@@ -2,6 +2,47 @@
 
 All notable changes to `coolhand-cli` will be documented in this file.
 
+## [0.15.0] - 2026-12-03
+
+### Added
+- Experiments (A/B tests): `coolhand list-experiments`, `get-experiment <id>`,
+  `get-experiment-by-key <key>`, `register-experiment` and `update-experiment <id>`. All need a
+  private key and take `--client-id`. `register-experiment --arm` is repeatable
+  (`key=K,role=champion|challenger[,name=N][,template_id=ID|,template_external_key=K]`) and the
+  server's field errors are shown as returned; `update-experiment --status` accepts `concluded` or
+  `cancelled`. (#261)
+- `coolhand get-realized-savings` shows the savings this client has realized by switching templates
+  or models: total, baseline, percent and a per-workload breakdown. It needs a private key and takes
+  `--client-id` and `--json`. A 503 is a retryable error, never reported as zero savings. (#243)
+- Optimization triage from the command line: `coolhand triage-optimizations`,
+  `claim-optimization <id>` and `complete-optimization <id> --note TEXT`, plus a required
+  `--reason-code` on `close-optimization` (the positional text is now the optional note).
+  `--repo` and `--repo-auto` teach Coolhand which repository an optimization belongs to. Needs the
+  server's optimization hand-off API. (#255)
+- `coolhand inbox` prints one line, from a local cache, about the optimizations that apply to the
+  current repository, for a Claude Code `SessionStart` hook (`--hook-output claude`). It never
+  touches the network in the foreground, refreshes the cache in a detached process and stays silent
+  on every failure. See `docs/hook-capture.md`. (#258)
+- `coolhand paperclip install` sets up a Coolhand agent and a daily routine in a Paperclip company,
+  and `coolhand paperclip heartbeat`, which that routine runs, turns optimizations into Paperclip
+  issues for your coding agents and reports their progress back. See `docs/paperclip.md`. (#259, #260)
+- `coolhand capture-turn --agent cursor` captures Cursor turns. It is unverified: nothing has been
+  run in a real Cursor, and the transcript reader follows Cursor's documentation. See the "Cursor
+  (unverified)" section of `docs/hook-capture.md`. (#239)
+
+### Changed
+- The project now uses pnpm: `pnpm-lock.yaml` replaces `package-lock.json`, and CI, publishing and the
+  contributor docs use pnpm. The published package is unchanged and still installs with npm. (#254)
+- `close-optimization` now requires `--reason-code`; `close-optimization <id> "<reason>"` fails with
+  the list of codes. (#255)
+- Dependency updates: `eslint` 10.15.0, `@typescript-eslint/eslint-plugin` and
+  `@typescript-eslint/parser` 8.72.2, `eslint-plugin-jest` 29.17.1. (#245, #246, #247)
+- `coolhand-node` is now `^COOLHAND_NODE_VERSION`, which the experiment and savings commands need. (#243, #261)
+
+### Removed
+- `examples/hook-capture/cursor/hooks.json`. A `hooks.json` hook runs for every Cursor chat and
+  would upload unrelated conversations; the example skill declares the hook instead. (#239)
+
 ## [0.14.0] - 2026-11-08
 
 ### Added
