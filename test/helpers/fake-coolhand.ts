@@ -148,7 +148,8 @@ export async function startFakeCoolhand(key: string): Promise<FakeCoolhand> {
       // The assignment time is fixed when it is made (as the real server's is), so it does not move with the clock.
       const stored: Obj = { status: 'proposed', ...opt };
       if (opt.assignedDaysAgo !== undefined) {
-        stored.assignedAt = Date.now() + clock.offsetMs - opt.assignedDaysAgo * 86_400_000;
+        // A minute of margin, so a clock that steps back a little between this and the read (a loaded or slewed CI runner) cannot turn '9 days ago' into 8.
+        stored.assignedAt = Date.now() + clock.offsetMs - opt.assignedDaysAgo * 86_400_000 - 60_000;
       }
       optimizations.set(opt.id, stored);
       return stored;
