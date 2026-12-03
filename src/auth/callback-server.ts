@@ -43,7 +43,8 @@ export async function startCallbackServer(opts: StartCallbackServerOptions): Pro
 
   function handleRequest(req: IncomingMessage, res: ServerResponse): void {
     // The browser is sent to `http://127.0.0.1:<port>/callback`, so a legitimate request always
-    // carries that exact Host. Anything else (e.g. a DNS-rebinding page) is refused.
+    // carries that exact Host. Anything else (e.g. a DNS-rebinding page) is refused. This is deliberately
+    // strict: if a different redirect host is ever introduced, this check must change with it.
     if (req.headers.host !== `${LOOPBACK}:${port}`) {
       res.statusCode = 400;
       res.end();
@@ -95,6 +96,7 @@ export async function startCallbackServer(opts: StartCallbackServerOptions): Pro
       return;
     }
 
+    // Only reachable with a valid state, so an unauthenticated request cannot end the login here.
     if (!clientId || !clientName || (!token && !privateToken)) {
       consumed = true;
       res.statusCode = 400;

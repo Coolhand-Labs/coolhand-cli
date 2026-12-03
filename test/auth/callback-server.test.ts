@@ -87,12 +87,23 @@ describe('startCallbackServer', () => {
           }
         });
         socket.on('error', reject);
+        socket.on('close', () => reject(new Error('closed without a response')));
       });
     expect(await rawStatus('evil.example')).toBe(400);
     expect(await rawStatus(`localhost:${handle.port}`)).toBe(400);
     const ok = await get(handle.port, '/callback?token=t&state=s&client_name=N&client_id=I');
     expect(ok.status).toBe(200);
     await expect(handle.result).resolves.toMatchObject({ token: 't' });
+    await handle.close().catch(() => undefined);
+  });
+
+  test('a valid state with missing parameters still rejects with INVALID_CALLBACK after a wrong-state request', async () => {
+    const handle = await startCallbackServer({ expectedState: 's', timeoutMs: 5000 });
+    const stray = await get(handle.port, '/callback?token=t&state=wrong&client_name=N&client_id=I');
+    expect(stray.status).toBe(400);
+    const res = await get(handle.port, '/callback?token=t&state=s&client_name=N');
+    expect(res.status).toBe(400);
+    await expect(handle.result).rejects.toMatchObject({ code: 'INVALID_CALLBACK' });
     await handle.close().catch(() => undefined);
   });
 
