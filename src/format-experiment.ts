@@ -35,6 +35,14 @@ function armLine(a: ExperimentArm): string {
   return `  ${a.key}${name} (${a.role}, ${a.arm_type})${source ? `  ${source}` : ''}`;
 }
 
+// `logger.info` redacts any run of 40+ hex characters as a possible API key, which would hide a full-length
+// fingerprint, so text mode shows a git-style prefix and `--json` carries the whole value.
+const FINGERPRINT_PREFIX = 12;
+
+function shortFingerprint(fingerprint: string): string {
+  return fingerprint.length > FINGERPRINT_PREFIX ? `${fingerprint.slice(0, FINGERPRINT_PREFIX)}…` : fingerprint;
+}
+
 /** The human-readable view of one experiment, shared by the get, register and update commands. */
 export function experimentLines(e: ExperimentDetail): string[] {
   const lines: string[] = [];
@@ -49,7 +57,7 @@ export function experimentLines(e: ExperimentDetail): string[] {
     lines.push('', 'Revisions', '---------');
     for (const r of e.revisions) {
       const traffic = r.traffic_percent === null ? '' : `, ${r.traffic_percent}% of traffic`;
-      lines.push(`  ${r.fingerprint}  (${r.status}${traffic})`);
+      lines.push(`  ${shortFingerprint(r.fingerprint)}  (${r.status}${traffic})`);
     }
   }
   if (Object.keys(e.result).length > 0) {

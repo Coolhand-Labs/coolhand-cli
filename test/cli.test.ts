@@ -725,18 +725,13 @@ describe('run', () => {
     expect(runGetExperimentByKeyCommand).toHaveBeenCalledWith({ key: 'TicketTriage#call/haiku_is_enough' });
   });
 
-  test('get-experiment-by-key takes a key starting with "-" after --', async () => {
-    await run(['get-experiment-by-key', '--', '-abc']);
-    expect(runGetExperimentByKeyCommand).toHaveBeenCalledWith({ key: '-abc' });
-  });
-
   test('get-experiment-by-key takes flags before -- and the key after it', async () => {
-    await run(['get-experiment-by-key', '--json', '--client-id', 'acme', '--', '-abc']);
-    expect(runGetExperimentByKeyCommand).toHaveBeenLastCalledWith({ key: '-abc', clientId: 'acme', json: true });
+    await run(['get-experiment-by-key', '--json', '--client-id', 'acme', '--', 'abc']);
+    expect(runGetExperimentByKeyCommand).toHaveBeenLastCalledWith({ key: 'abc', clientId: 'acme', json: true });
   });
 
   test.each([
-    [['get-experiment-by-key', '--', '-abc', '--json', '--client-id', 'acme'], '--json'],
+    [['get-experiment-by-key', '--', 'abc', '--json', '--client-id', 'acme'], '--json'],
     [['get-experiment-by-key', 'k1', 'k2'], 'k2'],
     [['get-experiment', '--', 'exp_1', '--client-id', 'acme'], '--client-id'],
     [['get-experiment', 'exp_1', 'exp_2'], 'exp_2'],
@@ -846,6 +841,7 @@ describe('run', () => {
     [[...registerBase, '--arm', 'key=a,role=champion,weight=5']],
     [[...registerBase, '--arm', 'key=a,role=champion,name=']],
     [[...registerBase, '--arm', 'key=a,role=champion,key=b']],
+    [[...registerBase, '--arm', 'key=a,role=champion,template_id=t1,template_external_key=ext']],
     [[...registerBase, '--arm', 'key=a,role=champion', '--kind', 'bakeoff']],
     [[...registerBase, '--arm', 'key=a,role=champion', '--primary-metric', 'speed']],
     [[...registerBase, '--arm', 'key=a,role=champion', '--hypothesis']],

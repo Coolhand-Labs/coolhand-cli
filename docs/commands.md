@@ -446,12 +446,10 @@ coolhand get-experiment-by-key <key> [--client-id ID] [--json]
 
 Fetches one experiment, by the hashid `list-experiments` returns or by the key it was registered
 with. Both print its fields, its arms, its Squishling revisions (one per fingerprint, with its share
-of traffic) and its last evaluation (`result`, as JSON). An arm with no template is scored on the
+of traffic; a fingerprint longer than 12 characters is shortened, and `--json` has it in full) and its last evaluation (`result`, as JSON). An arm with no template is scored on the
 logs tagged with it, and the command prints the `declared` value to send on those logs. Quote a key
-that contains `#` or `?`. Put `--` before a key that starts with `-`, or it is read as a flag, and
-put any flags before `--`: `coolhand get-experiment-by-key --json -- -abc`. Everything after `--` is
-read as an argument, so a second argument (such as a flag typed after `--`) is rejected as
-`INVALID_ARGS`, as it is for `get-experiment` and `update-experiment`. A key with an empty, `.` or `..` path part (`a//b`,
+that contains `#` or `?`. Each command takes one argument: a second one (such as a flag typed after
+`--`) is rejected as `INVALID_ARGS`, as it is for `update-experiment`. A key with an empty, `.` or `..` path part (`a//b`,
 `exp/`, `a/../b`) can't be looked up by key; use its id. A key no experiment can have (blank, over
 255 characters, leading or trailing whitespace, control or invisible characters) is rejected as
 `INVALID_ARGS` without a request. An unknown id or key, and another client's, return "not found"
@@ -478,11 +476,11 @@ Each `--arm` is comma-separated `FIELD=VALUE` pairs (values can't contain commas
 
 | Arm field | Description |
 |-----------|-------------|
-| `key` | The arm's key, unique within the experiment (required) |
+| `key` | The arm's key, unique within the experiment: up to 100 characters, the same characters as the experiment key (required) |
 | `role` | `champion` or `challenger` (required) |
-| `name` | Display name |
+| `name` | Display name, up to 255 characters (default: the arm's key) |
 | `template_id` | Score this arm on a template's traffic, by template hashid |
-| `template_external_key` | The same, by the template's external key |
+| `template_external_key` | The same, by the template's external key (give this or `template_id`, not both) |
 
 An arm with neither template field is scored on the logs you tag with it: the output shows the
 `declared` value to send on each of its logs. Traffic counts from `--started-at` (default: now)
@@ -491,7 +489,7 @@ set or too many running tests is reported with the server's field errors.
 
 | Flag | Description |
 |------|-------------|
-| `--key KEY` | Your key for the experiment, unique within the client: up to 255 letters, digits and `_.:#/?!-`, not starting with `auto-` (required) |
+| `--key KEY` | Your key for the experiment, unique within the client: up to 255 letters, digits and `_.:#/?!-`, starting with a letter or digit but not with `auto-` (required) |
 | `--name NAME` | Display name (required) |
 | `--evaluate-at TS` | When the test concludes, ISO8601 (required) |
 | `--arm SPEC` | One per arm, see above (required, repeatable) |
