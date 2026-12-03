@@ -512,5 +512,28 @@ export interface MonitorOptions {
   clientId?: string;
 }
 
+export interface PaperclipInstallOptions {
+  clientId?: string;
+  json?: boolean;
+  /** Print the planned changes and API calls without sending any write. */
+  dryRun?: boolean;
+  /** Remove the agent, routine and secret that a previous install created. */
+  uninstall?: boolean;
+  /** Also create a webhook trigger on the routine (its URL and secret are shown once). */
+  webhook?: boolean;
+  paperclipUrl?: string;
+  /** Company id or exact name. */
+  company?: string;
+  /** Project id or exact name. */
+  project?: string;
+  /** Lead (implementing) agent id or exact name. */
+  leadAgent?: string;
+  dailyCap?: number;
+  /** Skills to import from Coolhand-Labs/skills (--skill, repeatable). */
+  skills?: string[];
+  /** Continue on a Paperclip version outside the tested range. */
+  allowUntestedVersion?: boolean;
+}
+
 export const DEFAULT_BASE_URL = 'https://coolhandlabs.com';
 export const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
