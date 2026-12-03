@@ -864,6 +864,12 @@ describe('run', () => {
     });
   });
 
+  test('list-experiments rejects a stray argument with exit 1', async () => {
+    (runListExperimentsCommand as jest.Mock).mockClear();
+    expect(await run(['list-experiments', '--status', 'running', 'extra'])).toBe(1);
+    expect(runListExperimentsCommand).not.toHaveBeenCalled();
+  });
+
   test('list-experiments with no flags sends no options', async () => {
     await run(['list-experiments']);
     expect(runListExperimentsCommand).toHaveBeenLastCalledWith({});
@@ -1008,6 +1014,7 @@ describe('run', () => {
     [[...registerBase, '--arm', 'key=a,role=champion,name=']],
     [[...registerBase, '--arm', 'key=a,role=champion,key=b']],
     [[...registerBase, '--arm', 'key=a,role=champion,template_id=t1,template_external_key=ext']],
+    [[...registerBase, '--arm', 'key=a,role=champion', 'checkout', 'copy']],
     [[...registerBase, '--arm', 'key=a,role=champion', '--kind', 'bakeoff']],
     [[...registerBase, '--arm', 'key=a,role=champion', '--primary-metric', 'speed']],
     [[...registerBase, '--arm', 'key=a,role=champion', '--hypothesis']],
