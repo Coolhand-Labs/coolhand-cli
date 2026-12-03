@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import http from 'http';
 import { AddressInfo } from 'net';
 import { pathToFileURL } from 'url';
-import { existsSync, promises as fs } from 'fs';
+import { existsSync, promises as fs, readdirSync, statSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -16,6 +16,18 @@ const BIN = path.join(DIST, 'bin.js');
 const maybe = existsSync(BIN) ? describe : describe.skip;
 
 jest.setTimeout(30_000);
+
+/** Source files edited after dist/bin.js was built: the binary under test would not be the code in the repo. */
+function sourceNewerThanBuild(dir = path.join(__dirname, '..', 'src')): string[] {
+  const built = statSync(BIN).mtimeMs;
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      return sourceNewerThanBuild(full);
+    }
+    return entry.name.endsWith('.ts') && statSync(full).mtimeMs > built ? [path.relative(path.join(__dirname, '..'), full)] : [];
+  });
+}
 
 interface Result {
   code: number | null;
@@ -58,6 +70,10 @@ maybe('output larger than the pipe buffer, as the built binary', () => {
     return { ...base, COOLHAND_CONFIG_DIR: dir, COOLHAND_NO_NOTICE: '1' };
   };
   const article = (): string[] => ['get-help-article', 'big', '--json', '--base-url', baseUrl];
+
+  it('is testing a build that matches the source (run `pnpm run build` if this fails)', () => {
+    expect(sourceNewerThanBuild()).toEqual([]);
+  });
 
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ch-exit-'));
@@ -120,12 +136,13 @@ maybe('output larger than the pipe buffer, as the built binary', () => {
     it.each(['stdout', 'stderr'] as const)('exits without an unhandled error when the %s reader is already gone', async (gone) => {
       const child = spawn(process.execPath, exitWith(2), { env: env(), stdio: ['ignore', 'pipe', 'pipe'] });
       const alive = gone === 'stdout' ? child.stderr : child.stdout;
-      let seen = '';
-      alive.setEncoding('utf8').on('data', (c) => (seen += c.slice(0, 2000)));
+      let seen = 0;
+      alive.on('data', (c: Buffer) => (seen += c.length));
       child[gone].destroy();
       const code = await new Promise((resolve) => child.on('close', resolve));
+      // An unhandled EPIPE would exit 1; the stream that is still open gets all of its output.
       expect(code).toBe(2);
-      expect(seen).not.toContain('EPIPE');
+      expect(seen).toBe(300_000);
     });
   });
 });
