@@ -35,7 +35,7 @@ describe('coolhand paperclip install flags', () => {
       '--lead-agent', 'Eng Lead',
       '--daily-cap', '5',
       '--skill', 'one', '--skill', 'two',
-      '--webhook', '--dry-run', '--allow-untested-version', '--json',
+      '--webhook', '--bind-key-to-lead', '--dry-run', '--allow-untested-version', '--json',
       '--client-id', 'c1',
     ]);
     expect(code).toBe(0);
@@ -47,6 +47,7 @@ describe('coolhand paperclip install flags', () => {
       dailyCap: 5,
       skills: ['one', 'two'],
       webhook: true,
+      bindKeyToLead: true,
       dryRun: true,
       allowUntestedVersion: true,
       json: true,
@@ -84,11 +85,11 @@ describe('coolhand paperclip install flags', () => {
     const errors: string[] = [];
     const spy = jest.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { errors.push(String(chunk)); return true; });
     try {
-      expect(await run(['paperclip', 'install', '--uninstall', '--project', 'X', '--webhook', '--client-id', 'c1'])).toBe(1);
+      expect(await run(['paperclip', 'install', '--uninstall', '--project', 'X', '--webhook', '--client-id', 'c1', '--bind-key-to-lead'])).toBe(1);
     } finally {
       spy.mockRestore();
     }
-    expect(errors.join('')).toMatch(/--client-id, --project, --webhook have no effect with --uninstall/);
+    expect(errors.join('')).toMatch(/--client-id, --project, --webhook, --bind-key-to-lead have no effect with --uninstall/);
     expect(runPaperclipInstall).not.toHaveBeenCalled();
   });
 
