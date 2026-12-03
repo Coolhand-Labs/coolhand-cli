@@ -92,7 +92,6 @@ export async function run(opts: ComplaintBoxOptions): Promise<number> {
     // record. The env key only ever goes to the default server, never a stored client's custom base_url
     // (see src/env-key.ts). mcp-call explicitly does NOT allow this fallback (it surfaces the resolution error).
     const baseUrl = client?.base_url ?? DEFAULT_BASE_URL;
-    // The environment key is only for the default server, never a stored client's custom host.
     const apiKey = selectKey(client?.api_key, 'COOLHAND_API_KEY', baseUrl);
 
     if (!apiKey) {
