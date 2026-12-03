@@ -51,7 +51,7 @@ const PARENT_TITLE = 'Coolhand optimizations';
 const TRIAGE_TITLE = 'Triage Coolhand optimizations';
 const STALE_PREFIX = 'Coolhand: stale assignment';
 const CANCELLED_REASON_CODE = 'other';
-/** Any http(s) link that looks like a pull request, so an insecure one is noticed (and skipped) rather than missed. */
+/** Any http(s) link that looks like a pull request, so an insecure one is noticed (and skipped) rather than missed. Global: use it with `matchAll` only, never `.test` or `.exec`. */
 const PR_URL = /https?:\/\/[^\s<>()"'\]]+\/(?:pull|pulls|merge_requests|pull-requests)\/\d+/gi;
 /** A pull request that ended without merging says nothing about a done issue. */
 const ABANDONED_PR_STATUSES = new Set(['closed', 'failed', 'archived']);
@@ -268,7 +268,7 @@ async function prepare(opts: PaperclipHeartbeatOptions, env: NodeJS.ProcessEnv, 
     throw new CliError('INVALID_ARGS', `This run belongs to Paperclip company ${companyId}, but the saved settings are for ${cfg.company_id}. Run \`coolhand paperclip install\` for this company.`);
   }
   const privateKey = env.COOLHAND_PRIVATE_KEY;
-  const warnings = agentId === cfg.agent_id ? [] : [`This run is agent ${agentId}, but the install created agent ${cfg.agent_id}; issues made by either are recognised as Coolhand's.`];
+  const warnings = agentId === cfg.agent_id ? [] : [`This run is agent ${agentId}, but the install created agent ${cfg.agent_id}; issues made by either are recognised as Coolhand's, but the daily cap counts only issues opened by this run's agent.`];
   return {
     cfg,
     client: new PaperclipClient({
@@ -348,11 +348,21 @@ async function createIssue(ctx: Context, issue: NewIssue): Promise<Created> {
   const post = (payload: Record<string, unknown>): Promise<Issue> => ctx.client.post<Issue>(`/api/companies/${ctx.cfg.company_id}/issues`, payload);
   const result = await paperclipWrite(ctx, async () => {
     const first = await post(body);
-    if (first.deduplicated !== true || isOurs(ctx, first)) {
+    if (first.deduplicated !== true) {
+      return first;
+    }
+    // A reply that does not say who made the issue is read in full before deciding: our own concurrent run's issue must not be doubled.
+    const known = first.createdByAgentId !== undefined || first.projectId !== undefined;
+    if (isOurs(ctx, known ? first : await ctx.client.get<Issue>(`/api/issues/${first.id}`))) {
       return first;
     }
     // Paperclip answered with someone else's issue (same title, or a key they used first): make our own beside it instead of working in theirs.
-    return post({ ...body, allowDuplicate: true, idempotencyKey: `${issue.idempotencyKey}:own` });
+    ctx.writesUsed += 1;
+    const own = await post({ ...body, allowDuplicate: true, idempotencyKey: `${issue.idempotencyKey}:own` });
+    if (own.deduplicated === true && !isOurs(ctx, own)) {
+      throw new Error(`Paperclip returned an issue Coolhand did not create for "${issue.title.slice(0, 80)}"; nothing was opened for it.`);
+    }
+    return own;
   });
   return { issue: result, created: result.deduplicated !== true, reason: result.deduplicationReason };
 }
@@ -387,12 +397,16 @@ async function closedForCurrentAssignment(ctx: Context, issue: Issue, item: Opti
 /** The issue carrying this optimization's marker line; an open one wins over a done or cancelled one. */
 async function findIssue(ctx: Context, item: Optimization, id: string): Promise<Issue | undefined> {
   const matches: Issue[] = [];
+  const seen = new Set<string>();
   // Page on while the page is full: many other issues carrying the marker must not push ours out of sight.
   for (let page = 0; page < MAX_COUNT_PAGES; page++) {
     ensureTime(ctx);
     const found = await searchIssues(ctx, `${MARKER} ${id}`, page * PAGE_SIZE);
-    matches.push(...found.filter((i) => hasMarker(i.description, id) && isOurs(ctx, i)));
-    if (found.length < PAGE_SIZE) {
+    const fresh = found.filter((i) => !seen.has(i.id));
+    fresh.forEach((i) => seen.add(i.id));
+    matches.push(...fresh.filter((i) => hasMarker(i.description, id) && isOurs(ctx, i)));
+    // Stop at a short page, or a page of issues already seen (a server that ignores `offset`).
+    if (found.length < PAGE_SIZE || fresh.length === 0) {
       break;
     }
   }
