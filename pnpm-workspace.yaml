@@ -12,6 +12,6 @@ allowBuilds:
   '@parcel/watcher': false
   tls-impersonate: false
   unrs-resolver: false
-  # TEMPORARY: coolhand-node is pinned to a git commit (experiments, coolhand-node#325) until it is
-  # published to npm; building it from git needs its prepare script. Remove with the git pin.
-  'coolhand-node@https://codeload.github.com/Coolhand-Labs/coolhand-node/tar.gz/259367afb895519a0fdc4f1c3421d2a4f581fb31': true
+
+minimumReleaseAgeExclude:
+  - coolhand-node@0.20.0

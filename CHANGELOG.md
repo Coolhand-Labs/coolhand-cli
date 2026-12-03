@@ -37,7 +37,7 @@ All notable changes to `coolhand-cli` will be documented in this file.
   the list of codes. (#255)
 - Dependency updates: `eslint` 10.15.0, `@typescript-eslint/eslint-plugin` and
   `@typescript-eslint/parser` 8.72.2, `eslint-plugin-jest` 29.17.1. (#245, #246, #247)
-- `coolhand-node` is now `^COOLHAND_NODE_VERSION`, which the experiment and savings commands need. (#243, #261)
+- `coolhand-node` is now `^0.20.0`, which the experiment and savings commands need. (#243, #261)
 
 ### Removed
 - `examples/hook-capture/cursor/hooks.json`. A `hooks.json` hook runs for every Cursor chat and
