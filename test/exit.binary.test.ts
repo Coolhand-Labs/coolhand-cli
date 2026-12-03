@@ -116,13 +116,21 @@ maybe('output larger than the pipe buffer, as the built binary', () => {
     expect(stderr).toContain('Unknown command: no-such-command');
   });
 
+  it('exits 0 with nothing on stderr when the reader of a large --json reply is already gone', async () => {
+    const child = spawn(process.execPath, [BIN, ...article()], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.setEncoding('utf8').on('data', (c) => (stderr += c));
+    child.stdout.destroy();
+    const code = await new Promise((resolve) => child.on('close', resolve));
+    expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
+  });
+
   describe('exitAfterFlush', () => {
-    // Writes 300 KB to each stream and exits the way bin.ts does (no error listeners of its own unless asked).
-    const exitWith = (code: number, quiet = false): string[] => [
+    // Writes 300 KB to each stream and exits the way bin.ts does (no error listeners of its own).
+    const exitWith = (code: number): string[] => [
       '--input-type=module',
       '-e',
       `import { exitAfterFlush } from ${JSON.stringify(pathToFileURL(path.join(DIST, 'exit.js')).href)};
-       if (${quiet}) { process.stdout.on('error', () => undefined); process.stderr.on('error', () => undefined); }
        process.stdout.write('o'.repeat(300000));
        process.stderr.write('e'.repeat(300000));
        exitAfterFlush(${code});`,
