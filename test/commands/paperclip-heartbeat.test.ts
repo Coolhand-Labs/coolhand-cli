@@ -650,6 +650,68 @@ describe('paperclip heartbeat', () => {
       expect(commentsOn(fakeTriage.id)).toEqual([]);
     });
 
+    test('a weekly parent another agent made is not worked in: the heartbeat makes its own beside it', async () => {
+      coolhand.add(HIGH_LOW);
+      const fakeParent = fake.addIssue({ title: PARENT_TITLE, createdByAgentId: other(), projectId: 'project-1' });
+      await heartbeat();
+      const mine = work().filter((i) => i.createdByAgentId === agentId);
+      expect(mine.map((i) => i.title)).toEqual([PARENT_TITLE, `Triage Coolhand optimizations — week of ${WEEK}`]);
+      expect(mine[1].parentId).toBe(mine[0].id);
+      expect(work().filter((i) => i.parentId === fakeParent.id)).toEqual([]);
+      // The next run finds its own parent and creates nothing more.
+      const count = fake.state.issues.length;
+      await heartbeat();
+      expect(fake.state.issues).toHaveLength(count + 1); // only the new run issue
+    });
+
+    test('an implementation issue whose idempotency key another agent used first is not mistaken for ours', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 1 });
+      const assignedAt = coolhand.optimizations.get('aaa111')?.assignment?.assigned_at ?? '';
+      const squatter = fake.addIssue({ title: 'Something else', createdByAgentId: other(), idempotencyKey: `coolhand-optimization:aaa111:${assignedAt}` });
+      await heartbeat();
+      expect(implementationIssues().filter((i) => i.createdByAgentId === agentId)).toHaveLength(1);
+      expect(squatter.description).toBeNull();
+    });
+
+    test('issues made by the agent whose token the run holds count even when it is not the install\'s agent', async () => {
+      const installed = randomUUID();
+      await savePaperclipConfig({ ...(await loadPaperclipConfig())!, agent_id: installed });
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      fake.addWorkProduct(seedIssue('aaa111', 'in_progress', { createdByAgentId: installed }).id, { url: 'https://github.com/acme/app/pull/12' });
+      await heartbeat();
+      expect(coolhand.writes()).toHaveLength(1);
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 3 });
+      fake.addWorkProduct(seedIssue('bbb222', 'in_progress').id, { url: 'https://github.com/acme/app/pull/13' });
+      await heartbeat();
+      expect(coolhand.writes()).toHaveLength(2);
+    });
+
+    test('finds its own issue even when more than a page of other issues carry the same marker', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      fake.addWorkProduct(seedIssue('aaa111', 'in_progress').id, { url: PR });
+      for (let n = 0; n < 120; n++) {
+        decoy('aaa111', 'in_progress');
+      }
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([{ tool: 'claim_optimization', args: { id: 'aaa111', work_item_url: PR } }]);
+      expect(implementationIssues().filter((i) => i.createdByAgentId === agentId)).toHaveLength(1);
+    });
+
+    test('uses an https link that follows an http one in the same comment, and sends the normalised URL', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      const issue = seedIssue('aaa111');
+      fake.addComment(issue.id, `http://github.com/acme/app/pull/99 then ${PR}`, { userId: 'u' });
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([{ tool: 'claim_optimization', args: { id: 'aaa111', work_item_url: PR } }]);
+    });
+
+    test('control characters inside a link are not sent on', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      fake.addWorkProduct(seedIssue('aaa111').id, { url: 'https://github.com/acme/app/pull/12\n\t' });
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([{ tool: 'claim_optimization', args: { id: 'aaa111', work_item_url: PR } }]);
+    });
+
     test.each([
       ['http', 'http://github.com/acme/app/pull/12'],
       ['ftp', 'ftp://github.com/acme/app/pull/12'],

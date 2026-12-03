@@ -52,7 +52,7 @@ const TRIAGE_TITLE = 'Triage Coolhand optimizations';
 const STALE_PREFIX = 'Coolhand: stale assignment';
 const CANCELLED_REASON_CODE = 'other';
 /** Any http(s) link that looks like a pull request, so an insecure one is noticed (and skipped) rather than missed. */
-const PR_URL = /https?:\/\/[^\s<>()"'\]]+\/(?:pull|pulls|merge_requests|pull-requests)\/\d+/i;
+const PR_URL = /https?:\/\/[^\s<>()"'\]]+\/(?:pull|pulls|merge_requests|pull-requests)\/\d+/gi;
 /** A pull request that ended without merging says nothing about a done issue. */
 const ABANDONED_PR_STATUSES = new Set(['closed', 'failed', 'archived']);
 const IMPACT_RANK: Record<string, number> = { high_impact: 0, medium_impact: 1, low_impact: 2 };
@@ -176,9 +176,10 @@ const oneLine = (text: string): string => stripAnsiEscapes(text).replace(/\s+/g,
  * Whether Coolhand's own agent made this issue, or, when no agent made it (a person did), whether it sits in
  * Coolhand's project. Other agents' issues are never ours, whatever text they carry: the marker line is not a credential.
  */
-function isOurs(ctx: Pick<Context, 'cfg'>, issue: Issue): boolean {
+function isOurs(ctx: Pick<Context, 'cfg' | 'agentId'>, issue: Issue): boolean {
   if (issue.createdByAgentId) {
-    return issue.createdByAgentId === ctx.cfg.agent_id;
+    // The install's agent, or the agent whose token this run holds (the same one unless the heartbeat was moved to another agent).
+    return issue.createdByAgentId === ctx.cfg.agent_id || issue.createdByAgentId === ctx.agentId;
   }
   return issue.projectId === ctx.cfg.project_id;
 }
@@ -190,7 +191,8 @@ function httpsLink(raw: string | undefined): string | undefined {
   }
   try {
     const url = new URL(raw.trim());
-    return url.protocol === 'https:' && !url.username && !url.password ? raw.trim() : undefined;
+    // The parsed form, so characters the URL parser drops (tabs, newlines) are not sent on.
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : undefined;
   } catch {
     return undefined;
   }
@@ -266,7 +268,7 @@ async function prepare(opts: PaperclipHeartbeatOptions, env: NodeJS.ProcessEnv, 
     throw new CliError('INVALID_ARGS', `This run belongs to Paperclip company ${companyId}, but the saved settings are for ${cfg.company_id}. Run \`coolhand paperclip install\` for this company.`);
   }
   const privateKey = env.COOLHAND_PRIVATE_KEY;
-  const warnings = agentId === cfg.agent_id ? [] : [`This run is agent ${agentId}, but the install created agent ${cfg.agent_id}; the daily cap counts issues opened by this run's agent, but only issues opened by the install's agent are recognised as Coolhand's.`];
+  const warnings = agentId === cfg.agent_id ? [] : [`This run is agent ${agentId}, but the install created agent ${cfg.agent_id}; issues made by either are recognised as Coolhand's.`];
   return {
     cfg,
     client: new PaperclipClient({
@@ -343,12 +345,20 @@ interface Created {
 
 async function createIssue(ctx: Context, issue: NewIssue): Promise<Created> {
   const body = { ...issue, assigneeAgentId: ctx.cfg.lead_agent_id, projectId: ctx.cfg.project_id };
-  const result = await paperclipWrite(ctx, () => ctx.client.post<Issue>(`/api/companies/${ctx.cfg.company_id}/issues`, body));
+  const post = (payload: Record<string, unknown>): Promise<Issue> => ctx.client.post<Issue>(`/api/companies/${ctx.cfg.company_id}/issues`, payload);
+  const result = await paperclipWrite(ctx, async () => {
+    const first = await post(body);
+    if (first.deduplicated !== true || isOurs(ctx, first)) {
+      return first;
+    }
+    // Paperclip answered with someone else's issue (same title, or a key they used first): make our own beside it instead of working in theirs.
+    return post({ ...body, allowDuplicate: true, idempotencyKey: `${issue.idempotencyKey}:own` });
+  });
   return { issue: result, created: result.deduplicated !== true, reason: result.deduplicationReason };
 }
 
-async function searchIssues(ctx: Context, query: string): Promise<Issue[]> {
-  const params = new URLSearchParams({ q: query, limit: String(PAGE_SIZE) });
+async function searchIssues(ctx: Context, query: string, offset = 0): Promise<Issue[]> {
+  const params = new URLSearchParams({ q: query, limit: String(PAGE_SIZE), ...(offset > 0 ? { offset: String(offset) } : {}) });
   return asList<Issue>(await ctx.client.get(`/api/companies/${ctx.cfg.company_id}/issues?${params}`));
 }
 
@@ -376,7 +386,16 @@ async function closedForCurrentAssignment(ctx: Context, issue: Issue, item: Opti
 
 /** The issue carrying this optimization's marker line; an open one wins over a done or cancelled one. */
 async function findIssue(ctx: Context, item: Optimization, id: string): Promise<Issue | undefined> {
-  const matches = (await searchIssues(ctx, `${MARKER} ${id}`)).filter((i) => hasMarker(i.description, id) && isOurs(ctx, i));
+  const matches: Issue[] = [];
+  // Page on while the page is full: many other issues carrying the marker must not push ours out of sight.
+  for (let page = 0; page < MAX_COUNT_PAGES; page++) {
+    ensureTime(ctx);
+    const found = await searchIssues(ctx, `${MARKER} ${id}`, page * PAGE_SIZE);
+    matches.push(...found.filter((i) => hasMarker(i.description, id) && isOurs(ctx, i)));
+    if (found.length < PAGE_SIZE) {
+      break;
+    }
+  }
   const open = matches.find(isOpen);
   if (open) {
     return open;
@@ -401,7 +420,7 @@ interface Evidence {
 async function collectEvidence(ctx: Context, issue: Issue): Promise<Evidence> {
   const products = asList<WorkProduct>(await ctx.client.get(`/api/issues/${issue.id}/work-products`));
   const comments = asList<Comment>(await ctx.client.get(`/api/issues/${issue.id}/comments`));
-  const skipInsecure = (): void => warnOnce(ctx, `Ignored a pull request link on ${label(issue)} that is not an https link.`);
+  const skipInsecure = (): void => warnOnce(ctx, 'Ignored at least one pull request link that is not an https link.');
   const requests = products.filter((p) => p.type === 'pull_request' && str(p.url));
   const secure = requests.filter((p) => httpsLink(p.url ?? undefined));
   if (secure.length < requests.length) {
@@ -413,12 +432,12 @@ async function collectEvidence(ctx: Context, issue: Issue): Promise<Evidence> {
   }
   for (const comment of comments) {
     // Newest first. Skip our own comments: they quote nothing worth linking.
-    const found = comment.authorAgentId === ctx.agentId ? undefined : PR_URL.exec(comment.body ?? '')?.[0];
-    const url = httpsLink(found);
+    const links = comment.authorAgentId === ctx.agentId ? [] : [...(comment.body ?? '').matchAll(PR_URL)].map((m) => m[0]);
+    const url = links.map(httpsLink).find(Boolean);
     if (url) {
       return { prUrl: url, comments };
     }
-    if (found) {
+    if (links.length > 0) {
       skipInsecure();
     }
   }

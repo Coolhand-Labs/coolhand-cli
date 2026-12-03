@@ -88,7 +88,7 @@ function isManaged(agent: AgentRecord): boolean {
   return agent.adapterType === 'process' && agent.metadata?.managed_by === MANAGED_BY;
 }
 
-const isMarked = (description: string | null | undefined): boolean => new RegExp(`^\\s*${MANAGED_LINE}\\s*$`, 'm').test(description ?? '');
+const isMarked = (description: string | null | undefined): boolean => (description ?? '').split('\n').some((line) => line.trim() === MANAGED_LINE);
 
 interface Owned<T> {
   owned?: T;
@@ -101,13 +101,13 @@ interface Owned<T> {
  * the mark existed) the one the saved settings or the Coolhand agent point at by id. A name alone proves nothing.
  */
 function ownedBy<T extends { id: string; description?: string | null }>(candidates: T[], recordedId: string | undefined): Owned<T> {
-  const marked = candidates.filter((c) => isMarked(c.description));
-  const owned = marked.find((c) => c.id === recordedId) ?? marked[0];
-  if (owned) {
-    return { owned };
+  // The recorded id first: the mark is only a line of text, so a marked look-alike must not displace the object the install recorded.
+  const recorded = recordedId ? candidates.find((c) => c.id === recordedId) : undefined;
+  if (recorded) {
+    return { owned: recorded, unmarked: !isMarked(recorded.description) };
   }
-  const legacy = recordedId ? candidates.find((c) => c.id === recordedId) : undefined;
-  return legacy ? { owned: legacy, unmarked: true } : {};
+  const marked = candidates.find((c) => isMarked(c.description));
+  return marked ? { owned: marked } : {};
 }
 
 /** The secret the Coolhand agent's environment is bound to. */

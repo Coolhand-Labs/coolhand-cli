@@ -497,6 +497,19 @@ describe('paperclip install', () => {
       expect(fake.writes()).toEqual([]);
     });
 
+    test('a look-alike carrying the mark does not displace the routine the saved settings record', async () => {
+      await install();
+      stripMarks();
+      const recorded = fake.state.routines[0];
+      fake.state.routines.unshift({ ...foreignRoutine(), description: 'Managed-By: coolhand-cli' });
+      await install();
+      expect((await loadPaperclipConfig())?.routine_id).toBe(recorded.id);
+      expect(fake.state.routines.find((r) => r.id === 'foreign-routine')).toMatchObject({ status: 'active' });
+      await run(opts({ uninstall: true }));
+      expect(recorded).toMatchObject({ status: 'archived' });
+      expect(fake.state.routines.find((r) => r.id === 'foreign-routine')).toMatchObject({ status: 'active' });
+    });
+
     test('uninstall leaves a routine and secret it did not create alone, and says so', async () => {
       fake.state.routines.push(foreignRoutine());
       fake.state.secrets.push(foreignSecret() as any);
