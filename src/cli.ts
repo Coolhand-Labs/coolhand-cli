@@ -1660,8 +1660,13 @@ function enumFlag<T extends string>(parsed: ParsedArgs, name: string, allowed: r
   return value;
 }
 
+const ARM_NEEDS_VALUE = '--arm requires a value (key=K,role=champion|challenger[,...])';
+
 /** `--arm key=K,role=R[,name=N][,template_id=ID|,template_external_key=K]`. Values can't contain commas. */
 function parseArm(spec: string): RegisterExperimentArm {
+  if (spec.trim() === '') {
+    throw new CliError('INVALID_ARGS', ARM_NEEDS_VALUE);
+  }
   const fields: Partial<Record<(typeof ARM_FIELDS)[number], string>> = {};
   for (const part of spec.split(',')) {
     if (part.trim() === '') {
@@ -1817,7 +1822,7 @@ function registerExperimentOptions(parsed: ParsedArgs): RegisterExperimentOption
   const evaluateAt = timestampFlag(parsed, 'evaluate-at');
   const armFlag = parsed.flags['arm'];
   if (armFlag === true) {
-    throw new CliError('INVALID_ARGS', '--arm requires a value (key=K,role=champion|challenger[,...])');
+    throw new CliError('INVALID_ARGS', ARM_NEEDS_VALUE);
   }
   const armSpecs = Array.isArray(armFlag) ? armFlag : typeof armFlag === 'string' ? [armFlag] : [];
   if (key === undefined || name === undefined || evaluateAt === undefined || armSpecs.length === 0) {

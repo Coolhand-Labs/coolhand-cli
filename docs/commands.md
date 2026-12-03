@@ -423,9 +423,11 @@ coolhand list-experiments [--status running|concluded|cancelled] [--origin VALUE
 ```
 
 Lists the resolved client's experiments, newest first, one row each: id, key, status (plus the
-verdict once there is one) and name. The `--json` result is `{ experiments: [...], pagination: {...} }`.
-An unknown filter value, or a stray argument (such as the rest of an unquoted flag value), is
-rejected as `INVALID_ARGS` before any request.
+verdict once there is one) and name. The `--json` result is
+`{ experiments: [...], pagination: {...} }`. An unknown filter value, or a stray argument (such as
+the rest of an unquoted flag value), is rejected as `INVALID_ARGS` before any request. Text output
+says when it masks a value that looks like an API key as `REDACTED` (see
+[get-experiment](#get-experiment-and-get-experiment-by-key)).
 
 | Flag | Description |
 |------|-------------|
@@ -474,7 +476,8 @@ coolhand register-experiment --key KEY --name NAME --evaluate-at TS \
   [--client-id ID] [--json]
 ```
 
-Registers an A/B test and prints it. Give one `--arm` per arm: 2 to 10 of them, no two on the same
+Registers an A/B test and prints it in the same view as `get-experiment`, including its note when a
+value is masked as `REDACTED`. Give one `--arm` per arm: 2 to 10 of them, no two on the same
 template, and exactly one with `role=champion` (your current behaviour); the server enforces these.
 Each `--arm` is comma-separated `FIELD=VALUE` pairs (values can't contain commas):
 
@@ -514,12 +517,13 @@ coolhand update-experiment <experiment-id> [--name NAME] [--hypothesis TEXT] [--
                            [--evaluate-at TS] [--status concluded|cancelled] [--client-id ID] [--json]
 ```
 
-Changes an experiment and prints it; only the flags given are sent, and at least one is required.
-`--primary-metric` and `--evaluate-at` apply only while the test is running (changing either
-re-scores it). `--status concluded` ends a running test and scores it one last time over its traffic
-so far; `--status cancelled` stops it. A test that hasn't started yet can only be cancelled (the
-server refuses `concluded` with a `422`). A concluded or cancelled test can't be reopened. Works on
-detected tests too. An unknown or mistyped flag is rejected as `INVALID_ARGS` rather than dropped.
+Changes an experiment and prints it in the same view as `get-experiment`; only the flags given are
+sent, and at least one is required. `--primary-metric` and `--evaluate-at` apply only while the test
+is running (changing either re-scores it). `--status concluded` ends a running test and scores it
+one last time over its traffic so far; `--status cancelled` stops it. A test that hasn't started yet
+can only be cancelled (the server refuses `concluded` with a `422`). A concluded or cancelled test
+can't be reopened. Works on detected tests too. An unknown or mistyped flag is rejected as
+`INVALID_ARGS` rather than dropped.
 
 | Flag | Description |
 |------|-------------|
