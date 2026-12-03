@@ -352,14 +352,18 @@ async function createIssue(ctx: Context, issue: NewIssue): Promise<Created> {
       return first;
     }
     // A reply that does not say who made the issue is read in full before deciding: our own concurrent run's issue must not be doubled.
-    const known = first.createdByAgentId !== undefined || first.projectId !== undefined;
-    if (isOurs(ctx, known ? first : await ctx.client.get<Issue>(`/api/issues/${first.id}`))) {
+    const ours = async (reply: Issue): Promise<boolean> =>
+      isOurs(ctx, reply.createdByAgentId !== undefined || reply.projectId !== undefined ? reply : await ctx.client.get<Issue>(`/api/issues/${reply.id}`));
+    if (await ours(first)) {
       return first;
     }
     // Paperclip answered with someone else's issue (same title, or a key they used first): make our own beside it instead of working in theirs.
+    if (ctx.writesUsed >= WRITE_LIMIT) {
+      throw new StopWork('write_limit');
+    }
     ctx.writesUsed += 1;
     const own = await post({ ...body, allowDuplicate: true, idempotencyKey: `${issue.idempotencyKey}:own` });
-    if (own.deduplicated === true && !isOurs(ctx, own)) {
+    if (own.deduplicated === true && !(await ours(own))) {
       throw new Error(`Paperclip returned an issue Coolhand did not create for "${issue.title.slice(0, 80)}"; nothing was opened for it.`);
     }
     return own;
@@ -367,9 +371,26 @@ async function createIssue(ctx: Context, issue: NewIssue): Promise<Created> {
   return { issue: result, created: result.deduplicated !== true, reason: result.deduplicationReason };
 }
 
-async function searchIssues(ctx: Context, query: string, offset = 0): Promise<Issue[]> {
-  const params = new URLSearchParams({ q: query, limit: String(PAGE_SIZE), ...(offset > 0 ? { offset: String(offset) } : {}) });
-  return asList<Issue>(await ctx.client.get(`/api/companies/${ctx.cfg.company_id}/issues?${params}`));
+/**
+ * Every issue the search returns that passes `keep`, page by page while pages are full: many look-alike issues
+ * from others must not push Coolhand's own out of sight.
+ */
+async function searchIssues(ctx: Context, query: string, keep: (issue: Issue) => boolean): Promise<Issue[]> {
+  const kept: Issue[] = [];
+  const seen = new Set<string>();
+  for (let page = 0; page < MAX_COUNT_PAGES; page++) {
+    ensureTime(ctx);
+    const params = new URLSearchParams({ q: query, limit: String(PAGE_SIZE), ...(page > 0 ? { offset: String(page * PAGE_SIZE) } : {}) });
+    const found = asList<Issue>(await ctx.client.get(`/api/companies/${ctx.cfg.company_id}/issues?${params}`));
+    const fresh = found.filter((i) => !seen.has(i.id));
+    fresh.forEach((i) => seen.add(i.id));
+    kept.push(...fresh.filter(keep));
+    // Stop at a short page, or a page of issues already seen (a server that ignores `offset`).
+    if (found.length < PAGE_SIZE || fresh.length === 0) {
+      break;
+    }
+  }
+  return kept;
 }
 
 const assignedAtOf = (item: Optimization): string | undefined => str((assignmentOf(item) as { assigned_at?: unknown } | undefined)?.assigned_at);
@@ -396,20 +417,7 @@ async function closedForCurrentAssignment(ctx: Context, issue: Issue, item: Opti
 
 /** The issue carrying this optimization's marker line; an open one wins over a done or cancelled one. */
 async function findIssue(ctx: Context, item: Optimization, id: string): Promise<Issue | undefined> {
-  const matches: Issue[] = [];
-  const seen = new Set<string>();
-  // Page on while the page is full: many other issues carrying the marker must not push ours out of sight.
-  for (let page = 0; page < MAX_COUNT_PAGES; page++) {
-    ensureTime(ctx);
-    const found = await searchIssues(ctx, `${MARKER} ${id}`, page * PAGE_SIZE);
-    const fresh = found.filter((i) => !seen.has(i.id));
-    fresh.forEach((i) => seen.add(i.id));
-    matches.push(...fresh.filter((i) => hasMarker(i.description, id) && isOurs(ctx, i)));
-    // Stop at a short page, or a page of issues already seen (a server that ignores `offset`).
-    if (found.length < PAGE_SIZE || fresh.length === 0) {
-      break;
-    }
-  }
+  const matches = await searchIssues(ctx, `${MARKER} ${id}`, (i) => hasMarker(i.description, id) && isOurs(ctx, i));
   const open = matches.find(isOpen);
   if (open) {
     return open;
@@ -516,11 +524,11 @@ function triageBody(entries: Entry[], cap: number): string {
 }
 
 async function findParent(ctx: Context, title: string): Promise<Issue | undefined> {
-  return (await searchIssues(ctx, title)).find((i) => i.title === title && !i.parentId && isOurs(ctx, i));
+  return (await searchIssues(ctx, title, (i) => i.title === title && !i.parentId && isOurs(ctx, i)))[0];
 }
 
 async function triageIssuesOf(ctx: Context, parent: Issue): Promise<Issue[]> {
-  return (await searchIssues(ctx, TRIAGE_TITLE)).filter((i) => i.parentId === parent.id && i.title?.startsWith(TRIAGE_TITLE) && isOurs(ctx, i));
+  return searchIssues(ctx, TRIAGE_TITLE, (i) => i.parentId === parent.id && Boolean(i.title?.startsWith(TRIAGE_TITLE)) && isOurs(ctx, i));
 }
 
 /**
