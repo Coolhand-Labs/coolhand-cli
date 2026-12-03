@@ -447,6 +447,43 @@ describe('paperclip install', () => {
       expect(fake.state.routines[0]).not.toHaveProperty('assigneeAgentId');
     });
 
+    test('--adopt takes over the one foreign routine and secret, replaces the secret value, marks both, and the next install needs no flag', async () => {
+      fake.state.secrets.push(foreignSecret() as any);
+      fake.state.routines.push(foreignRoutine());
+
+      expect(await install({ adopt: true })).toBe(0);
+
+      expect(fake.state.secrets).toHaveLength(1);
+      expect(fake.state.routines).toHaveLength(1);
+      expect(fake.state.secrets[0]).toMatchObject({ id: 'foreign-secret', value: PRIVATE_KEY });
+      expect(fake.state.secrets[0].description).toBe("Another team's key\n\nManaged-By: coolhand-cli");
+      expect(fake.state.routines[0]).toMatchObject({ id: 'foreign-routine', assigneeAgentId: coolhandAgents()[0].id });
+      expect(fake.state.routines[0].description).toBe('Not ours\n\nManaged-By: coolhand-cli');
+      expect(output.join('\n')).toMatch(/adopted with --adopt/);
+      expect((await loadPaperclipConfig())?.routine_id).toBe('foreign-routine');
+
+      fake.calls.length = 0;
+      expect(await install()).toBe(0);
+      expect(fake.state.routines).toHaveLength(1);
+      expect(fake.writes().some((c) => c.path === '/api/routines/foreign-routine')).toBe(false);
+    });
+
+    test('--adopt refuses when more than one routine or secret would match, and writes nothing', async () => {
+      fake.state.routines.push(foreignRoutine(), { ...foreignRoutine(), id: 'foreign-routine-2' });
+      await expect(install({ adopt: true })).rejects.toThrow(/2 routines .* --adopt cannot tell which one/);
+      expect(fake.writes()).toEqual([]);
+
+      fake.state.routines.length = 0;
+      fake.state.secrets.push(foreignSecret() as any, { ...foreignSecret(), id: 'foreign-secret-2' } as any);
+      await expect(install({ adopt: true })).rejects.toThrow(/2 secrets .* --adopt cannot tell which one/);
+      expect(fake.writes()).toEqual([]);
+    });
+
+    test('the refusal names --adopt as the way through', async () => {
+      fake.state.routines.push(foreignRoutine());
+      await expect(install()).rejects.toThrow(/run install again with --adopt/);
+    });
+
     test('keeps using its own routine when another one with the same title appears beside it', async () => {
       await install();
       const ours = fake.state.routines[0];
@@ -472,7 +509,10 @@ describe('paperclip install', () => {
       expect(fake.state.secrets).toHaveLength(1);
       expect(fake.state.routines[0].id).toBe(routine.id);
       expect(fake.state.secrets[0].id).toBe(secret.id);
-      expect(fake.writes().map((c) => c.path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, 'ID'))).toEqual(['/api/secrets/ID/rotate', '/api/agents/ID/skills/sync']);
+      expect(fake.writes().map((c) => c.path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, 'ID'))).toEqual(['/api/secrets/ID/rotate', '/api/secrets/ID', '/api/agents/ID/skills/sync', '/api/routines/ID']);
+      // Stamped on the way, so the next run needs no special handling.
+      expect(fake.state.secrets[0].description).toMatch(/^Managed-By: coolhand-cli$/m);
+      expect(fake.state.routines[0].description).toMatch(/^Managed-By: coolhand-cli$/m);
       expect(output.join('\n')).toMatch(/adopted.*older version.*secret|secret.*adopted/s);
       expect(output.join('\n')).toMatch(/routine.*adopted/);
       expect((await loadPaperclipConfig())?.routine_id).toBe(routine.id);

@@ -354,6 +354,10 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
         secret.value = body.value;
         return [200, secretView(secret)];
       }
+      if (method === 'PATCH') {
+        Object.assign(secret, body);
+        return [200, secretView(secret)];
+      }
       state.secrets.splice(state.secrets.indexOf(secret), 1);
       return [200, { ok: true }];
     }

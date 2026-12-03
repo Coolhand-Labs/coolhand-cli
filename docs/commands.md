@@ -1268,7 +1268,7 @@ capture (`monitor`/`claude`/`analyze-claude-sessions`) 401s on `client_files`.
 ### paperclip install
 
 ```bash
-coolhand paperclip install --lead-agent AGENT [--paperclip-url URL] [--company ID|NAME] [--project ID|NAME] [--daily-cap N] [--webhook] [--skill NAME] [--dry-run] [--uninstall] [--allow-untested-version] [--client-id ID] [--json]
+coolhand paperclip install --lead-agent AGENT [--paperclip-url URL] [--company ID|NAME] [--project ID|NAME] [--daily-cap N] [--webhook] [--skill NAME] [--dry-run] [--uninstall] [--adopt] [--allow-untested-version] [--client-id ID] [--json]
 ```
 
 Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret holding the client's private key, a skill import, and a daily routine. Idempotent: a second run creates nothing twice. The routine and secret are marked `Managed-By: coolhand-cli`; install refuses to reuse, and `--uninstall` leaves alone, a same-named routine or secret without the mark (installs made before the mark existed are recognised by their saved ids and adopted). A non-`local_trusted` Paperclip needs a board key in `COOLHAND_PAPERCLIP_BOARD_KEY`. Full details, what gets created and known limits: [paperclip.md](./paperclip.md).
@@ -1284,6 +1284,7 @@ Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret ho
 | `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable; replaces the default, `coolhand-triage`). |
 | `--uninstall` | Remove the agent, routine and secret this command created. Issues, the project and skills are left alone. |
 | `--dry-run` | Print the planned changes and API calls (secrets redacted) without changing anything. |
+| `--adopt` | Take over the one existing routine and secret with the Coolhand names that this command did not create (the secret value is replaced); both are then marked as managed. Without it, install refuses them. Not allowed with `--uninstall`. |
 | `--allow-untested-version` | Continue on a Paperclip version this CLI was not tested with. |
 | `--client-id ID` | Stored client whose private key is stored in Paperclip. |
 | `--json` | Emit JSON output instead of human-readable text. |

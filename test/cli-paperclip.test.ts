@@ -92,6 +92,22 @@ describe('coolhand paperclip install flags', () => {
     expect(runPaperclipInstall).not.toHaveBeenCalled();
   });
 
+  test('--adopt is passed to install, and rejected together with --uninstall', async () => {
+    expect(await run(['paperclip', 'install', '--lead-agent', 'CEO', '--adopt'])).toBe(0);
+    expect(runPaperclipInstall).toHaveBeenCalledWith(expect.objectContaining({ adopt: true }));
+
+    (runPaperclipInstall as jest.Mock).mockClear();
+    const errors: string[] = [];
+    const spy = jest.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { errors.push(String(chunk)); return true; });
+    try {
+      expect(await run(['paperclip', 'install', '--uninstall', '--adopt'])).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(errors.join('')).toMatch(/--adopt has no effect with --uninstall/);
+    expect(runPaperclipInstall).not.toHaveBeenCalled();
+  });
+
   test('an unknown subcommand is rejected', async () => {
     expect(await run(['paperclip', 'frobnicate'])).toBe(1);
     expect(await run(['paperclip'])).toBe(1);
