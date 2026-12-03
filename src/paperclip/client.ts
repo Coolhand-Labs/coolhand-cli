@@ -34,6 +34,12 @@ import { redact } from '../logger.js';
 export const PAPERCLIP_TESTED_MIN_VERSION = '2026.1023.0';
 export const PAPERCLIP_TESTED_MAX_VERSION = '2026.1023.0';
 
+/**
+ * Paperclip cuts `description` to this many characters in issue lists and `?q=` search (checked on the tested
+ * version); `GET /api/issues/<id>` returns it whole. A description of exactly this length may be cut.
+ */
+export const PAPERCLIP_LIST_DESCRIPTION_LIMIT = 1200;
+
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 export interface PaperclipClientOptions {

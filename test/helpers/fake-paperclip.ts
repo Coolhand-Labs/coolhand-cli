@@ -4,6 +4,8 @@ import { randomUUID } from 'crypto';
 
 type Obj = Record<string, any>;
 
+const LIST_DESCRIPTION_LIMIT = 1200;
+
 export interface FakePaperclipOptions {
   version?: string;
   deploymentMode?: string;
@@ -167,7 +169,8 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
         });
         list = [...list].sort((a, b) => b.updatedSeq - a.updatedSeq);
         const offset = Number(query.get('offset') ?? 0);
-        return [200, list.slice(offset, offset + Number(query.get('limit') ?? 1000))];
+        // As on the real server, a list (search included) cuts descriptions short; only GET /api/issues/:id returns them whole.
+        return [200, list.slice(offset, offset + Number(query.get('limit') ?? 1000)).map((i) => ({ ...i, description: typeof i.description === 'string' ? i.description.slice(0, LIST_DESCRIPTION_LIMIT) : i.description }))];
       }
       if (method === 'POST') {
         const assignee = state.agents.find((a) => a.id === body.assigneeAgentId);
