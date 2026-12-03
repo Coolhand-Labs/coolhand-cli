@@ -52,6 +52,14 @@ describe('get-experiment command', () => {
     expect(text).toContain('template tmpl_1');
   });
 
+  test('says when text output masks a value that looks like an API key', async () => {
+    const key = `release-${'a1'.repeat(20)}`;
+    mockGetExperiment.mockResolvedValue({ ...experimentDetail, key });
+    expect(await output(() => run({ id: 'exp_1' }))).toContain('use --json for the exact values');
+    mockGetExperiment.mockResolvedValue(experimentDetail);
+    expect(await output(() => run({ id: 'exp_1' }))).not.toContain('use --json for the exact values');
+  });
+
   test('emits a JSON envelope with --json', async () => {
     const spy = jest.spyOn(logger, 'json');
     expect(await run({ id: 'exp_1', json: true })).toBe(0);

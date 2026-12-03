@@ -3,7 +3,7 @@ import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
 import { getTemplateClient } from '../api/template-client.js';
 import { mapExperimentHttpError } from '../api/experiment-client.js';
-import { experimentRow } from '../format-experiment.js';
+import { experimentRow, redactionNote } from '../format-experiment.js';
 import type { ListExperimentsOptions } from '../types.js';
 
 export async function run(opts: ListExperimentsOptions): Promise<number> {
@@ -44,8 +44,13 @@ export async function run(opts: ListExperimentsOptions): Promise<number> {
       logger.info(
         `Page ${pagination.current_page} of ${pagination.total_pages} (${pagination.total_count} total) — use --page N to navigate`
       );
-      for (const e of result.experiments) {
-        logger.info(experimentRow(e));
+      const rows = result.experiments.map(experimentRow);
+      for (const row of rows) {
+        logger.info(row);
+      }
+      const note = redactionNote(rows.join('\n'));
+      if (note !== undefined) {
+        logger.info(note);
       }
     }
     return ExitCode.OK;

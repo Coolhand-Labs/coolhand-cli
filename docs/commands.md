@@ -460,8 +460,11 @@ coolhand list-experiments [--status running|concluded|cancelled] [--origin VALUE
 ```
 
 Lists the resolved client's experiments, newest first, one row each: id, key, status (plus the
-verdict once there is one) and name. The `--json` result is `{ experiments: [...], pagination: {...} }`.
-An unknown filter value is rejected as `INVALID_ARGS` before any request.
+verdict once there is one) and name. The `--json` result is
+`{ experiments: [...], pagination: {...} }`. An unknown filter value, or a stray argument (such as
+the rest of an unquoted flag value), is rejected as `INVALID_ARGS` before any request. Text output
+says when it masks a value that looks like an API key as `REDACTED` (see
+[get-experiment](#get-experiment-and-get-experiment-by-key)).
 
 | Flag | Description |
 |------|-------------|
@@ -483,16 +486,17 @@ coolhand get-experiment-by-key <key> [--client-id ID] [--json]
 
 Fetches one experiment, by the hashid `list-experiments` returns or by the key it was registered
 with. Both print its fields, its arms, its Squishling revisions (one per fingerprint, with its share
-of traffic) and its last evaluation (`result`, as JSON). An arm with no template is scored on the
-logs tagged with it, and the command prints the `declared` value to send on those logs. Quote a key
-that contains `#` or `?`. Put `--` before a key that starts with `-`, or it is read as a flag, and
-put any flags before `--`: `coolhand get-experiment-by-key --json -- -abc`. Everything after `--` is
-read as an argument, so a second argument (such as a flag typed after `--`) is rejected as
-`INVALID_ARGS`, as it is for `get-experiment` and `update-experiment`. A key with an empty, `.` or `..` path part (`a//b`,
-`exp/`, `a/../b`) can't be looked up by key; use its id. A key no experiment can have (blank, over
-255 characters, leading or trailing whitespace, control or invisible characters) is rejected as
-`INVALID_ARGS` without a request. An unknown id or key, and another client's, return "not found"
-(by key, a public key stored in the private-key slot can too).
+of traffic; a fingerprint longer than 12 characters is shortened, and `--json` has it in full) and
+its last evaluation (`result`, as JSON). An arm with no template is scored on the logs tagged with
+it, and the command prints the `declared` value to send on those logs. Quote a key that contains `#`
+or `?`. Each command takes one argument: a second one (such as a flag typed after `--`) is rejected
+as `INVALID_ARGS`, as it is for `update-experiment`. A key with an empty, `.` or `..` path part
+(`a//b`, `exp/`, `a/../b`) can't be looked up by key; use its id. A key no experiment can have
+(blank, over 255 characters, leading or trailing whitespace, control or invisible characters) is
+rejected as `INVALID_ARGS` without a request. An unknown id or key, and another client's, return
+"not found" (by key, a public key stored in the private-key slot can too). Text output masks any
+value that looks like an API key (40 or more hex characters) as `REDACTED` and says so; `--json` has
+the exact values.
 
 | Flag | Description |
 |------|-------------|
@@ -509,26 +513,29 @@ coolhand register-experiment --key KEY --name NAME --evaluate-at TS \
   [--client-id ID] [--json]
 ```
 
-Registers an A/B test and prints it. Give one `--arm` per arm: 2 to 10 of them, no two on the same
+Registers an A/B test and prints it in the same view as `get-experiment`, including its note when a
+value is masked as `REDACTED`. Give one `--arm` per arm: 2 to 10 of them, no two on the same
 template, and exactly one with `role=champion` (your current behaviour); the server enforces these.
 Each `--arm` is comma-separated `FIELD=VALUE` pairs (values can't contain commas):
 
 | Arm field | Description |
 |-----------|-------------|
-| `key` | The arm's key, unique within the experiment (required) |
+| `key` | The arm's key, unique within the experiment: up to 100 characters, the same characters as the experiment key (required) |
 | `role` | `champion` or `challenger` (required) |
-| `name` | Display name |
+| `name` | Display name, up to 255 characters (default: the arm's key) |
 | `template_id` | Score this arm on a template's traffic, by template hashid |
-| `template_external_key` | The same, by the template's external key |
+| `template_external_key` | The same, by the template's external key (give this or `template_id`, not both) |
 
 An arm with neither template field is scored on the logs you tag with it: the output shows the
 `declared` value to send on each of its logs. Traffic counts from `--started-at` (default: now)
 until `--evaluate-at`, when the test concludes. Arms can't be changed later. A taken key, a bad arm
-set or too many running tests is reported with the server's field errors.
+set or too many running tests is reported with the server's field errors. Quote any value that
+contains spaces. A stray argument or an unknown (mistyped) flag is rejected as `INVALID_ARGS` rather
+than dropped.
 
 | Flag | Description |
 |------|-------------|
-| `--key KEY` | Your key for the experiment, unique within the client: up to 255 letters, digits and `_.:#/?!-`, not starting with `auto-` (required) |
+| `--key KEY` | Your key for the experiment, unique within the client: up to 255 letters, digits and `_.:#/?!-`, starting with a letter or digit but not with `auto-` (required) |
 | `--name NAME` | Display name (required) |
 | `--evaluate-at TS` | When the test concludes, ISO8601 (required) |
 | `--arm SPEC` | One per arm, see above (required, repeatable) |
@@ -547,19 +554,20 @@ coolhand update-experiment <experiment-id> [--name NAME] [--hypothesis TEXT] [--
                            [--evaluate-at TS] [--status concluded|cancelled] [--client-id ID] [--json]
 ```
 
-Changes an experiment and prints it; only the flags given are sent, and at least one is required.
-`--primary-metric` and `--evaluate-at` apply only while the test is running (a new metric re-scores
-it). `--status concluded` ends a running test and scores it one last time over its traffic so far;
-`--status cancelled` stops it. A test that hasn't started yet can only be cancelled (the server
-refuses `concluded` with a `422`). A concluded or cancelled test can't be reopened. Works on detected
-tests too.
+Changes an experiment and prints it in the same view as `get-experiment`; only the flags given are
+sent, and at least one is required. `--primary-metric` and `--evaluate-at` apply only while the test
+is running (changing either re-scores it). `--status concluded` ends a running test and scores it
+one last time over its traffic so far; `--status cancelled` stops it. A test that hasn't started yet
+can only be cancelled (the server refuses `concluded` with a `422`). A concluded or cancelled test
+can't be reopened. Works on detected tests too. An unknown or mistyped flag is rejected as
+`INVALID_ARGS` rather than dropped.
 
 | Flag | Description |
 |------|-------------|
 | `--name NAME` | New display name |
 | `--hypothesis TEXT` | New hypothesis (max 2000 characters) |
-| `--primary-metric VALUE` | New primary metric (running tests only) |
-| `--evaluate-at TS` | New conclusion time, ISO8601 (running tests only) |
+| `--primary-metric VALUE` | New primary metric (running tests only; re-scores it) |
+| `--evaluate-at TS` | New conclusion time, ISO8601 (running tests only; re-scores it) |
 | `--status VALUE` | End the test: `concluded` or `cancelled` (a test that hasn't started can only be `cancelled`) |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
