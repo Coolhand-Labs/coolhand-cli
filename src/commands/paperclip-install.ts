@@ -48,7 +48,7 @@ interface Named {
 interface EnvBinding {
   type?: string;
   secretId?: string;
-  version?: string;
+  version?: string | number;
 }
 
 interface AgentRecord extends Named {
