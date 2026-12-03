@@ -43,6 +43,26 @@ All notable changes to `coolhand-cli` will be documented in this file.
 - `examples/hook-capture/cursor/hooks.json`. A `hooks.json` hook runs for every Cursor chat and
   would upload unrelated conversations; the example skill declares the hook instead. (#239)
 
+### Fixed
+- Security hardening from the release review:
+  - The proxy behind `coolhand claude` and `monitor` no longer keeps every request and response body
+    in memory for the life of the process.
+  - The wrapped command no longer inherits `COOLHAND_PRIVATE_KEY` from your environment; it gets only
+    the public ingest key.
+  - Captured request headers `x-amz-security-token`, `ocp-apim-subscription-key`, `x-auth-token` and
+    `x-access-token` are redacted before upload.
+  - Long hex tokens that follow an underscore or a letter (`prefix_<hex>`) are now redacted in error
+    messages and in captured sessions.
+  - `--repo` and `--repo-auto` drop a `?query` or `#fragment` from the remote before sending it.
+  - `--repo-auto` and `inbox` find `git` on `PATH` instead of by bare name, so on Windows a `git.exe`
+    inside an untrusted repository is not run by the session-start hook.
+  - `coolhand wildcard` redacts secrets from the complaint and thinking text before uploading it.
+  - `paperclip heartbeat` ignores `\r`, U+2028 and U+2029 line breaks that could have hidden another
+    optimization's marker line in a brief.
+  - `sync-skills` skips a `SKILL.md` larger than the 20 MB upload limit before reading it, and the
+    Cursor transcript reader no longer takes quadratic time on text with many unclosed
+    `<user_query>` tags.
+
 ## [0.14.0] - 2026-11-08
 
 ### Added

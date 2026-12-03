@@ -113,6 +113,9 @@ export async function startProxy(
 ): Promise<ProxyInstance> {
   const server = mockttp.getLocal({
     https: { key: ca.key, cert: ca.cert },
+    // Everything is forwarded as it arrives; keeping every request and response body of every host
+    // for the life of the process (mockttp's default) is unbounded memory and plaintext traffic.
+    recordTraffic: false,
   });
 
   // Track pending requests by ID for pairing with responses

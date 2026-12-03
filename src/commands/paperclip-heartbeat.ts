@@ -625,10 +625,12 @@ function implementationTitle(entry: Entry): string {
  * line must not claim that optimization. The line goes first because lists and search cut a long description
  * short (see fullDescription); a brief that ends with its own line keeps it there too.
  */
-function withOwnMarker(instructions: string, id: string): string {
-  const endsWithOwn = hasMarker(instructions.trimEnd().split('\n').pop(), id);
+export function withOwnMarker(instructions: string, id: string): string {
+  // Split on every line terminator the marker regex treats as one (\r, U+2028, U+2029), not only \n.
+  const lines = instructions.split(/\r\n|[\n\r\u2028\u2029]/);
+  const endsWithOwn = hasMarker(lines.filter((line) => line.trim() !== '').pop(), id);
   const anyMarker = new RegExp(`^\\s*${escapeRegExp(MARKER)}\\s*\\S+\\s*$`);
-  const body = instructions.split('\n').filter((line) => !anyMarker.test(line)).join('\n').trim();
+  const body = lines.filter((line) => !anyMarker.test(line)).join('\n').trim();
   const top = `${MARKER} ${id}`;
   return body === '' ? top : `${top}\n\n${body}${endsWithOwn ? `\n\n${top}` : ''}`;
 }

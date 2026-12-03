@@ -55,6 +55,12 @@ describe('sanitizeHeaders', () => {
     expect(result['x-api-key']).toBe('[REDACTED]');
   });
 
+  test('redacts cloud session and gateway credentials', () => {
+    for (const name of ['x-amz-security-token', 'Ocp-Apim-Subscription-Key', 'x-auth-token', 'x-access-token']) {
+      expect(sanitizeHeaders({ [name]: 'secret' })[name]).toBe('[REDACTED]');
+    }
+  });
+
   test('redacts anthropic-api-key header', () => {
     const result = sanitizeHeaders({ 'Anthropic-Api-Key': 'sk-ant-secret' });
     expect(result['Anthropic-Api-Key']).toBe('[REDACTED]');

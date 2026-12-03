@@ -6,7 +6,8 @@
  * unrelated 40+ hex SHA in an error message is harmless).
  */
 const TOKEN_PATTERNS: ReadonlyArray<RegExp> = [
-  /\b[a-f0-9]{40,}\b/gi,
+  // Not `\b`: an underscore or a letter after g counts as a word character, so `prefix_<hex>` would escape it.
+  /(?<![a-f0-9])[a-f0-9]{40,}(?![a-f0-9])/gi,
   /ch_pub_[A-Za-z0-9_-]{8,}/g,
   /ch_priv_[A-Za-z0-9_-]{8,}/g,
 ];

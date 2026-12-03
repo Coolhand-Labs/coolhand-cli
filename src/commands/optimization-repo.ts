@@ -1,5 +1,6 @@
 import { execFile } from 'child_process';
 import { CliError } from '../errors.js';
+import { findOnPath } from '../hooks/identity.js';
 
 const GIT_TIMEOUT_MS = 5000;
 
@@ -15,22 +16,29 @@ export interface RepoOptions {
 }
 
 /** The `origin` remote of the repository in the current directory, for `--repo-auto` and `inbox`. */
-export function gitOriginUrl(): Promise<string> {
+export async function gitOriginUrl(): Promise<string> {
+  const failure = () => new CliError('INVALID_ARGS', "--repo-auto could not read 'git remote get-url origin' here. Pass --repo <remote> instead.");
+  // Resolved from PATH here, not by bare name: on Windows a bare name is looked up in the current
+  // directory first, and this runs inside a repository that may not be trusted (the inbox hook).
+  const git = await findOnPath('git');
+  if (!git) {
+    throw failure();
+  }
   return new Promise((resolve, reject) => {
-    execFile('git', ['remote', 'get-url', 'origin'], { timeout: GIT_TIMEOUT_MS, windowsHide: true }, (err, stdout) => {
+    execFile(git, ['remote', 'get-url', 'origin'], { timeout: GIT_TIMEOUT_MS, windowsHide: true }, (err, stdout) => {
       const url = err ? '' : String(stdout).trim();
       if (url) {
         resolve(url);
       } else {
-        reject(new CliError('INVALID_ARGS', "--repo-auto could not read 'git remote get-url origin' here. Pass --repo <remote> instead."));
+        reject(failure());
       }
     });
   });
 }
 
-/** Drops `user:token@` from a scheme-style remote so a credential embedded in `origin` never leaves the machine. */
+/** Drops `user:token@` and any `?query` or `#fragment` from a remote so a credential embedded in `origin` never leaves the machine. */
 export function stripRemoteCredentials(remote: string): string {
-  return remote.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1');
+  return remote.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1').replace(/[?#].*$/, '');
 }
 
 /** The remote to send for `--repo` / `--repo-auto`, credentials stripped; undefined when neither flag was given. */

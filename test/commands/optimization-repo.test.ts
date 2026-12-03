@@ -6,6 +6,10 @@ jest.mock('../../src/commands/mcp-call.js', () => ({
 }));
 import { mcpCall } from '../../src/commands/mcp-call.js';
 
+jest.mock('../../src/hooks/identity.js', () => ({
+  findOnPath: jest.fn(async () => '/usr/bin/git'),
+}));
+
 jest.mock('child_process', () => ({
   execFile: jest.fn(),
 }));
@@ -41,7 +45,18 @@ describe('optimization repo helpers', () => {
   test('resolveRepo reads git remote get-url origin for --repo-auto and strips credentials', async () => {
     mockOrigin({ stdout: 'https://x-access-token:secret@github.com/acme/app.git\n' });
     expect(await resolveRepo({ repoAuto: true })).toBe('https://github.com/acme/app.git');
-    expect((execFile as unknown as jest.Mock).mock.calls[0].slice(0, 2)).toEqual(['git', ['remote', 'get-url', 'origin']]);
+    expect((execFile as unknown as jest.Mock).mock.calls[0].slice(0, 2)).toEqual(['/usr/bin/git', ['remote', 'get-url', 'origin']]);
+  });
+
+  test('resolveRepo rejects --repo-auto when git is not on PATH, instead of running a bare "git"', async () => {
+    const { findOnPath } = jest.requireMock('../../src/hooks/identity.js') as { findOnPath: jest.Mock };
+    findOnPath.mockResolvedValueOnce(undefined);
+    await expect(resolveRepo({ repoAuto: true })).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    expect(execFile).not.toHaveBeenCalled();
+  });
+
+  test('resolveRepo drops a query string or fragment that could carry a token', async () => {
+    expect(await resolveRepo({ repo: 'https://example.com/acme/app.git?token=abc#frag' })).toBe('https://example.com/acme/app.git');
   });
 
   test('resolveRepo rejects --repo-auto when there is no origin', async () => {

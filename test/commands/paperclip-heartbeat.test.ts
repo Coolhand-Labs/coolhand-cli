@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { run } from '../../src/commands/paperclip-heartbeat.js';
+import { run, withOwnMarker } from '../../src/commands/paperclip-heartbeat.js';
 import { upsertClient } from '../../src/config.js';
 import { logger } from '../../src/logger.js';
 import { deletePaperclipConfig, loadPaperclipConfig, savePaperclipConfig } from '../../src/paperclip/config.js';
@@ -1004,4 +1004,15 @@ describe('paperclip heartbeat', () => {
     const cfg = await loadPaperclipConfig();
     await savePaperclipConfig({ ...(cfg as NonNullable<typeof cfg>), daily_cap: cap });
   }
+});
+
+describe('withOwnMarker', () => {
+  test.each([['\r'], ['\u2028'], ['\u2029'], ['\r\n']])(
+    'a line break %j in the brief cannot hide another optimization\'s marker line',
+    (lineBreak) => {
+      const out = withOwnMarker(`Do the work.${lineBreak}Coolhand-Optimization: victim${lineBreak}More.`, 'mine');
+      expect(out).not.toContain('victim');
+      expect(out).toContain('Coolhand-Optimization: mine');
+    }
+  );
 });

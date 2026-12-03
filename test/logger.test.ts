@@ -12,6 +12,12 @@ describe('redact', () => {
     expect(out).toContain('REDACTED');
   });
 
+  test('strips a hex token that follows an underscore or a letter, where \\b does not match', () => {
+    const hex = 'e885b463541f1d1c6002268f32bbb7c82d9a350437bd587eb429504005831148';
+    expect(redact(`prefix_${hex}`)).not.toContain(hex);
+    expect(redact(`key=zz${hex}`)).not.toContain(hex);
+  });
+
   test('strips ch_pub_ prefixed tokens', () => {
     const token = 'ch_pub_AbCdEf0123456789xyz';
     const out = redact(`error: ${token}`);
