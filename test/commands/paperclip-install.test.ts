@@ -513,6 +513,50 @@ describe('paperclip install', () => {
       expect(fake.state.agents.find((a) => a.id === 'other-lead')?.adapterConfig.env).toEqual({ THEIRS: 'x', COOLHAND_PRIVATE_KEY: ref() });
     });
 
+    test('does not undo an edit made to the lead while install was working', async () => {
+      const original = global.fetch;
+      let edited = false;
+      jest.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
+        // The skill sync runs between the agent list and the binding: someone adds a variable to the lead then.
+        if (!edited && init?.method === 'POST' && String(input).endsWith('/skills/sync')) {
+          edited = true;
+          lead().adapterConfig.env.ADDED_LATE = 'late';
+        }
+        return original(input, init);
+      });
+      await install({ bindKeyToLead: true });
+      expect(Object.keys(lead().adapterConfig.env).sort()).toEqual(['ADDED_LATE', 'BARE', 'COOLHAND_PRIVATE_KEY', 'KEEP']);
+    });
+
+    test('a binding to this secret pinned to a version is brought back to latest, and removed on uninstall', async () => {
+      await install();
+      lead().adapterConfig.env.COOLHAND_PRIVATE_KEY = { ...ref(), version: 1 };
+      output.length = 0;
+      await install({ bindKeyToLead: true });
+      expect(lead().adapterConfig.env.COOLHAND_PRIVATE_KEY).toEqual(ref());
+      expect(output.join('\n')).toMatch(/updated binding/);
+      lead().adapterConfig.env.COOLHAND_PRIVATE_KEY = { ...ref(), version: 1 };
+
+      await run(opts({ uninstall: true }));
+
+      expect(lead().adapterConfig.env.COOLHAND_PRIVATE_KEY).toBeUndefined();
+    });
+
+    test('is refused, before anything is written, for a lead waiting for approval', async () => {
+      lead().status = 'pending_approval';
+      await expect(install({ bindKeyToLead: true })).rejects.toThrow(/waiting for board approval/);
+      expect(fake.writes()).toEqual([]);
+    });
+
+    test('--uninstall finds the binding without the saved settings', async () => {
+      await install({ bindKeyToLead: true });
+      await fs.rm(paperclipConfigPath());
+
+      await run(opts({ uninstall: true }));
+
+      expect(lead().adapterConfig.env.COOLHAND_PRIVATE_KEY).toBeUndefined();
+    });
+
     test('leaves a COOLHAND_PRIVATE_KEY the lead already has of its own, and says so', async () => {
       lead().adapterConfig.env.COOLHAND_PRIVATE_KEY = { type: 'plain', value: 'their-own' };
       await install({ bindKeyToLead: true });
