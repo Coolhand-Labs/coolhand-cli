@@ -1,3 +1,11 @@
+import type {
+  ExperimentArmRole,
+  ExperimentOrigin,
+  ExperimentPrimaryMetric,
+  RegisterExperimentArm,
+  RegisterExperimentParams,
+  UpdateExperimentParams,
+} from 'coolhand-node';
 import { CliError, ExitCode } from './errors.js';
 import { logger, redact } from './logger.js';
 import { PACKAGE_VERSION } from './version.js';
@@ -37,6 +45,10 @@ import { run as runSearchWorkloads } from './commands/search-workloads.js';
 import { run as runGetTemplate } from './commands/get-template.js';
 import { run as runListStepTemplates } from './commands/list-step-templates.js';
 import { run as runGetStepTemplate } from './commands/get-step-template.js';
+import { run as runListExperiments } from './commands/list-experiments.js';
+import { run as runGetExperiment, runByKey as runGetExperimentByKey } from './commands/get-experiment.js';
+import { run as runRegisterExperiment } from './commands/register-experiment.js';
+import { run as runUpdateExperiment } from './commands/update-experiment.js';
 import { run as runFlushPending, spawnBackgroundFlush } from './commands/flush-pending.js';
 import { run as runSearchFeedback } from './commands/search-feedback.js';
 import { run as runGetFeedback } from './commands/get-feedback.js';
@@ -82,6 +94,11 @@ import type {
   GetTemplateOptions,
   ListStepTemplatesOptions,
   GetStepTemplateOptions,
+  ListExperimentsOptions,
+  GetExperimentOptions,
+  GetExperimentByKeyOptions,
+  RegisterExperimentOptions,
+  UpdateExperimentOptions,
   SearchReferencedFilesOptions,
   ListReferencedFileSessionsOptions,
   HelpCenterReadOptions,
@@ -106,7 +123,13 @@ interface CommandMeta {
 const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare']);
 
 /** Flags whose repeated occurrences accumulate into an array instead of overwriting. */
-const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclude-skill', 'source']);
+const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclude-skill', 'source', 'arm']);
+
+/**
+ * Repeatable flags whose command rejects an occurrence without a value. Once given bare, the flag
+ * stays `true` so neither an earlier nor a later value can hide the missing one.
+ */
+const STICKY_BARE_FLAGS = new Set(['arm']);
 
 const COMMANDS: CommandMeta[] = [
   {
@@ -554,6 +577,71 @@ const COMMANDS: CommandMeta[] = [
     ],
   },
   {
+    name: 'list-experiments',
+    oneLiner: "List the client's A/B tests (experiments), newest first (requires a private key)",
+    usage: 'coolhand list-experiments [options]',
+    options: [
+      { flag: '--status VALUE', description: 'Filter by status: running, concluded or cancelled' },
+      { flag: '--origin VALUE', description: 'Filter by origin: detected, bakeoff, api, admin or squishling' },
+      { flag: '--kind VALUE', description: 'Filter by kind: model, temperature, provider, mixed, prompt, custom or bakeoff' },
+      { flag: '--workload-id ID', description: 'Filter to a single workload, by workload hashid' },
+      { flag: '--page N', description: 'Page number (default: 1)' },
+      { flag: '--per-page N', description: 'Results per page (default: 25, max: 100)' },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'get-experiment',
+    oneLiner: 'Get one experiment by ID, with its arms and last evaluation (requires a private key)',
+    usage: 'coolhand get-experiment <experiment-id> [options]',
+    options: [
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'get-experiment-by-key',
+    oneLiner: 'Get one experiment by the key it was registered with (requires a private key)',
+    usage: 'coolhand get-experiment-by-key <key> [options]',
+    options: [
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'register-experiment',
+    oneLiner: 'Register an A/B test for Coolhand to score nightly (requires a private key)',
+    usage: 'coolhand register-experiment --key KEY --name NAME --evaluate-at TS --arm SPEC --arm SPEC [options]',
+    options: [
+      { flag: '--key KEY', description: 'Your key for the experiment, unique within the client (required)' },
+      { flag: '--name NAME', description: 'Display name (required)' },
+      { flag: '--evaluate-at TS', description: 'When the test concludes, ISO8601 (required)' },
+      { flag: '--arm SPEC', description: 'Repeat 2-10 times, exactly one champion: key=K,role=champion|challenger[,name=N][,template_id=ID|,template_external_key=K]' },
+      { flag: '--hypothesis TEXT', description: 'What the test is meant to show (max 2000 characters)' },
+      { flag: '--kind VALUE', description: 'model, temperature, provider, mixed, prompt or custom (default: custom)' },
+      { flag: '--primary-metric VALUE', description: 'correctness_pass_rate (default), feedback, failures, correctness_score, cost or latency' },
+      { flag: '--started-at TS', description: 'When traffic starts counting, ISO8601 (default: now)' },
+      { flag: '--workload-id ID', description: 'Workload hashid' },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'update-experiment',
+    oneLiner: 'Change an experiment, or end it with --status concluded|cancelled (requires a private key)',
+    usage: 'coolhand update-experiment <experiment-id> [options]',
+    options: [
+      { flag: '--name NAME', description: 'New display name' },
+      { flag: '--hypothesis TEXT', description: 'New hypothesis (max 2000 characters)' },
+      { flag: '--primary-metric VALUE', description: 'New primary metric (running tests only; re-scores it)' },
+      { flag: '--evaluate-at TS', description: 'New conclusion time, ISO8601 (running tests only)' },
+      { flag: '--status VALUE', description: "End the test: concluded (scores it one last time) or cancelled. A test that hasn't started can only be cancelled. An ended test cannot be reopened" },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
     name: 'search-referenced-files',
     oneLiner: "List a client's referenced files, aggregated and ranked by reference count",
     usage: 'coolhand search-referenced-files [options]',
@@ -737,6 +825,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
   const setValueFlag = (name: string, value: string): void => {
     const prev = flags[name];
+    if (STICKY_BARE_FLAGS.has(name) && prev === true) {
+      return;
+    }
     if (REPEATABLE_FLAGS.has(name) && typeof prev === 'string') {
       flags[name] = [prev, value];
     } else if (REPEATABLE_FLAGS.has(name) && Array.isArray(prev)) {
@@ -1133,17 +1224,8 @@ function updateWorkloadOptions(parsed: ParsedArgs): UpdateWorkloadOptions {
     throw new CliError('INVALID_ARGS', 'update-workload requires --id <id>');
   }
   const opts: UpdateWorkloadOptions = { id };
-  if ('name' in parsed.flags) {
-    const name = parsed.flags['name'];
-    if (typeof name !== 'string') {
-      throw new CliError(
-        'INVALID_ARGS',
-        '--name requires a value (use --name=VALUE if the value starts with a dash)'
-      );
-    }
-    if (name.length === 0) {
-      throw new CliError('INVALID_ARGS', '--name requires a non-empty value');
-    }
+  const name = textFlag(parsed, 'name');
+  if (name !== undefined) {
     opts.name = name;
   }
   if ('description' in parsed.flags) {
@@ -1312,6 +1394,21 @@ function positiveIntFlag(parsed: ParsedArgs, name: string): number | undefined {
     throw new CliError('INVALID_ARGS', `--${name} must be a positive integer`);
   }
   return n;
+}
+
+/** A value flag that, when given, must have a non-empty value. */
+function textFlag(parsed: ParsedArgs, name: string): string | undefined {
+  if (!(name in parsed.flags)) {
+    return undefined;
+  }
+  const value = parsed.flags[name];
+  if (typeof value !== 'string') {
+    throw new CliError('INVALID_ARGS', `--${name} requires a value (use --${name}=VALUE if the value starts with a dash)`);
+  }
+  if (value.length === 0) {
+    throw new CliError('INVALID_ARGS', `--${name} requires a non-empty value`);
+  }
+  return value;
 }
 
 /** `--per-page`: strict integer between 1 and 100. */
@@ -1515,6 +1612,249 @@ function getStepTemplateOptions(parsed: ParsedArgs): GetStepTemplateOptions {
   if (parsed.flags['no-metrics'] === true) {
     opts.noMetrics = true;
   }
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+type EndedExperimentStatus = NonNullable<UpdateExperimentParams['status']>;
+type RegisterableExperimentKind = NonNullable<RegisterExperimentParams['kind']>;
+
+const ENDED_EXPERIMENT_STATUSES = ['concluded', 'cancelled'] as const satisfies readonly EndedExperimentStatus[];
+const EXPERIMENT_STATUSES = ['running', ...ENDED_EXPERIMENT_STATUSES] as const;
+const EXPERIMENT_ORIGINS = ['detected', 'bakeoff', 'api', 'admin', 'squishling'] as const satisfies readonly ExperimentOrigin[];
+const REGISTERABLE_EXPERIMENT_KINDS = [
+  'model',
+  'temperature',
+  'provider',
+  'mixed',
+  'prompt',
+  'custom',
+] as const satisfies readonly RegisterableExperimentKind[];
+const EXPERIMENT_KINDS = [...REGISTERABLE_EXPERIMENT_KINDS, 'bakeoff'] as const;
+const EXPERIMENT_METRICS = [
+  'correctness_pass_rate',
+  'feedback',
+  'failures',
+  'correctness_score',
+  'cost',
+  'latency',
+] as const satisfies readonly ExperimentPrimaryMetric[];
+const ARM_ROLES = ['champion', 'challenger'] as const satisfies readonly ExperimentArmRole[];
+const ARM_FIELDS = ['key', 'role', 'name', 'template_id', 'template_external_key'] as const satisfies readonly (keyof RegisterExperimentArm)[];
+
+/** A flag limited to `allowed`, so an unknown value is refused before any request. */
+function enumFlag<T extends string>(parsed: ParsedArgs, name: string, allowed: readonly T[]): T | undefined {
+  const raw = parsed.flags[name];
+  if (raw === undefined) {
+    return undefined;
+  }
+  const value = allowed.find((v) => v === raw);
+  if (value === undefined) {
+    throw new CliError('INVALID_ARGS', `--${name} must be one of: ${allowed.join(', ')}`);
+  }
+  return value;
+}
+
+/** `--arm key=K,role=R[,name=N][,template_id=ID][,template_external_key=K]`. Values can't contain commas. */
+function parseArm(spec: string): RegisterExperimentArm {
+  const fields: Partial<Record<(typeof ARM_FIELDS)[number], string>> = {};
+  for (const part of spec.split(',')) {
+    const eq = part.indexOf('=');
+    const field = ARM_FIELDS.find((f) => eq > 0 && f === part.slice(0, eq).trim());
+    const value = part.slice(eq + 1).trim();
+    if (field === undefined || value.length === 0) {
+      throw new CliError('INVALID_ARGS', `--arm "${spec}": each part must be FIELD=VALUE, FIELD one of: ${ARM_FIELDS.join(', ')}`);
+    }
+    if (fields[field] !== undefined) {
+      throw new CliError('INVALID_ARGS', `--arm "${spec}": ${field} is given more than once`);
+    }
+    fields[field] = value;
+  }
+  const { key, role, ...rest } = fields;
+  const armRole = ARM_ROLES.find((r) => r === role);
+  if (key === undefined || armRole === undefined) {
+    throw new CliError('INVALID_ARGS', `--arm "${spec}" needs key=... and role=champion or role=challenger`);
+  }
+  return { key, role: armRole, ...rest };
+}
+
+function listExperimentsOptions(parsed: ParsedArgs): ListExperimentsOptions {
+  const opts: ListExperimentsOptions = {};
+  const status = enumFlag(parsed, 'status', EXPERIMENT_STATUSES);
+  if (status !== undefined) {
+    opts.status = status;
+  }
+  const origin = enumFlag(parsed, 'origin', EXPERIMENT_ORIGINS);
+  if (origin !== undefined) {
+    opts.origin = origin;
+  }
+  const kind = enumFlag(parsed, 'kind', EXPERIMENT_KINDS);
+  if (kind !== undefined) {
+    opts.kind = kind;
+  }
+  const workloadId = textFlag(parsed, 'workload-id');
+  if (workloadId !== undefined) {
+    opts.workloadId = workloadId;
+  }
+  const page = positiveIntFlag(parsed, 'page');
+  if (page !== undefined) {
+    opts.page = page;
+  }
+  const perPage = perPageFlag(parsed);
+  if (perPage !== undefined) {
+    opts.perPage = perPage;
+  }
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+/**
+ * These commands read one positional, and `parseArgs` makes everything after `--` positional, so
+ * a flag typed after `--` (or a stray second argument) would otherwise be dropped without a word.
+ */
+function rejectExtraPositionals(parsed: ParsedArgs, command: string, argName: string, example: string): void {
+  const extra = parsed.positional[1];
+  if (extra !== undefined) {
+    throw new CliError(
+      'INVALID_ARGS',
+      `${command} takes one ${argName} argument but also got "${extra}"; flags go before --, as in ${example}`
+    );
+  }
+}
+
+/**
+ * The `<experiment-id>` positional. coolhand-node refuses a blank, `.` or `..` id before sending
+ * (URL parsing would resolve the dot segments away), so it is reported as a usage error instead.
+ */
+function experimentIdArg(parsed: ParsedArgs, command: string): string {
+  const id = parsed.positional[0];
+  if (!id) {
+    throw new CliError('INVALID_ARGS', `${command} requires an <experiment-id> argument`);
+  }
+  if (id.trim() === '' || id === '.' || id === '..') {
+    throw new CliError(
+      'INVALID_ARGS',
+      `${command}: "${id}" is not an experiment ID; use the ID that coolhand list-experiments prints`
+    );
+  }
+  rejectExtraPositionals(parsed, command, '<experiment-id>', `coolhand ${command} --json -- ${id}`);
+  return id;
+}
+
+function getExperimentOptions(parsed: ParsedArgs): GetExperimentOptions {
+  const id = experimentIdArg(parsed, 'get-experiment');
+  const opts: GetExperimentOptions = { id };
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+function getExperimentByKeyOptions(parsed: ParsedArgs): GetExperimentByKeyOptions {
+  const key = parsed.positional[0];
+  if (!key) {
+    throw new CliError(
+      'INVALID_ARGS',
+      'get-experiment-by-key requires a <key> argument (for a key starting with "-", put -- before it and any flags before --: coolhand get-experiment-by-key --json -- -abc)'
+    );
+  }
+  rejectExtraPositionals(parsed, 'get-experiment-by-key', '<key>', 'coolhand get-experiment-by-key --json -- -abc');
+  const opts: GetExperimentByKeyOptions = { key };
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+function registerExperimentOptions(parsed: ParsedArgs): RegisterExperimentOptions {
+  const key = textFlag(parsed, 'key');
+  const name = textFlag(parsed, 'name');
+  const evaluateAt = timestampFlag(parsed, 'evaluate-at');
+  const armFlag = parsed.flags['arm'];
+  if (armFlag === true) {
+    throw new CliError('INVALID_ARGS', '--arm requires a value (key=K,role=champion|challenger[,...])');
+  }
+  const armSpecs = Array.isArray(armFlag) ? armFlag : typeof armFlag === 'string' ? [armFlag] : [];
+  if (key === undefined || name === undefined || evaluateAt === undefined || armSpecs.length === 0) {
+    throw new CliError('INVALID_ARGS', 'register-experiment requires --key, --name, --evaluate-at and an --arm for each arm');
+  }
+  const experiment: RegisterExperimentParams = { key, name, evaluate_at: evaluateAt, arms: armSpecs.map(parseArm) };
+  const hypothesis = textFlag(parsed, 'hypothesis');
+  if (hypothesis !== undefined) {
+    experiment.hypothesis = hypothesis;
+  }
+  const kind = enumFlag(parsed, 'kind', REGISTERABLE_EXPERIMENT_KINDS);
+  if (kind !== undefined) {
+    experiment.kind = kind;
+  }
+  const metric = enumFlag(parsed, 'primary-metric', EXPERIMENT_METRICS);
+  if (metric !== undefined) {
+    experiment.primary_metric = metric;
+  }
+  const startedAt = timestampFlag(parsed, 'started-at');
+  if (startedAt !== undefined) {
+    experiment.started_at = startedAt;
+  }
+  const workloadId = textFlag(parsed, 'workload-id');
+  if (workloadId !== undefined) {
+    experiment.workload_id = workloadId;
+  }
+  const opts: RegisterExperimentOptions = { experiment };
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+function updateExperimentOptions(parsed: ParsedArgs): UpdateExperimentOptions {
+  const id = experimentIdArg(parsed, 'update-experiment');
+  const changes: UpdateExperimentParams = {};
+  const name = textFlag(parsed, 'name');
+  if (name !== undefined) {
+    changes.name = name;
+  }
+  const hypothesis = textFlag(parsed, 'hypothesis');
+  if (hypothesis !== undefined) {
+    changes.hypothesis = hypothesis;
+  }
+  const metric = enumFlag(parsed, 'primary-metric', EXPERIMENT_METRICS);
+  if (metric !== undefined) {
+    changes.primary_metric = metric;
+  }
+  const evaluateAt = timestampFlag(parsed, 'evaluate-at');
+  if (evaluateAt !== undefined) {
+    changes.evaluate_at = evaluateAt;
+  }
+  const status = enumFlag(parsed, 'status', ENDED_EXPERIMENT_STATUSES);
+  if (status !== undefined) {
+    changes.status = status;
+  }
+  if (Object.keys(changes).length === 0) {
+    throw new CliError(
+      'INVALID_ARGS',
+      'update-experiment requires at least one of --name, --hypothesis, --primary-metric, --evaluate-at or --status'
+    );
+  }
+  const opts: UpdateExperimentOptions = { id, changes };
   if (typeof parsed.flags['client-id'] === 'string') {
     opts.clientId = parsed.flags['client-id'];
   }
@@ -2159,6 +2499,16 @@ export async function run(argv: string[]): Promise<number> {
         return await runListStepTemplates(listStepTemplatesOptions(parsed));
       case 'get-step-template':
         return await runGetStepTemplate(getStepTemplateOptions(parsed));
+      case 'list-experiments':
+        return await runListExperiments(listExperimentsOptions(parsed));
+      case 'get-experiment':
+        return await runGetExperiment(getExperimentOptions(parsed));
+      case 'get-experiment-by-key':
+        return await runGetExperimentByKey(getExperimentByKeyOptions(parsed));
+      case 'register-experiment':
+        return await runRegisterExperiment(registerExperimentOptions(parsed));
+      case 'update-experiment':
+        return await runUpdateExperiment(updateExperimentOptions(parsed));
       case 'search-help-articles':
         return await runSearchHelpArticles(searchHelpArticlesOptions(parsed));
       case 'get-help-article':

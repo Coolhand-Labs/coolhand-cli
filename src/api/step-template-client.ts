@@ -1,5 +1,6 @@
 import { HttpError } from 'coolhand-node';
 import { CliError } from '../errors.js';
+import { PRIVATE_KEY_REJECTED } from './template-client.js';
 
 /**
  * Maps an error thrown by `Coolhand#listStepTemplates`/`getStepTemplate` to a `CliError`. The client
@@ -15,10 +16,7 @@ export function mapStepTemplateHttpError(
 ): CliError {
   if (err instanceof HttpError) {
     if (err.status === 401) {
-      return new CliError(
-        'STEP_TEMPLATE_ERROR',
-        "The stored private key was rejected. Run 'coolhand login --scope private' to re-authenticate."
-      );
+      return new CliError('STEP_TEMPLATE_ERROR', PRIVATE_KEY_REJECTED);
     }
     if (err.status === 404) {
       return new CliError('STEP_TEMPLATE_ERROR', notFoundMessage);
