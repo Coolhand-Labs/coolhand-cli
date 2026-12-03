@@ -820,7 +820,7 @@ again without the repo flag.
 
 ### Triage flow
 
-These commands use the client's private key (the same stored key or `COOLHAND_PRIVATE_KEY` as the other
+These commands use the client's private key (the same stored key or, on the default server only, `COOLHAND_PRIVATE_KEY`, as the other
 optimization commands); there is no separate triage key. A typical agent run:
 
 ```bash

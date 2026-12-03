@@ -10,8 +10,8 @@ import { DEFAULT_BASE_URL } from '../types.js';
  *
  * Queries the `/api/v2/llm_request_logs` index for the single newest `claude_code` row. The server
  * has no default sort, so newest-first is requested explicitly via `q[s]`. Index reads require the
- * client's PRIVATE key (`private_key`, or the `COOLHAND_PRIVATE_KEY` env var on the default server only); the public ingest
- * key is write-only and the server answers it with a 401.
+ * client's PRIVATE key (`private_key`; `COOLHAND_PRIVATE_KEY` stands in only on the default server, see
+ * `src/env-key.ts`). The public ingest key is write-only and the server answers it with a 401.
  *
  * It NEVER throws: any problem (no private key, bad base url, 401, network failure, non-JSON body,
  * an empty result set, or an invalid `created_at`) returns `null` so the caller can fall back to

@@ -122,7 +122,7 @@ describe('getHelpCenterClient', () => {
   });
 
   describe('environment API key', () => {
-    test('node may not read COOLHAND_API_KEY for a stored client with a custom base_url and no key', async () => {
+    test('passes an empty apiKey (so node ignores COOLHAND_API_KEY) for a custom-host client with no key', async () => {
       (loadConfig as jest.Mock).mockResolvedValue(
         config([{ ...storedClient, api_key: undefined as never, private_key: undefined as never, base_url: 'https://staging.example.com' }])
       );
@@ -130,13 +130,19 @@ describe('getHelpCenterClient', () => {
       expect(mockServiceCtor).toHaveBeenCalledWith({ apiKey: '', baseUrl: 'https://staging.example.com', silent: true });
     });
 
-    test('node may still read COOLHAND_API_KEY for a default-host client without a key', async () => {
+    test('leaves apiKey undefined (node may read COOLHAND_API_KEY) for a default-host client without a key', async () => {
       (loadConfig as jest.Mock).mockResolvedValue(
         config([{ ...storedClient, api_key: undefined as never, private_key: undefined as never }])
       );
       await getHelpCenterClient();
       expect(mockServiceCtor).toHaveBeenCalledWith({ apiKey: undefined, baseUrl: 'https://coolhandlabs.com', silent: true });
     });
+  });
+
+  test('a --base-url the stored key was not issued for stays anonymous even when it is the default server', async () => {
+    (loadConfig as jest.Mock).mockResolvedValue(config([{ ...storedClient, base_url: 'https://staging.example.com' }]));
+    await getHelpCenterClient({ baseUrl: 'https://coolhandlabs.com' });
+    expect(mockServiceCtor).toHaveBeenCalledWith({ apiKey: '', baseUrl: 'https://coolhandlabs.com', silent: true });
   });
 
   describe('selecting among stored clients never prompts', () => {

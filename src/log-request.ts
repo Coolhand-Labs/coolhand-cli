@@ -43,7 +43,6 @@ export async function logRequest(
     );
   }
 
-
   let coolhand: Coolhand;
   try {
     // The SDK validates baseUrl in its constructor (https required; http only for localhost).

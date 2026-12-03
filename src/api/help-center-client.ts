@@ -46,9 +46,10 @@ export async function getHelpCenterClient(
   }
 
   try {
-    // With no stored key, node would read COOLHAND_API_KEY itself. '' (not undefined) tells it not to,
-    // which is right for any server other than the default one (see src/env-key.ts).
-    const service = new HelpCenterDocsService({ apiKey: key ?? (isDefaultOrigin(baseUrl) ? undefined : ''), baseUrl, silent: true });
+    // With no stored key, node would read COOLHAND_API_KEY itself. '' (not undefined) tells it not to: for a
+    // --base-url the key was not issued for, and for any server other than the default one (see src/env-key.ts).
+    const withholdEnvKey = (opts.baseUrl !== undefined && !keyAllowed) || !isDefaultOrigin(baseUrl);
+    const service = new HelpCenterDocsService({ apiKey: key ?? (withholdEnvKey ? '' : undefined), baseUrl, silent: true });
     return { service, usesStoredKey: key !== undefined };
   } catch (err) {
     throw new CliError('INVALID_BASE_URL', `Invalid base URL: ${baseUrl} (${(err as Error).message})`);

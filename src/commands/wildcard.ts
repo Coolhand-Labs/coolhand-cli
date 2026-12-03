@@ -89,7 +89,7 @@ export async function run(opts: ComplaintBoxOptions): Promise<number> {
     // path, and (b) clients stored but none auto-selected (non-TTY, no default). Sub-case (b)
     // bypasses the three-way warning discriminator below and the "Client: ..." stderr label; this
     // is intentional — wildcard is best-effort and using the env key is better than dropping the
-    // record. mcp-call explicitly does NOT allow this fallback (it surfaces the resolution error).
+    // record, but only for the default server (see src/env-key.ts). mcp-call explicitly does NOT allow this fallback (it surfaces the resolution error).
     const baseUrl = client?.base_url ?? DEFAULT_BASE_URL;
     // The environment key is only for the default server, never a stored client's custom host.
     const apiKey = selectKey(client?.api_key, 'COOLHAND_API_KEY', baseUrl);
