@@ -81,7 +81,7 @@ export async function mcpCall(
 
 const STORED_KEY_REJECTED = " The stored private key was rejected. Run 'coolhand login --scope private' to re-authenticate.";
 const HANDED_KEY_REJECTED =
-  " The private key was rejected. It was handed to this process by its host (under Paperclip, the Paperclip secret bound to the Coolhand agent as COOLHAND_PRIVATE_KEY), so a stored login is not used: replace that secret, for example with `coolhand login --scope private` and then `coolhand paperclip install` again.";
+  " The private key was rejected. It was handed to this process by its host (under Paperclip, the Paperclip secret bound to the Coolhand agent as COOLHAND_PRIVATE_KEY), so a stored login is not used: replace that secret, for example with 'coolhand login --scope private' and then 'coolhand paperclip install' again.";
 
 async function callTool(privateKey: string, baseUrl: string, toolName: string, args: Record<string, unknown>, handedKey = false): Promise<unknown> {
   let mcp: McpService;
