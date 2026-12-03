@@ -3,6 +3,7 @@ import * as path from 'path';
 import { run as runLogin } from '../../src/commands/login.js';
 import { loadConfig, configPath } from '../../src/config.js';
 import { startFakeRails, deliverCallback, FakeRails } from '../helpers/fake-rails.js';
+import { logger } from '../../src/logger.js';
 import { createTmpHome, TmpHome } from '../helpers/tmp-home.js';
 
 jest.mock('../../src/auth/open-browser.js', () => ({
@@ -68,24 +69,23 @@ describe('login command', () => {
     expect(cfg.clients.acme.base_url).toBe(rails.url);
   });
 
-  test('state mismatch causes failure without writing config', async () => {
+  test('a callback with the wrong state is ignored, so login fails only on timeout without writing config', async () => {
     rails = await startFakeRails(() => ({
       token: 'ch_pub_BADBADBADBADBADBADBADBAD',
       state: 'wrong_state',
       clientName: 'X',
       clientId: 'x',
     }));
+    wireRedirect();
 
-    (openBrowser as jest.Mock).mockImplementation(async (url: string) => {
-      const res = await fetch(url, { redirect: 'manual' });
-      const location = res.headers.get('location');
-      if (location) {
-        await fetch(location).catch(() => undefined);
-      }
-    });
-
-    const code = await runLogin({ baseUrl: rails.url, timeoutMs: 1000 });
-    expect(code).not.toBe(0);
+    const jsonSpy = jest.spyOn(logger, 'json').mockImplementation(() => undefined);
+    try {
+      const code = await runLogin({ baseUrl: rails.url, timeoutMs: 1000, json: true });
+      expect(code).not.toBe(0);
+      expect(jsonSpy).toHaveBeenCalledWith(expect.objectContaining({ ok: false, error: 'TIMEOUT' }));
+    } finally {
+      jsonSpy.mockRestore();
+    }
     await expect(fs.stat(configPath())).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
