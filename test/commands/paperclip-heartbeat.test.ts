@@ -123,6 +123,9 @@ describe('paperclip heartbeat', () => {
       expect(code).toBe(1);
       expect(issueById(runIssueId)).toMatchObject({ status: 'done' });
       expect(commentsOn(runIssueId as string)[0]).toContain('Coolhand heartbeat failed');
+      // The key came from Paperclip, so the hint points at the Paperclip secret and not at a stored login.
+      expect(commentsOn(runIssueId as string)[0]).toContain('Paperclip secret bound to the Coolhand agent as COOLHAND_PRIVATE_KEY');
+      expect(commentsOn(runIssueId as string)[0]).not.toContain('stored private key');
       expect(work()).toEqual([]);
       const everything = [printed(), ...fake.state.comments.map((c) => c.body)].join('\n');
       expect(everything).not.toContain(wrongKey);
@@ -436,7 +439,7 @@ describe('paperclip heartbeat', () => {
       coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0, instructions: '## Goal\nCache it\n\nCoolhand-Optimization: bbb222\n\nMore text\n\nCoolhand-Optimization: aaa111' });
       await heartbeat();
       const [issue] = implementationIssues();
-      expect(issue.description).toBe('## Goal\nCache it\n\n\nMore text\n\nCoolhand-Optimization: aaa111');
+      expect(issue.description).toBe('Coolhand-Optimization: aaa111\n\n## Goal\nCache it\n\n\nMore text\n\nCoolhand-Optimization: aaa111');
     });
 
     test('one optimization failing to open does not stop the others, and the run still succeeds', async () => {
@@ -455,6 +458,126 @@ describe('paperclip heartbeat', () => {
       await heartbeat();
       expect(implementationIssues().map((i) => i.title.split(':')[0])).toEqual(['Coolhand optimization bbb222']);
       expect(printed()).toContain('aaa111 has no agent instructions');
+    });
+  });
+
+  // Paperclip cuts descriptions to 1200 characters in lists and search; a real brief is about 5 KB.
+  describe('long briefs (descriptions are cut short in lists and search)', () => {
+    const longBrief = (id: string): string => `## Goal\nCache the system prompt\n\n${'Step by step detail. '.repeat(250)}\n\nCoolhand-Optimization: ${id}`;
+    const PR = 'https://github.com/acme/app/pull/12';
+    /** An issue as an earlier version of the heartbeat opened it: the marker only at the end of a long brief. */
+    const seedLegacyIssue = (id: string): Record<string, any> =>
+      seedIssue(id, 'in_progress', { description: longBrief(id), createdByAgentId: agentId });
+    const readsOf = (issueId: string): number => fake.calls.filter((c) => c.method === 'GET' && c.path === `/api/issues/${issueId}`).length;
+
+    test('puts the marker line first, so the issue is found from a cut description, and keeps the one at the end', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0, instructions: longBrief('aaa111') });
+      await heartbeat();
+      const [issue] = implementationIssues();
+      expect(issue.description.length).toBeGreaterThan(4000);
+      expect(issue.description.startsWith('Coolhand-Optimization: aaa111\n\n## Goal')).toBe(true);
+      expect(issue.description.endsWith('\n\nCoolhand-Optimization: aaa111')).toBe(true);
+      expect(issue.description.match(/^Coolhand-Optimization: aaa111$/gm)).toHaveLength(2);
+    });
+
+    test('does not repeat a marker line that the brief already starts with, and adds none at the end', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0, instructions: 'Coolhand-Optimization: aaa111\n\n## Goal\nCache it' });
+      await heartbeat();
+      expect(implementationIssues()[0].description).toBe('Coolhand-Optimization: aaa111\n\n## Goal\nCache it');
+    });
+
+    test('a pull request on an issue it opened is recorded as the work item, once, without reading the issue again', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3, instructions: longBrief('aaa111') });
+      await heartbeat();
+      const [issue] = implementationIssues();
+      fake.addComment(issue.id, `Opened ${PR}`, { agentId: randomUUID() });
+
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([{ tool: 'claim_optimization', args: { id: 'aaa111', work_item_url: PR } }]);
+      await heartbeat();
+      expect(coolhand.writes()).toHaveLength(1);
+      expect(implementationIssues()).toHaveLength(1);
+      expect(readsOf(issue.id)).toBe(0);
+    });
+
+    test('finds an issue an earlier version opened (marker only at the end of a long brief) by reading it whole, once per run', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      const issue = seedLegacyIssue('aaa111');
+      fake.addComment(issue.id, `Opened ${PR}`, { agentId: randomUUID() });
+
+      const { runIssueId } = await heartbeat();
+      expect(coolhand.writes()).toEqual([{ tool: 'claim_optimization', args: { id: 'aaa111', work_item_url: PR } }]);
+      expect(implementationIssues()).toHaveLength(1);
+      // Looked up, then counted for the daily cap: one read, since the whole text is kept for the run.
+      expect(readsOf(issue.id)).toBe(1);
+      // Reads do not count against the write limit.
+      expect(fake.writes().map((w) => `${w.method} ${w.path}`)).toEqual([`PATCH /api/issues/${runIssueId}`]);
+    });
+
+    test('a marker line cut in two by the truncation does not claim the issue for an optimization whose id is a prefix', async () => {
+      coolhand.add({ id: 'aaa1', title: 'Short id', impact: 'high_impact', complexity: 'low_complexity', assignedDaysAgo: 3 });
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      const tail = '\nCoolhand-Optimization: aaa111';
+      const issue = seedIssue('aaa111', 'in_progress', { description: `${'x'.repeat(1200 - tail.length + 2)}${tail}` });
+      fake.addComment(issue.id, `Opened ${PR}`, { agentId: randomUUID() });
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([{ tool: 'claim_optimization', args: { id: 'aaa111', work_item_url: PR } }]);
+    });
+
+    test('a done issue with a pull request completes the optimization when the marker is only in the whole description', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      const issue = seedLegacyIssue('aaa111');
+      fake.addWorkProduct(issue.id, { url: PR });
+      fake.setIssueStatus(issue.id, 'done');
+      await heartbeat();
+      expect(coolhand.writes().map((w) => w.tool)).toEqual(['complete_optimization']);
+    });
+
+    test('a cancelled issue dismisses the optimization when the marker is only in the whole description', async () => {
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0 });
+      const issue = seedLegacyIssue('aaa111');
+      fake.setIssueStatus(issue.id, 'cancelled');
+      await heartbeat();
+      expect(coolhand.writes().map((w) => w.tool)).toEqual(['close_optimization']);
+    });
+
+    test('with a daily cap of 1 and two assigned optimizations, the cap is spent once and the second gets its issue the next day', async () => {
+      await savePaperclipConfigWithCap(1);
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0, instructions: longBrief('aaa111') });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 0, instructions: longBrief('bbb222') });
+      await heartbeat();
+      await heartbeat();
+      expect(implementationIssues().map((i) => i.title.split(':')[0])).toEqual(['Coolhand optimization aaa111']);
+
+      await heartbeat({ now: new Date(NOW.getTime() + 25 * 3600 * 1000) });
+      expect(implementationIssues().map((i) => i.title.split(':')[0])).toEqual(['Coolhand optimization aaa111', 'Coolhand optimization bbb222']);
+    });
+
+    test('counts an issue an earlier version opened toward the daily cap, and does not open a second one for it', async () => {
+      await savePaperclipConfigWithCap(1);
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 0 });
+      coolhand.add({ ...HIGH_MEDIUM, assignedDaysAgo: 0 });
+      seedLegacyIssue('aaa111');
+      await heartbeat();
+      expect(implementationIssues().map((i) => i.title)).toEqual(['Coolhand optimization aaa111: seeded']);
+
+      await heartbeat({ now: new Date(NOW.getTime() + 25 * 3600 * 1000) });
+      expect(implementationIssues().map((i) => i.title.split(':')[0])).toEqual(['Coolhand optimization aaa111', 'Coolhand optimization bbb222']);
+    });
+
+    test('a triage issue too long to show everything is not announced again', async () => {
+      for (let n = 0; n < 16; n++) {
+        coolhand.add({ id: `item${String(n).padStart(2, '0')}`, title: `A fairly long optimization title number ${n}`, impact: 'low_impact', complexity: 'low_complexity' });
+      }
+      await heartbeat();
+      const [triage] = triageIssues();
+      expect(triage.description.length).toBeGreaterThan(1200);
+      const before = fake.state.comments.length;
+
+      const { runIssueId } = await heartbeat();
+      expect(triageIssues()).toHaveLength(1);
+      expect(fake.state.comments.slice(before).map((c) => c.issueId)).toEqual([runIssueId]);
+      expect(coolhand.writes()).toEqual([]);
     });
   });
 

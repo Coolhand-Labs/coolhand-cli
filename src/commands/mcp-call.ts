@@ -18,7 +18,7 @@ export async function mcpCall(
   opts: { clientId?: string; credentials?: McpCredentials } = {}
 ): Promise<unknown> {
   if (opts.credentials) {
-    return callTool(opts.credentials.privateKey, opts.credentials.baseUrl, toolName, args);
+    return callTool(opts.credentials.privateKey, opts.credentials.baseUrl, toolName, args, true);
   }
   const cfg = await loadConfig();
 
@@ -79,7 +79,11 @@ export async function mcpCall(
   return callTool(privateKey, baseUrl, toolName, args);
 }
 
-async function callTool(privateKey: string, baseUrl: string, toolName: string, args: Record<string, unknown>): Promise<unknown> {
+const STORED_KEY_REJECTED = " The stored private key was rejected. Run 'coolhand login --scope private' to re-authenticate.";
+const HANDED_KEY_REJECTED =
+  " The private key was rejected. It was handed to this process by its host (under Paperclip, the Paperclip secret bound to the Coolhand agent as COOLHAND_PRIVATE_KEY), so a stored login is not used: replace that secret, for example with 'coolhand login --scope private' and then 'coolhand paperclip install' again.";
+
+async function callTool(privateKey: string, baseUrl: string, toolName: string, args: Record<string, unknown>, handedKey = false): Promise<unknown> {
   let mcp: McpService;
   try {
     // McpService's constructor rejects a bad base_url (https required; http only for localhost).
@@ -95,10 +99,7 @@ async function callTool(privateKey: string, baseUrl: string, toolName: string, a
     // A 401 means the stored private key was rejected. Re-add the login hint that
     // lived in the CLI before /mcp moved into coolhand-node.
     const status = (err as { status?: number }).status;
-    const hint =
-      status === 401
-        ? " The stored private key was rejected. Run 'coolhand login --scope private' to re-authenticate."
-        : '';
+    const hint = status === 401 ? (handedKey ? HANDED_KEY_REJECTED : STORED_KEY_REJECTED) : '';
     throw new CliError('MCP_ERROR', `${(err as Error).message}${hint}`);
   }
   const failure = toolFailureMessage(result);

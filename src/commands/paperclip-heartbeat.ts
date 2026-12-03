@@ -10,8 +10,9 @@
  * fired) is closed with a comment, or Paperclip runs the command again and the issues pile up.
  *
  * A Paperclip issue is tied to an optimization only by the `Coolhand-Optimization: <id>` line in its
- * description (the line the brief ends with), found with the `?q=` search, which also covers closed
- * issues. Nothing is stored on either side, so a repeated or concurrent run finds the same issues.
+ * description (the first line, and the last when the brief ends with it), found with the `?q=` search,
+ * which also covers closed issues. Nothing is stored on either side, so a repeated or concurrent run
+ * finds the same issues. Lists and search cut descriptions short, so a hit that may be cut is read whole.
  * The line alone is not trusted: anyone who can write an issue can write it, so only issues created by
  * Coolhand's own agent (or, with no agent creator, inside Coolhand's project) are matched, and only
  * https pull request links are sent to Coolhand.
@@ -19,7 +20,7 @@
 import { createHash } from 'crypto';
 import { CliError, ExitCode } from '../errors.js';
 import { logger, redact, stripAnsiEscapes } from '../logger.js';
-import { PaperclipClient, PaperclipHttpError } from '../paperclip/client.js';
+import { PAPERCLIP_LIST_DESCRIPTION_LIMIT, PaperclipClient, PaperclipHttpError } from '../paperclip/client.js';
 import { loadPaperclipConfig, type PaperclipConfig } from '../paperclip/config.js';
 import { DEFAULT_BASE_URL, type PaperclipHeartbeatOptions } from '../types.js';
 import { mcpCall, type McpCredentials } from './mcp-call.js';
@@ -139,6 +140,8 @@ interface Context {
   /** undefined until looked up; null when the run has no issue (an on-demand run). */
   runIssueId?: string | null;
   writesUsed: number;
+  /** Whole descriptions of issues a list or search cut short, by issue id. */
+  fullDescriptions: Map<string, string>;
   summary: Summary;
   plannedCoolhandCalls: Array<{ tool: string; args: Record<string, unknown> }>;
   secrets: string[];
@@ -228,6 +231,38 @@ function hasMarker(description: string | null | undefined, id: string): boolean 
   return new RegExp(`^\\s*${escapeRegExp(MARKER)}\\s*${escapeRegExp(id)}\\s*$`, 'm').test(description ?? '');
 }
 
+const MARKER_LINE = new RegExp(`^\\s*${escapeRegExp(MARKER)}`, 'm');
+
+/**
+ * The description of a list or search hit, whole. Paperclip cuts those to PAPERCLIP_LIST_DESCRIPTION_LIMIT
+ * characters, so only a hit of exactly that length is read again (`GET /api/issues/<id>`, a read, so it is
+ * not counted against the write limit), once per run.
+ */
+async function fullDescription(ctx: Context, issue: Issue): Promise<string> {
+  const listed = issue.description ?? '';
+  if (listed.length !== PAPERCLIP_LIST_DESCRIPTION_LIMIT) {
+    return listed;
+  }
+  let full = ctx.fullDescriptions.get(issue.id);
+  if (full === undefined) {
+    full = str((await ctx.client.get<Issue>(`/api/issues/${issue.id}`))?.description) ?? listed;
+    ctx.fullDescriptions.set(issue.id, full);
+  }
+  return full;
+}
+
+/** Whether the hit's description has a marker line (for this optimization, or any when `id` is left out). */
+async function hasMarkerWhole(ctx: Context, issue: Issue, id?: string): Promise<boolean> {
+  const test = (text: string): boolean => (id === undefined ? MARKER_LINE.test(text) : hasMarker(text, id));
+  const listed = issue.description ?? '';
+  const cut = listed.length === PAPERCLIP_LIST_DESCRIPTION_LIMIT;
+  // The last line of a cut text may be a marker line cut in two (`...: aaa1` from `...: aaa111`), so it does not count.
+  if (test(cut ? listed.slice(0, Math.max(0, listed.lastIndexOf('\n'))) : listed)) {
+    return true;
+  }
+  return cut && test(await fullDescription(ctx, issue));
+}
+
 function mentions(text: string, id: string): boolean {
   return new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(id)}(?![A-Za-z0-9])`).test(text);
 }
@@ -286,6 +321,7 @@ async function prepare(opts: PaperclipHeartbeatOptions, env: NodeJS.ProcessEnv, 
     deadline: Date.now() + budgetMs,
     dryRun: opts.dryRun === true,
     writesUsed: 0,
+    fullDescriptions: new Map(),
     summary: { pulled: 0, total: 0, triage_items: 0, implementation_issues: [], queued: 0, claimed: 0, completed: 0, dismissed: 0, stale_reviews: 0, warnings },
     plannedCoolhandCalls: [],
     secrets: [token, privateKey ?? ''],
@@ -419,7 +455,13 @@ async function closedForCurrentAssignment(ctx: Context, issue: Issue, item: Opti
 
 /** The issue carrying this optimization's marker line; an open one wins over a done or cancelled one. */
 async function findIssue(ctx: Context, item: Optimization, id: string): Promise<Issue | undefined> {
-  const matches = await searchIssues(ctx, `${MARKER} ${id}`, (i) => hasMarker(i.description, id) && isOurs(ctx, i));
+  // The creator test first (no reads), then the marker test, which may read a cut description whole.
+  const matches: Issue[] = [];
+  for (const hit of await searchIssues(ctx, `${MARKER} ${id}`, (i) => isOurs(ctx, i))) {
+    if (await hasMarkerWhole(ctx, hit, id)) {
+      matches.push(hit);
+    }
+  }
   const open = matches.find(isOpen);
   if (open) {
     return open;
@@ -540,7 +582,6 @@ async function triageIssuesOf(ctx: Context, parent: Issue): Promise<Issue[]> {
  */
 async function recentImplementationCount(ctx: Context): Promise<number> {
   const since = ctx.now.getTime() - DAY_MS;
-  const marker = new RegExp(`^\\s*${escapeRegExp(MARKER)}`, 'm');
   const counted = new Set<string>();
   const seen = new Set<string>();
   for (let page = 0; page < MAX_COUNT_PAGES; page++) {
@@ -549,7 +590,7 @@ async function recentImplementationCount(ctx: Context): Promise<number> {
     const before = seen.size;
     for (const i of issues) {
       seen.add(i.id);
-      if (i.createdByAgentId === ctx.agentId && marker.test(i.description ?? '') && Date.parse(i.createdAt ?? '') >= since) {
+      if (i.createdByAgentId === ctx.agentId && Date.parse(i.createdAt ?? '') >= since && (await hasMarkerWhole(ctx, i))) {
         counted.add(i.id);
       }
     }
@@ -566,7 +607,7 @@ async function textOfTriageIssues(ctx: Context, issues: Issue[]): Promise<string
   const parts: string[] = [];
   for (const issue of issues) {
     ensureTime(ctx);
-    parts.push(issue.description ?? '');
+    parts.push(await fullDescription(ctx, issue));
     for (const comment of asList<Comment>(await ctx.client.get(`/api/issues/${issue.id}/comments`))) {
       parts.push(comment.body ?? '');
     }
@@ -579,12 +620,17 @@ function implementationTitle(entry: Entry): string {
   return `Coolhand optimization ${entry.id}: ${title}`.trim();
 }
 
-/** The brief with its own marker line and no other: text in the brief quoting another optimization's line must not claim that optimization. */
+/**
+ * The brief under its own marker line and with no other: text in the brief quoting another optimization's
+ * line must not claim that optimization. The line goes first because lists and search cut a long description
+ * short (see fullDescription); a brief that ends with its own line keeps it there too.
+ */
 function withOwnMarker(instructions: string, id: string): string {
-  const others = new RegExp(`^\\s*${escapeRegExp(MARKER)}\\s*\\S+\\s*$`);
-  const lines = instructions.split('\n').filter((line) => !others.test(line) || hasMarker(line, id));
-  const text = lines.join('\n');
-  return hasMarker(text, id) ? text : `${text.trimEnd()}\n\n${MARKER} ${id}`;
+  const endsWithOwn = hasMarker(instructions.trimEnd().split('\n').pop(), id);
+  const anyMarker = new RegExp(`^\\s*${escapeRegExp(MARKER)}\\s*\\S+\\s*$`);
+  const body = instructions.split('\n').filter((line) => !anyMarker.test(line)).join('\n').trim();
+  const top = `${MARKER} ${id}`;
+  return body === '' ? top : `${top}\n\n${body}${endsWithOwn ? `\n\n${top}` : ''}`;
 }
 
 /** False when there is nothing to open (the optimization has no brief any more), so the next one can take its place. */
