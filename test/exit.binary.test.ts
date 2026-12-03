@@ -1,0 +1,125 @@
+import { spawn } from 'child_process';
+import http from 'http';
+import { AddressInfo } from 'net';
+import { existsSync, promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+/**
+ * Large output through a pipe, as the built binary. `process.exit` used to drop whatever a pipe had
+ * not taken yet, so a `--json` reply over the 64 KB pipe buffer reached a reader cut off. Needs
+ * `pnpm build` first (the verify gate does that); skipped otherwise.
+ */
+const DIST = path.join(__dirname, '..', 'dist');
+const BIN = path.join(DIST, 'bin.js');
+const maybe = existsSync(BIN) ? describe : describe.skip;
+
+jest.setTimeout(30_000);
+
+interface Result {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs `node args...` with piped stdio; `readerDelayMs` is how long the reader waits before it reads anything. */
+function runNode(args: string[], env: Record<string, string>, readerDelayMs = 0): Promise<Result> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (c) => (stdout += c));
+    child.stderr.setEncoding('utf8').on('data', (c) => (stderr += c));
+    if (readerDelayMs > 0) {
+      child.stdout.pause();
+      child.stderr.pause();
+      setTimeout(() => {
+        child.stdout.resume();
+        child.stderr.resume();
+      }, readerDelayMs);
+    }
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+maybe('output larger than the pipe buffer, as the built binary', () => {
+  let dir: string;
+  let server: http.Server;
+  let baseUrl: string;
+  const bigBody = `# Big\n\n${'0123456789abcdef'.repeat(20_000)}`; // 320 KB
+
+  const env = (): Record<string, string> => {
+    const base = { ...process.env } as Record<string, string>;
+    for (const key of ['COOLHAND_PRIVATE_KEY', 'COOLHAND_API_KEY', 'COOLHAND_CLIENT_ID']) {
+      delete base[key];
+    }
+    return { ...base, COOLHAND_CONFIG_DIR: dir, COOLHAND_NO_NOTICE: '1' };
+  };
+  const article = (): string[] => ['get-help-article', 'big', '--json', '--base-url', baseUrl];
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ch-exit-'));
+    server = http.createServer((req, res) => {
+      const found = req.url?.endsWith('/big');
+      res.writeHead(found ? 200 : 404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(found ? { slug: 'big', title: 'Big', tags: [], body: bigBody } : { error: 'not found' }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterEach(async () => {
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('prints the whole --json reply to a pipe and exits 0', async () => {
+    const { code, stdout } = await runNode([BIN, ...article()], env());
+    expect(code).toBe(0);
+    expect(stdout.length).toBeGreaterThan(300_000);
+    expect(JSON.parse(stdout)).toEqual({ ok: true, result: expect.objectContaining({ slug: 'big', body: bigBody }) });
+  });
+
+  it('prints the whole reply to a reader that starts late', async () => {
+    const { code, stdout } = await runNode([BIN, ...article()], env(), 1000);
+    expect(code).toBe(0);
+    expect(JSON.parse(stdout).result.body).toBe(bigBody);
+  });
+
+  it('keeps the exit code of a failing command', async () => {
+    const { code, stdout } = await runNode([BIN, 'get-help-article', 'missing', '--json', '--base-url', baseUrl], env());
+    expect(code).toBe(1);
+    expect(JSON.parse(stdout)).toEqual({ ok: false, error: 'HELP_CENTER_ERROR', message: expect.any(String) });
+  });
+
+  it('keeps the exit code of an unknown command, with its help on stderr', async () => {
+    const { code, stdout, stderr } = await runNode([BIN, 'no-such-command'], env());
+    expect({ code, stdout }).toEqual({ code: 1, stdout: '' });
+    expect(stderr).toContain('Unknown command: no-such-command');
+  });
+
+  describe('exitAfterFlush', () => {
+    const exitWith = (code: number): string[] => [
+      '-e',
+      `const { exitAfterFlush } = require(${JSON.stringify(path.join(DIST, 'exit.js'))});
+       process.stdout.on('error', () => undefined);
+       process.stderr.on('error', () => undefined);
+       process.stdout.write('o'.repeat(300000));
+       process.stderr.write('e'.repeat(300000));
+       exitAfterFlush(${code});`,
+    ];
+
+    it.each([0, 1, 2, 130])('exits %i with stdout and stderr fully written', async (expected) => {
+      const { code, stdout, stderr } = await runNode(exitWith(expected), env(), 500);
+      expect({ code, stdout: stdout.length, stderr: stderr.length }).toEqual({ code: expected, stdout: 300_000, stderr: 300_000 });
+    });
+
+    it('exits when the reader is already gone', async () => {
+      const child = spawn(process.execPath, exitWith(2), { env: env(), stdio: ['ignore', 'pipe', 'ignore'] });
+      child.stdout.destroy();
+      const code = await new Promise((resolve) => child.on('close', resolve));
+      expect(code).toBe(2);
+    });
+  });
+});

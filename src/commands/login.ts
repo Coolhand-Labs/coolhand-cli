@@ -10,6 +10,7 @@ import { generateState } from '../auth/state.js';
 import { countPending } from '../pending-store.js';
 import { confirm } from '../prompt.js';
 import { spawnBackgroundFlush } from './flush-pending.js';
+import { exitAfterFlush } from '../exit.js';
 import { DEFAULT_BASE_URL, DEFAULT_TIMEOUT_MS, type ClientEntry, type LoginOptions } from '../types.js';
 
 /**
@@ -92,9 +93,7 @@ export async function run(opts: LoginOptions): Promise<number> {
 
   const onSignal = (sig: NodeJS.Signals): void => {
     logger.info(`\nAborted (${sig}).`);
-    handle.close().finally(() => {
-      process.exit(ExitCode.ABORTED);
-    });
+    handle.close().finally(() => exitAfterFlush(ExitCode.ABORTED));
   };
 
   process.once('SIGINT', onSignal);
