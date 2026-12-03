@@ -89,11 +89,17 @@ coolhand close-optimization opt-123 --repo-auto --reason-code not_relevant "We n
 | `coolhand list-workloads` | List workloads with optional search and pagination |
 | `coolhand get-workload` | Fetch a single workload by ID |
 | `coolhand update-workload` | Update a workload's name and/or description |
+| `coolhand get-realized-savings` | Show the savings realized by switching templates or models, per workload |
 | `coolhand search-workloads` | List and search workloads, optionally with cost and performance metrics |
 | `coolhand search-templates` | List and search LLM request templates |
 | `coolhand get-template` | Fetch a single template by ID, with its prompt patterns |
 | `coolhand list-step-templates` | List the skills and recurring steps detected in captured agent sessions |
 | `coolhand get-step-template` | Fetch a single step template by its integer ID, with metrics |
+| `coolhand list-experiments` | List A/B tests (experiments), filtered by status, origin, kind or workload |
+| `coolhand get-experiment` | Fetch one experiment by ID, with its arms and last evaluation |
+| `coolhand get-experiment-by-key` | Fetch one experiment by the key it was registered with |
+| `coolhand register-experiment` | Register an A/B test for Coolhand to score |
+| `coolhand update-experiment` | Change an experiment, or end it as concluded or cancelled |
 | `coolhand search-help-articles` | Search or list Coolhand help center articles (no login needed) |
 | `coolhand get-help-article` | Read one help center article by slug, with its markdown body |
 | `coolhand list-help-categories` | List help center sections and their allowed tags |
@@ -119,6 +125,7 @@ coolhand close-optimization opt-123 --repo-auto --reason-code not_relevant "We n
 | `coolhand download-client-file` | Download a client file's contents to disk |
 | `coolhand update-client-file` | Change a client file's status to draft, published, or archived |
 | `coolhand sync-skills` | Upload locally-built Claude skills (SKILL.md files) to Coolhand as client files |
+| `coolhand paperclip install` | Add Coolhand to a Paperclip company as a process agent with a daily routine (see [docs/paperclip.md](./docs/paperclip.md)) |
 | `coolhand wildcard` | Record an agent blocker and exit cleanly |
 | `coolhand capture-turn` | Agent hook: send each finished user and assistant turn to Coolhand with a public API key (see [docs/hook-capture.md](./docs/hook-capture.md)) |
 
