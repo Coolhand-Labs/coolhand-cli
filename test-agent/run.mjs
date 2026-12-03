@@ -127,7 +127,7 @@ async function main() {
     process.exit(2);
   }
   if (!existsSync(COOLHAND_BIN)) {
-    console.error(`Built CLI not found at ${COOLHAND_BIN}. Run "npm run build" in the repo root first.`);
+    console.error(`Built CLI not found at ${COOLHAND_BIN}. Run "pnpm run build" in the repo root first.`);
     process.exit(2);
   }
 

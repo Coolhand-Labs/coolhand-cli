@@ -2,7 +2,7 @@
 #
 # Live smoke test: runs a handful of real, read-only `coolhand` commands
 # against the locally configured client, hitting the actual Coolhand API.
-# Run: npm run live-smoke (after `npm run build`). It re-runs this script under `zsh -ic`
+# Run: pnpm run live-smoke (after `pnpm run build`). It re-runs this script under `zsh -ic`
 # when zsh is installed, so credentials exported from your zsh profile are visible; set
 # COOLHAND_EXAMPLES_NO_ZSH=1 to opt out. `bash examples/live-smoke-test.sh` also works but
 # only sees the current shell's environment.
@@ -32,7 +32,7 @@ json_field() {
 }
 
 if [ ! -f "$CLI_JS" ]; then
-  echo "FAIL  dist/bin.js not found — run 'npm run build' first (this is not a credentials problem)." >&2
+  echo "FAIL  dist/bin.js not found — run 'pnpm run build' first (this is not a credentials problem)." >&2
   exit 1
 fi
 
@@ -70,7 +70,7 @@ if [ -z "$CRED_SOURCE" ]; then
       echo "  This already ran under 'zsh -ic', so your zsh startup files don't export a key either."
       echo "  Export COOLHAND_PRIVATE_KEY there, or run 'coolhand login --scope private'." ;;
     *)
-      echo "  If your key is exported from your zsh profile, run 'npm run live-smoke' (re-runs under"
+      echo "  If your key is exported from your zsh profile, run 'pnpm run live-smoke' (re-runs under"
       echo "  'zsh -ic'). Otherwise run 'coolhand login' for a stored login." ;;
   esac
   exit 0

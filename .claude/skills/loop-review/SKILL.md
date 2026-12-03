@@ -39,7 +39,7 @@ Repeat the following cycle up to the round cap. Bracket each round's wall-clock 
 Run this repo's verify gate from AGENTS.md as a single pass (don't decompose into individual commands — AGENTS.md asks that this run as one gate, matching `prepublishOnly`):
 
 ```bash
-npm run build && npm run lint && npm run typecheck && npm test
+pnpm run build && pnpm run lint && pnpm run typecheck && pnpm test
 ```
 
 Treat any failing step as a finding with the same weight as a reviewer-reported issue — Step 2 does not substitute for this.
@@ -179,7 +179,7 @@ printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
 Once the loop converges (or stops early per the rules above), run the verify gate once more:
 
 ```bash
-npm run build && npm run lint && npm run typecheck && npm test
+pnpm run build && pnpm run lint && pnpm run typecheck && pnpm test
 ```
 
 and include the result in the Final Summary.

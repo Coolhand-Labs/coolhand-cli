@@ -3,27 +3,29 @@
 ## Setup
 
 ```bash
-npm install
+corepack enable && pnpm install
 ```
+
+The pnpm version is pinned by `packageManager` in `package.json`. pnpm 11 needs Node 22.13 or newer to run, while the published package still supports Node 20 (`engines.node`). To test on Node 20, install with a newer Node, then run `node_modules/.bin/jest` under Node 20; `pnpm` itself can't run there. CI does the same.
 
 ## Verify before committing
 
 ```bash
-npm run build && npm run lint && npm run typecheck && npm test
+pnpm run build && pnpm run lint && pnpm run typecheck && pnpm test
 ```
 
-This runs the same steps as the `prepublishOnly` CI gate. Run this as the single verification pass — don't run steps individually as a substitute.
+This runs the same steps as the `prepublishOnly` gate. Run this as the single verification pass — don't run steps individually as a substitute.
 
 ## Individual commands
 
 | Command | What it does |
 |---------|--------------|
-| `npm run build` | Compile TypeScript → `dist/` |
-| `npm test` | Run the full Jest test suite |
-| `npm run lint` | ESLint across `src/` and `test/` |
-| `npm run typecheck` | Type-check without emitting |
-| `npm run smoke` | Quick sanity check: `dist/bin.js --version` |
-| `npm run dev` | Watch mode TypeScript compilation |
+| `pnpm run build` | Compile TypeScript → `dist/` |
+| `pnpm test` | Run the full Jest test suite |
+| `pnpm run lint` | ESLint across `src/` and `test/` |
+| `pnpm run typecheck` | Type-check without emitting |
+| `pnpm run smoke` | Quick sanity check: `dist/bin.js --version` |
+| `pnpm run dev` | Watch mode TypeScript compilation |
 
 ## Releasing
 
