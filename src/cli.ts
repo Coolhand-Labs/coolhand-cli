@@ -1833,6 +1833,9 @@ function enumFlag<T extends string>(parsed: ParsedArgs, name: string, allowed: r
 function parseArm(spec: string): RegisterExperimentArm {
   const fields: Partial<Record<(typeof ARM_FIELDS)[number], string>> = {};
   for (const part of spec.split(',')) {
+    if (part.trim() === '') {
+      throw new CliError('INVALID_ARGS', `--arm "${spec}": empty part (stray comma?)`);
+    }
     const eq = part.indexOf('=');
     const field = ARM_FIELDS.find((f) => eq > 0 && f === part.slice(0, eq).trim());
     const value = part.slice(eq + 1).trim();
@@ -1866,6 +1869,15 @@ function rejectPositionals(parsed: ParsedArgs, command: string): void {
       'INVALID_ARGS',
       `${command} takes no arguments but got "${stray}"; quote a flag value that contains spaces`
     );
+  }
+}
+
+/** For the experiment write commands, where a mistyped flag would register or keep the wrong value for good. */
+function rejectUnknownFlags(parsed: ParsedArgs, command: string): void {
+  const known = new Set(findCommand(command)?.options.map((o) => o.flag.split(' ')[0].replace(/^--/, '')));
+  const unknown = Object.keys(parsed.flags).find((name) => !known.has(name));
+  if (unknown !== undefined) {
+    throw new CliError('INVALID_ARGS', `${command} has no --${unknown} flag; run coolhand help ${command}`);
   }
 }
 
@@ -1968,6 +1980,7 @@ function getExperimentByKeyOptions(parsed: ParsedArgs): GetExperimentByKeyOption
 
 function registerExperimentOptions(parsed: ParsedArgs): RegisterExperimentOptions {
   rejectPositionals(parsed, 'register-experiment');
+  rejectUnknownFlags(parsed, 'register-experiment');
   const key = textFlag(parsed, 'key');
   const name = textFlag(parsed, 'name');
   const evaluateAt = timestampFlag(parsed, 'evaluate-at');
@@ -2012,6 +2025,7 @@ function registerExperimentOptions(parsed: ParsedArgs): RegisterExperimentOption
 
 function updateExperimentOptions(parsed: ParsedArgs): UpdateExperimentOptions {
   const id = experimentIdArg(parsed, 'update-experiment');
+  rejectUnknownFlags(parsed, 'update-experiment');
   const changes: UpdateExperimentParams = {};
   const name = textFlag(parsed, 'name');
   if (name !== undefined) {

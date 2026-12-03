@@ -63,6 +63,17 @@ describe('list-experiments command', () => {
     expect(getTemplateClient).toHaveBeenCalledWith({ clientId: 'my-client' });
   });
 
+  test('says when a row masks a value that looks like an API key', async () => {
+    mockListExperiments.mockResolvedValue({
+      experiments: [{ ...experimentDetail, key: `release-${'a1'.repeat(20)}` }],
+      pagination,
+    });
+    const spy = jest.spyOn(logger, 'info');
+    await run({});
+    expect(spy).toHaveBeenLastCalledWith(expect.stringContaining('use --json for the exact values'));
+    spy.mockRestore();
+  });
+
   test('prints a pagination hint and one row per experiment', async () => {
     const spy = jest.spyOn(logger, 'info');
     await run({});

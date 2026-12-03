@@ -461,7 +461,8 @@ coolhand list-experiments [--status running|concluded|cancelled] [--origin VALUE
 
 Lists the resolved client's experiments, newest first, one row each: id, key, status (plus the
 verdict once there is one) and name. The `--json` result is `{ experiments: [...], pagination: {...} }`.
-An unknown filter value is rejected as `INVALID_ARGS` before any request.
+An unknown filter value, or a stray argument (such as the rest of an unquoted flag value), is
+rejected as `INVALID_ARGS` before any request.
 
 | Flag | Description |
 |------|-------------|
@@ -491,7 +492,9 @@ as `INVALID_ARGS`, as it is for `update-experiment`. A key with an empty, `.` or
 (`a//b`, `exp/`, `a/../b`) can't be looked up by key; use its id. A key no experiment can have
 (blank, over 255 characters, leading or trailing whitespace, control or invisible characters) is
 rejected as `INVALID_ARGS` without a request. An unknown id or key, and another client's, return
-"not found" (by key, a public key stored in the private-key slot can too).
+"not found" (by key, a public key stored in the private-key slot can too). Text output masks any
+value that looks like an API key (40 or more hex characters) as `REDACTED` and says so; `--json` has
+the exact values.
 
 | Flag | Description |
 |------|-------------|
@@ -524,7 +527,8 @@ An arm with neither template field is scored on the logs you tag with it: the ou
 `declared` value to send on each of its logs. Traffic counts from `--started-at` (default: now)
 until `--evaluate-at`, when the test concludes. Arms can't be changed later. A taken key, a bad arm
 set or too many running tests is reported with the server's field errors. Quote any value that
-contains spaces: a stray argument is rejected as `INVALID_ARGS` rather than dropped.
+contains spaces. A stray argument or an unknown (mistyped) flag is rejected as `INVALID_ARGS` rather
+than dropped.
 
 | Flag | Description |
 |------|-------------|
@@ -552,7 +556,7 @@ Changes an experiment and prints it; only the flags given are sent, and at least
 re-scores it). `--status concluded` ends a running test and scores it one last time over its traffic
 so far; `--status cancelled` stops it. A test that hasn't started yet can only be cancelled (the
 server refuses `concluded` with a `422`). A concluded or cancelled test can't be reopened. Works on
-detected tests too.
+detected tests too. An unknown or mistyped flag is rejected as `INVALID_ARGS` rather than dropped.
 
 | Flag | Description |
 |------|-------------|

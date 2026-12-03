@@ -1016,6 +1016,8 @@ describe('run', () => {
     [[...registerBase, '--arm', 'key=a,role=champion,key=b']],
     [[...registerBase, '--arm', 'key=a,role=champion,template_id=t1,template_external_key=ext']],
     [[...registerBase, '--arm', 'key=a,role=champion', 'checkout', 'copy']],
+    [[...registerBase, '--arm', 'key=a,role=champion', '--started_at', '2026-12-01']],
+    [[...registerBase, '--arm', 'key=a,role=champion,']],
     [[...registerBase, '--arm', 'key=a,role=champion', '--kind', 'bakeoff']],
     [[...registerBase, '--arm', 'key=a,role=champion', '--primary-metric', 'speed']],
     [[...registerBase, '--arm', 'key=a,role=champion', '--hypothesis']],
@@ -1070,6 +1072,7 @@ describe('run', () => {
     [['update-experiment', 'exp_1', '--status', 'running']],
     [['update-experiment', 'exp_1', '--primary-metric', 'speed']],
     [['update-experiment', 'exp_1', '--name']],
+    [['update-experiment', 'exp_1', '--evaluate_at', '2026-12-30']],
   ])('update-experiment rejects %j with exit 1 before calling the command', async (argv) => {
     (runUpdateExperimentCommand as jest.Mock).mockClear();
     expect(await run(argv)).toBe(1);
