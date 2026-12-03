@@ -57,7 +57,7 @@ The help center reads (`search-help-articles`, `get-help-article`, `list-help-ca
 
 ## Exiting
 
-Never call `process.exit` straight after writing output: on a pipe it drops whatever the pipe has not taken yet, so a `--json` reply over 64 KB reached the reader cut off. `run()` returns the exit code and `bin.ts` exits through `exitAfterFlush` (`src/exit.ts`), which drains stdout and stderr first; use it anywhere else that has to exit explicitly. Commands that stay silent (`inbox`, `capture-turn`) are unaffected.
+Never call `process.exit` straight after writing output: on a pipe it drops whatever the pipe has not taken yet, so a `--json` reply over 64 KB reached the reader cut off. `run()` returns the exit code and `bin.ts` exits through `exitAfterFlush` (`src/exit.ts`), which drains stdout and stderr first; use it anywhere else that has to exit explicitly after printing. `inbox` sets `process.exitCode` and returns instead, and silent commands such as `capture-turn` pay only one empty write.
 
 ## Docs
 

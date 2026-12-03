@@ -1,14 +1,15 @@
 import { spawn } from 'child_process';
 import http from 'http';
 import { AddressInfo } from 'net';
+import { pathToFileURL } from 'url';
 import { existsSync, promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
 /**
  * Large output through a pipe, as the built binary. `process.exit` used to drop whatever a pipe had
- * not taken yet, so a `--json` reply over the 64 KB pipe buffer reached a reader cut off. Needs
- * `pnpm build` first (the verify gate does that); skipped otherwise.
+ * not taken yet, so a `--json` reply over the 64 KB pipe buffer reached a reader cut off. Runs `dist/`,
+ * which `pnpm install` builds (the `prepare` script) and `pnpm run build` rebuilds; skipped when it is missing.
  */
 const DIST = path.join(__dirname, '..', 'dist');
 const BIN = path.join(DIST, 'bin.js');
@@ -100,11 +101,12 @@ maybe('output larger than the pipe buffer, as the built binary', () => {
   });
 
   describe('exitAfterFlush', () => {
-    const exitWith = (code: number): string[] => [
+    // Writes 300 KB to each stream and exits the way bin.ts does (no error listeners of its own unless asked).
+    const exitWith = (code: number, quiet = false): string[] => [
+      '--input-type=module',
       '-e',
-      `const { exitAfterFlush } = require(${JSON.stringify(path.join(DIST, 'exit.js'))});
-       process.stdout.on('error', () => undefined);
-       process.stderr.on('error', () => undefined);
+      `import { exitAfterFlush } from ${JSON.stringify(pathToFileURL(path.join(DIST, 'exit.js')).href)};
+       if (${quiet}) { process.stdout.on('error', () => undefined); process.stderr.on('error', () => undefined); }
        process.stdout.write('o'.repeat(300000));
        process.stderr.write('e'.repeat(300000));
        exitAfterFlush(${code});`,
@@ -115,11 +117,15 @@ maybe('output larger than the pipe buffer, as the built binary', () => {
       expect({ code, stdout: stdout.length, stderr: stderr.length }).toEqual({ code: expected, stdout: 300_000, stderr: 300_000 });
     });
 
-    it('exits when the reader is already gone', async () => {
-      const child = spawn(process.execPath, exitWith(2), { env: env(), stdio: ['ignore', 'pipe', 'ignore'] });
-      child.stdout.destroy();
+    it.each(['stdout', 'stderr'] as const)('exits without an unhandled error when the %s reader is already gone', async (gone) => {
+      const child = spawn(process.execPath, exitWith(2), { env: env(), stdio: ['ignore', 'pipe', 'pipe'] });
+      const alive = gone === 'stdout' ? child.stderr : child.stdout;
+      let seen = '';
+      alive.setEncoding('utf8').on('data', (c) => (seen += c.slice(0, 2000)));
+      child[gone].destroy();
       const code = await new Promise((resolve) => child.on('close', resolve));
       expect(code).toBe(2);
+      expect(seen).not.toContain('EPIPE');
     });
   });
 });
