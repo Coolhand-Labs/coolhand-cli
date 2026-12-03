@@ -312,7 +312,7 @@ describe('mcpCall', () => {
 
     test('joins several text blocks and skips blocks without text', async () => {
       mockFetch.mockResolvedValue(
-        okResponse({ content: [{ type: 'text', text: 'first' }, { type: 'image' }, { type: 'text', text: 'second' }], isError: true })
+        okResponse({ content: [{ type: 'text', text: 'first' }, { type: 'image', text: 'not text' }, { type: 'text', text: 'second' }], isError: true })
       );
       await expect(mcpCall('tool', {})).rejects.toMatchObject({ code: 'MCP_ERROR', message: 'first\nsecond' });
     });
@@ -323,6 +323,11 @@ describe('mcpCall', () => {
         code: 'MCP_ERROR',
         message: expect.stringContaining('failed'),
       });
+    });
+
+    test('masks the private key if the server text echoes it', async () => {
+      mockFetch.mockResolvedValue(okResponse({ content: [{ type: 'text', text: 'bad key priv_key_abc rejected' }], isError: true }));
+      await expect(mcpCall('tool', {})).rejects.toMatchObject({ message: 'bad key [redacted] rejected' });
     });
 
     test('also applies to explicit credentials', async () => {

@@ -103,7 +103,8 @@ async function callTool(privateKey: string, baseUrl: string, toolName: string, a
   }
   const failure = toolFailureMessage(result);
   if (failure !== undefined) {
-    throw new CliError('MCP_ERROR', failure);
+    // Same masking coolhand-node applies to its own error messages.
+    throw new CliError('MCP_ERROR', privateKey ? failure.split(privateKey).join('[redacted]') : failure);
   }
   return result;
 }
@@ -120,7 +121,8 @@ function toolFailureMessage(result: unknown): string | undefined {
   const content = (result as { content?: unknown }).content;
   const text = Array.isArray(content)
     ? content
-        .map((block) => (block as { text?: unknown } | null)?.text)
+        .map((block) => block as { type?: unknown; text?: unknown } | null)
+        .map((block) => (block?.type === 'text' ? block.text : undefined))
         .filter((t): t is string => typeof t === 'string' && t.length > 0)
         .join('\n')
     : '';
