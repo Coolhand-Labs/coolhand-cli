@@ -28,6 +28,7 @@ export async function startCallbackServer(opts: StartCallbackServerOptions): Pro
   });
 
   let consumed = false;
+  let port = 0;
   let timer: NodeJS.Timeout | undefined;
 
   const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -41,6 +42,14 @@ export async function startCallbackServer(opts: StartCallbackServerOptions): Pro
   }
 
   function handleRequest(req: IncomingMessage, res: ServerResponse): void {
+    // The browser is sent to `http://127.0.0.1:<port>/callback`, so a legitimate request always
+    // carries that exact Host. Anything else (e.g. a DNS-rebinding page) is refused.
+    if (req.headers.host !== `${LOOPBACK}:${port}`) {
+      res.statusCode = 400;
+      res.end();
+      return;
+    }
+
     let url: URL;
     try {
       url = new URL(req.url ?? '/', `http://${LOOPBACK}`);
@@ -78,12 +87,11 @@ export async function startCallbackServer(opts: StartCallbackServerOptions): Pro
     const privateToken = url.searchParams.get('private_token') ?? undefined;
 
     if (!state || !safeEqual(state, opts.expectedState)) {
-      consumed = true;
+      // Answer a stray or forged request, but keep waiting for the real redirect: a request
+      // that cannot prove it holds the state must not be able to end the login in progress.
       res.statusCode = 400;
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.end(errorHtml('State parameter mismatch. This may be a forged or stale request.'));
-      rejectResult(new CliError('STATE_MISMATCH', 'Callback state did not match the expected value.'));
-      closeServerSoon();
       return;
     }
 
@@ -126,7 +134,7 @@ export async function startCallbackServer(opts: StartCallbackServerOptions): Pro
     server.close();
     throw new CliError('INVALID_REDIRECT_URI', 'Could not determine local callback port.');
   }
-  const port = address.port;
+  port = address.port;
 
   timer = setTimeout(() => {
     if (!consumed) {

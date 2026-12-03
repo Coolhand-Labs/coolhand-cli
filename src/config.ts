@@ -158,11 +158,12 @@ export function selectStoredClient(cfg: ConfigFile, clientId?: string): ClientEn
 
 export async function upsertClient(entry: ClientEntry, makeDefault = true): Promise<ConfigFile> {
   const cfg = await loadConfig();
-  // Merge onto any existing entry for this client_id so a partial entry (e.g. a
-  // public-only re-login) doesn't silently drop fields it didn't provide, such as a
-  // previously-stored private_key.
+  // Merge onto an existing entry for this client_id so a partial entry (e.g. a public-only
+  // re-login) doesn't silently drop fields it didn't provide, such as a previously-stored
+  // private_key. Only merge when the base_url matches: a key issued by one host must never end
+  // up paired with another, so a different host replaces the entry outright.
   const existing = findClient(cfg, entry.client_id);
-  cfg.clients[entry.client_id] = existing ? { ...existing, ...entry } : entry;
+  cfg.clients[entry.client_id] = existing && existing.base_url === entry.base_url ? { ...existing, ...entry } : entry;
   if (makeDefault || !cfg.default_client_id) {
     cfg.default_client_id = entry.client_id;
   }

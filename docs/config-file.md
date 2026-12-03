@@ -53,6 +53,10 @@ On Windows, POSIX permission bits are not enforced. The file is still confined t
 | `base_url`      | `string`            | The Coolhand server origin this token was issued from.                       |
 | `saved_at`      | `string`            | ISO-8601 timestamp of the login that produced this entry.                    |
 
+## Re-login and stored keys
+
+Logging in again with a `client_id` that is already stored updates that entry in place, keeping any key the new login did not return (for example a private key, after a later public-only login). This merge only happens when the new login's `base_url` matches the stored one. If the `base_url` differs, the entry is replaced outright and the keys issued by the old host are dropped, so a key is never paired with a host that did not issue it.
+
 ## Multi-client
 
 Running `coolhand login` against a different client adds a second entry to `clients` and marks it as the new default. Use `coolhand clients use <id>` to switch back without re-authenticating, or `coolhand status --client-id <id>` to query a specific entry.

@@ -55,14 +55,44 @@ describe('startCallbackServer', () => {
     await expect(handle.result).rejects.toBeInstanceOf(CliError);
   });
 
-  test('state mismatch returns 400 and rejects', async () => {
+  test('state mismatch returns 400 and keeps waiting for the real callback', async () => {
     const handle = await startCallbackServer({ expectedState: 'expected', timeoutMs: 5000 });
-    const res = await get(
-      handle.port,
-      '/callback?token=t&state=wrong&client_name=N&client_id=I'
-    );
-    expect(res.status).toBe(400);
-    await expect(handle.result).rejects.toMatchObject({ code: 'STATE_MISMATCH' });
+    const bad = await get(handle.port, '/callback?token=t&state=wrong&client_name=N&client_id=I');
+    expect(bad.status).toBe(400);
+    const missing = await get(handle.port, '/callback?token=t&client_name=N&client_id=I');
+    expect(missing.status).toBe(400);
+    // Neither stray request ended the login: the genuine redirect still completes it.
+    const ok = await get(handle.port, '/callback?token=real&state=expected&client_name=N&client_id=I');
+    expect(ok.status).toBe(200);
+    await expect(handle.result).resolves.toMatchObject({ token: 'real', clientId: 'I' });
+    await handle.close().catch(() => undefined);
+  });
+
+  test('a request with an unexpected Host header gets 400 and does not end the login', async () => {
+    const handle = await startCallbackServer({ expectedState: 's', timeoutMs: 5000 });
+    const rawStatus = (host: string): Promise<number> =>
+      new Promise<number>((resolve, reject) => {
+        const socket = net.connect(handle.port, '127.0.0.1', () =>
+          socket.write(
+            `GET /callback?token=t&state=s&client_name=N&client_id=I HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`
+          )
+        );
+        let buf = '';
+        socket.on('data', (d) => {
+          buf += d.toString();
+          const m = buf.match(/^HTTP\/1\.1 (\d+)/);
+          if (m) {
+            socket.destroy();
+            resolve(Number(m[1]));
+          }
+        });
+        socket.on('error', reject);
+      });
+    expect(await rawStatus('evil.example')).toBe(400);
+    expect(await rawStatus(`localhost:${handle.port}`)).toBe(400);
+    const ok = await get(handle.port, '/callback?token=t&state=s&client_name=N&client_id=I');
+    expect(ok.status).toBe(200);
+    await expect(handle.result).resolves.toMatchObject({ token: 't' });
     await handle.close().catch(() => undefined);
   });
 
@@ -131,7 +161,7 @@ describe('startCallbackServer', () => {
   test('a malformed request target gets 400 and does not kill the server', async () => {
     const handle = await startCallbackServer({ expectedState: 's', timeoutMs: 5000 });
     const status = await new Promise<number>((resolve, reject) => {
-      const socket = net.connect(handle.port, '127.0.0.1', () => socket.write('GET //[ HTTP/1.1\r\nHost: x\r\n\r\n'));
+      const socket = net.connect(handle.port, '127.0.0.1', () => socket.write(`GET //[ HTTP/1.1\r\nHost: 127.0.0.1:${handle.port}\r\n\r\n`));
       let buf = '';
       socket.on('data', (d) => {
         buf += d.toString();
