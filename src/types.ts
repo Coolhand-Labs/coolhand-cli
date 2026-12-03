@@ -1,3 +1,4 @@
+import type { ListExperimentsParams, RegisterExperimentParams, UpdateExperimentParams } from 'coolhand-node';
 import type { HookAgent } from './hooks/types.js';
 
 export interface ClientEntry {
@@ -171,6 +172,11 @@ export interface SearchWorkloadsOptions {
   clientId?: string;
 }
 
+export interface GetRealizedSavingsOptions {
+  json?: boolean;
+  clientId?: string;
+}
+
 export interface GetTemplateOptions {
   id: string;
   /** `--no-metrics`: send `includeMetrics: false` (the server includes metrics by default). */
@@ -196,6 +202,42 @@ export interface GetStepTemplateOptions {
   id: number;
   /** `--no-metrics`: send `includeMetrics: false` (the server includes metrics by default). */
   noMetrics?: boolean;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface ListExperimentsOptions {
+  status?: ListExperimentsParams['status'];
+  origin?: ListExperimentsParams['origin'];
+  kind?: ListExperimentsParams['kind'];
+  workloadId?: string;
+  page?: number;
+  perPage?: number;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface GetExperimentOptions {
+  id: string;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface GetExperimentByKeyOptions {
+  key: string;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface RegisterExperimentOptions {
+  experiment: RegisterExperimentParams;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface UpdateExperimentOptions {
+  id: string;
+  changes: UpdateExperimentParams;
   json?: boolean;
   clientId?: string;
 }
@@ -260,6 +302,16 @@ export interface TriageOptimizationsOptions {
   repoAuto?: boolean;
   limit?: number;
   json?: boolean;
+  clientId?: string;
+}
+
+export type InboxHookOutput = 'claude' | 'plain' | 'json';
+
+export interface InboxOptions {
+  /** The repository's git remote, in any form. Without it (or `repoAuto`) the current directory's `origin` is used. */
+  repo?: string;
+  repoAuto?: boolean;
+  hookOutput?: InboxHookOutput;
   clientId?: string;
 }
 

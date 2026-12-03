@@ -238,6 +238,43 @@ escaping. An explicit `--since` overrides `--days-back`.
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
 
+### get-realized-savings
+
+```bash
+coolhand get-realized-savings [--client-id ID] [--json]
+```
+
+Shows what this client has saved by switching templates or models: what the requests served by the
+current templates cost, versus what the same requests would have cost on the deprecated versions they
+replaced (deprecations in the last three months). It is the figure the dashboard shows. Requires a
+**private** key (`coolhand login --scope private`). There are no filters: the client comes from the
+stored key and the comparison window is fixed server-side. The server caches the result for an hour.
+
+Human-readable output prints the total saving and its percentage, the baseline (cost at previous
+versions), then one line per workload with a template deprecated in that period: hashid, name, saving,
+baseline and active request count. Money prints in USD with 4 decimals. A client with nothing to
+compare prints zeros; that is real zero savings, not an error. `--json` returns the SDK result
+(`{ total, cost_at_previous_versions, percent, workloads }`, wire field names) unchanged inside the
+usual `{ ok, result }` envelope.
+
+A `401` means the stored private key was rejected. A `503` means the comparison could not be computed
+right now: the command exits non-zero with a retryable error and never prints zeros, so run it again.
+
+Savings are **not windowed** by `--days-back`, while the workload `metrics` from
+`search-workloads --include-metrics --days-back N` are. A workload's `savings` can therefore exceed its
+windowed total cost; do not read the two as a ratio over the same period. To build a per-workload view,
+join the two `--json` outputs on the workload `id`:
+
+```bash
+coolhand search-workloads --include-metrics --days-back 30 --include-archived --include-system --per-page 100 --json
+coolhand get-realized-savings --json
+```
+
+| Flag | Description |
+|------|-------------|
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output |
+
 ### get-workload
 
 ```bash
@@ -402,6 +439,128 @@ belonging to another client all return "not found".
 | Flag | Description |
 |------|-------------|
 | `--no-metrics` | Omit the `metrics` object (sends `includeMetrics: false`) |
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output |
+
+## Experiments
+
+An experiment is an A/B test Coolhand scores nightly against its `primary_metric`. Its origin says
+where it came from: detected in your traffic, a bake-off, set up by an admin, registered over the API,
+or run by Squishling on live calls. These commands
+list, read, register and end them. All five require a **private** key (`coolhand login --scope
+private`); a public key is rejected. Experiment ids are hashids. The experiment service that reports
+Squishling's exposures has no CLI command: it belongs inside your app (see coolhand-node's
+`coolhand.experiments`).
+
+### list-experiments
+
+```bash
+coolhand list-experiments [--status running|concluded|cancelled] [--origin VALUE] [--kind VALUE]
+                          [--workload-id ID] [--page N] [--per-page N] [--client-id ID] [--json]
+```
+
+Lists the resolved client's experiments, newest first, one row each: id, key, status (plus the
+verdict once there is one) and name. The `--json` result is `{ experiments: [...], pagination: {...} }`.
+An unknown filter value is rejected as `INVALID_ARGS` before any request.
+
+| Flag | Description |
+|------|-------------|
+| `--status VALUE` | `running`, `concluded` or `cancelled` |
+| `--origin VALUE` | `detected`, `bakeoff`, `api`, `admin` or `squishling` |
+| `--kind VALUE` | `model`, `temperature`, `provider`, `mixed`, `prompt`, `custom` or `bakeoff` |
+| `--workload-id ID` | Filter to a single workload, by workload hashid |
+| `--page N` | Page number (default: 1) |
+| `--per-page N` | Results per page (default: 25, max: 100) |
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output |
+
+### get-experiment and get-experiment-by-key
+
+```bash
+coolhand get-experiment <experiment-id> [--client-id ID] [--json]
+coolhand get-experiment-by-key <key> [--client-id ID] [--json]
+```
+
+Fetches one experiment, by the hashid `list-experiments` returns or by the key it was registered
+with. Both print its fields, its arms, its Squishling revisions (one per fingerprint, with its share
+of traffic) and its last evaluation (`result`, as JSON). An arm with no template is scored on the
+logs tagged with it, and the command prints the `declared` value to send on those logs. Quote a key
+that contains `#` or `?`. Put `--` before a key that starts with `-`, or it is read as a flag, and
+put any flags before `--`: `coolhand get-experiment-by-key --json -- -abc`. Everything after `--` is
+read as an argument, so a second argument (such as a flag typed after `--`) is rejected as
+`INVALID_ARGS`, as it is for `get-experiment` and `update-experiment`. A key with an empty, `.` or `..` path part (`a//b`,
+`exp/`, `a/../b`) can't be looked up by key; use its id. A key no experiment can have (blank, over
+255 characters, leading or trailing whitespace, control or invisible characters) is rejected as
+`INVALID_ARGS` without a request. An unknown id or key, and another client's, return "not found"
+(by key, a public key stored in the private-key slot can too).
+
+| Flag | Description |
+|------|-------------|
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output |
+
+### register-experiment
+
+```bash
+coolhand register-experiment --key KEY --name NAME --evaluate-at TS \
+  --arm key=control,role=champion,template_id=TEMPLATE_ID \
+  --arm key=short,role=challenger \
+  [--hypothesis TEXT] [--kind VALUE] [--primary-metric VALUE] [--started-at TS] [--workload-id ID] \
+  [--client-id ID] [--json]
+```
+
+Registers an A/B test and prints it. Give one `--arm` per arm: 2 to 10 of them, no two on the same
+template, and exactly one with `role=champion` (your current behaviour); the server enforces these.
+Each `--arm` is comma-separated `FIELD=VALUE` pairs (values can't contain commas):
+
+| Arm field | Description |
+|-----------|-------------|
+| `key` | The arm's key, unique within the experiment (required) |
+| `role` | `champion` or `challenger` (required) |
+| `name` | Display name |
+| `template_id` | Score this arm on a template's traffic, by template hashid |
+| `template_external_key` | The same, by the template's external key |
+
+An arm with neither template field is scored on the logs you tag with it: the output shows the
+`declared` value to send on each of its logs. Traffic counts from `--started-at` (default: now)
+until `--evaluate-at`, when the test concludes. Arms can't be changed later. A taken key, a bad arm
+set or too many running tests is reported with the server's field errors.
+
+| Flag | Description |
+|------|-------------|
+| `--key KEY` | Your key for the experiment, unique within the client: up to 255 letters, digits and `_.:#/?!-`, not starting with `auto-` (required) |
+| `--name NAME` | Display name (required) |
+| `--evaluate-at TS` | When the test concludes, ISO8601 (required) |
+| `--arm SPEC` | One per arm, see above (required, repeatable) |
+| `--hypothesis TEXT` | What the test is meant to show (max 2000 characters) |
+| `--kind VALUE` | `model`, `temperature`, `provider`, `mixed`, `prompt` or `custom` (default: `custom`) |
+| `--primary-metric VALUE` | `correctness_pass_rate` (default), `feedback`, `failures`, `correctness_score`, `cost` or `latency` |
+| `--started-at TS` | When traffic starts counting, ISO8601 (default: now) |
+| `--workload-id ID` | Workload hashid |
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output |
+
+### update-experiment
+
+```bash
+coolhand update-experiment <experiment-id> [--name NAME] [--hypothesis TEXT] [--primary-metric VALUE]
+                           [--evaluate-at TS] [--status concluded|cancelled] [--client-id ID] [--json]
+```
+
+Changes an experiment and prints it; only the flags given are sent, and at least one is required.
+`--primary-metric` and `--evaluate-at` apply only while the test is running (a new metric re-scores
+it). `--status concluded` ends a running test and scores it one last time over its traffic so far;
+`--status cancelled` stops it. A test that hasn't started yet can only be cancelled (the server
+refuses `concluded` with a `422`). A concluded or cancelled test can't be reopened. Works on detected
+tests too.
+
+| Flag | Description |
+|------|-------------|
+| `--name NAME` | New display name |
+| `--hypothesis TEXT` | New hypothesis (max 2000 characters) |
+| `--primary-metric VALUE` | New primary metric (running tests only) |
+| `--evaluate-at TS` | New conclusion time, ISO8601 (running tests only) |
+| `--status VALUE` | End the test: `concluded` or `cancelled` (a test that hasn't started can only be `cancelled`) |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
 
@@ -1168,21 +1327,46 @@ When an agent is blocked — because a capability does not exist in its environm
 ### capture-turn
 
 ```bash
-coolhand capture-turn --agent claude|copilot [--skill NAME|PATTERN] [--api-key KEY] [--base-url URL] [--skill-version V] [--anonymous] [--no-declare]
+coolhand capture-turn --agent claude|copilot|cursor [--skill NAME|PATTERN] [--api-key KEY] [--base-url URL] [--skill-version V] [--anonymous] [--no-declare]
 ```
 
 Agent hook entrypoint. An AI agent runs it after every turn and pipes the hook's JSON payload to stdin; `capture-turn` sends that turn to Coolhand as one LLM request log: `request_body.messages` is the conversation since the skill was invoked (prompts, thinking, tool calls, tool results and replies, redacted and capped), ending before this turn's reply, and `response_body` is this turn's final reply (see [The conversation so far](./hook-capture.md#the-conversation-so-far)). It authenticates with a **public** API key given on the command line or in `COOLHAND_API_KEY`, so the person using the agent never logs in. It does not read the stored config, ignores `--client-id`, and never prompts.
 
 A hook must not disturb its agent, so `capture-turn` always exits 0 and writes nothing to stdout or stderr. Failures are appended to `~/.coolhand/capture-turns/hook.log`, and turns that could not be delivered are saved to `~/.coolhand/pending/` and replayed after the next successful send. With no key it sends nothing. A mistyped flag is logged there as well rather than printed, unless a person runs the command in a terminal. Each turn is attributed (`metadata.tester`) to `COOLHAND_CAPTURE_USER` if set, otherwise the git email, otherwise an anonymous machine id; see [Who ran it](./hook-capture.md#who-ran-it). Set `COOLHAND_CAPTURE_DISABLED=1` to make the command do nothing at all.
 
-Supported agents are `claude` (Claude Code's `Stop` hook) and `copilot` (VS Code GitHub Copilot's `Stop` hook; reads the turn from the `transcript_path` in the payload, and **needs `--skill`**: a Copilot hook runs for every chat in the workspace, so it sends only when the transcript shows that skill was invoked; `--skill '*'` or `--skill 'acme-*'` makes one hook serve every skill, or every skill whose name starts with `acme-`). See [docs/hook-capture.md](./hook-capture.md) for how to wire it into a skill.
+Supported agents are `claude` (Claude Code's `Stop` hook), `cursor` (**unverified**: built from Cursor's documentation and not yet run in Cursor; it reads Cursor's `beforeSubmitPrompt`, `afterAgentResponse` and `stop` payloads or a Claude-shaped `Stop` payload, and `--skill` must be a plain name, not a pattern) and `copilot` (VS Code GitHub Copilot's `Stop` hook; reads the turn from the `transcript_path` in the payload, and **needs `--skill`**: a Copilot hook runs for every chat in the workspace, so it sends only when the transcript shows that skill was invoked; `--skill '*'` or `--skill 'acme-*'` makes one hook serve every skill, or every skill whose name starts with `acme-`). See [docs/hook-capture.md](./hook-capture.md) for how to wire it into a skill.
 
 | Flag | Description |
 |------|-------------|
-| `--agent claude\|copilot` | Required. Which agent's hook payload to expect |
-| `--skill NAME` | Optional for `claude`, **required for `copilot`** (which sends only chats that invoked this skill, and nothing without it). Skill that enabled the hook. A value ending in `*`, or one that joins alternatives with `\|`, is a pattern, for a hook that runs in every session (a Copilot hook file, or a Claude Code plugin's hook): `'*'` matches any skill and `'acme-*'` any skill whose name starts with `acme-` (always quote the value: the shell would expand an unquoted `*`, and an unquoted `\|` starts a pipeline). Separate alternatives with `\|` to match several: `'qa-*\|skill-for-qas'` matches any skill starting with `qa-` and the skill named `skill-for-qas`; each alternative is a prefix pattern or an exact name. A `*` anywhere but the end of an alternative is not a wildcard: it is compared as part of a literal name, so it matches nothing in practice. The first matching skill invoked in a session is the one recorded, and the session stays on it. For `claude`, a session counts only if the user invoked a matching skill with a slash command (`/skill` or `/plugin:skill`; a skill the model loads itself does not count), and the match is on the skill's folder name, so the skill's `name:` must equal its folder name. Sent as `metadata.skill`, and it declares the skill's workload, selects the skill text sent as `request_body.system`, and (with `--no-declare`) can be kept as a label only |
+| `--agent claude\|copilot\|cursor` | Required. Which agent's hook payload to expect |
+| `--skill NAME` | Optional for `claude`, **required for `copilot`** (which sends only chats that invoked this skill, and nothing without it), and for `cursor` a plain name only (a pattern sends nothing). Skill that enabled the hook. A value ending in `*`, or one that joins alternatives with `\|`, is a pattern, for a hook that runs in every session (a Copilot hook file, or a Claude Code plugin's hook): `'*'` matches any skill and `'acme-*'` any skill whose name starts with `acme-` (always quote the value: the shell would expand an unquoted `*`, and an unquoted `\|` starts a pipeline). Separate alternatives with `\|` to match several: `'qa-*\|skill-for-qas'` matches any skill starting with `qa-` and the skill named `skill-for-qas`; each alternative is a prefix pattern or an exact name. A `*` anywhere but the end of an alternative is not a wildcard: it is compared as part of a literal name, so it matches nothing in practice. The first matching skill invoked in a session is the one recorded, and the session stays on it. For `claude`, a session counts only if the user invoked a matching skill with a slash command (`/skill` or `/plugin:skill`; a skill the model loads itself does not count), and the match is on the skill's folder name, so the skill's `name:` must equal its folder name. Sent as `metadata.skill`, and it declares the skill's workload, selects the skill text sent as `request_body.system`, and (with `--no-declare`) can be kept as a label only |
 | `--api-key KEY` | Public API key only, never a private key. Falls back to `COOLHAND_API_KEY`. Prefer the environment variable where you can: command-line arguments are visible in `ps` |
 | `--base-url URL` | Coolhand base URL (default `https://coolhandlabs.com`) |
 | `--skill-version V` | Optional. The skill's version; sent as `metadata.skill_version` (never in the declaration). Keep it equal to the skill's frontmatter `version:` |
 | `--no-declare` | With `--skill`, don't declare a workload for the skill. By default `--skill NAME` (or the skill a `--skill` pattern matched) declares one workload per skill (`<agent>-skill:NAME`, for example `claude-skill:NAME`) and the log is attached to it; see [the skill's workload, its text and token usage](./hook-capture.md#the-skills-workload-its-text-and-token-usage) |
 | `--anonymous` | Attribute turns to the anonymous machine id instead of the git email, and leave out the working directory. Overrides `COOLHAND_CAPTURE_USER` |
+
+### inbox
+
+```bash
+coolhand inbox [--repo REMOTE | --repo-auto] [--hook-output claude|plain|json] [--client-id ID]
+```
+
+Session-start hook entrypoint: prints one line about the open optimizations that apply to the repository you are in, so a coding agent (or you) is nudged to run the `coolhand-triage` skill (also when optimizations exist but none is matched to a repository yet). Wire it to a Claude Code `SessionStart` hook; see [Optimization inbox at session start](./hook-capture.md#optimization-inbox-at-session-start). It needs a **private** key (`coolhand login --scope private`).
+
+```
+2 Coolhand optimizations apply to this repo (1 high impact, 1 assigned and stale), 3 not yet matched to a repo. Run the coolhand-triage skill.
+```
+
+The count is the proposed optimizations mapped to this repository. The parenthesis appears when some of them are high impact, or assigned for 7 or more days and still unresolved (stale: [review them](#triage-optimizations) before trusting the assignment). `, N not yet matched to a repo` appears when proposed optimizations have no repository yet. When no optimization is mapped to this repository but some are not yet matched to any repo (every optimization, for a client with no repository access), it prints one line instead, `N Coolhand optimizations aren't matched to a repo yet. Run the coolhand-triage skill to review them.` (`1 Coolhand optimization isn't matched to a repo yet. Run the coolhand-triage skill to review it.` for one), so the nudge is not silent forever. It prints nothing at all only when there are none of either. With `--hook-output json` the object carries the four counts and this line as `message`.
+
+It never waits on the network. It prints from a local cache, `~/.coolhand/cache/inbox/<hash>.json`, where the hash is of the normalized remote (`host/owner/name`, so SSH and HTTPS clones share an entry) and of the stored client and server it was fetched with, so switching client never shows another account's counts. When the cache is missing or older than 15 minutes it starts a detached background process that calls `GET /api/v2/optimizations/inbox?repo=<remote>` (5 second timeout) and rewrites the cache, so the first run in a repository prints nothing and the next session start shows the answer. A failed refresh keeps the last answer, which stops being shown after 7 days, and is not retried until the interval has passed again. Only the normalized remote is sent: no code, paths, or credentials embedded in the remote.
+
+It always exits 0 and prints nothing but the line. No key (nothing is then started in the background), offline, a server error, not a git repository, a remote it cannot parse and a mistyped flag all end silently; each is appended to `~/.coolhand/capture-turns/hook.log` (the `capture-turn` log), unless you run the command by hand in a terminal, where a bad flag is reported. It needs the server's `GET /api/v2/optimizations/inbox` endpoint; against an older server the refresh fails quietly and nothing is shown.
+
+| Flag | Description |
+|------|-------------|
+| `--repo REMOTE` | The repository's git remote, SSH or HTTPS |
+| `--repo-auto` | Use `git remote get-url origin` in the current directory. This is the default when no `--repo` is given; it cannot be combined with `--repo` |
+| `--hook-output plain\|claude\|json` | `plain` (default) prints the line. `claude` prints only the `SessionStart` hook JSON, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"<line>"}}`, which Claude Code adds to the session's context. `json` prints the four counts and the line as `message`. Each prints nothing when there is no line |
+| `--client-id ID` | Use a specific stored client. Unlike other commands it never prompts: with several stored clients and no default it stays silent. With no stored client, `COOLHAND_PRIVATE_KEY` is used |

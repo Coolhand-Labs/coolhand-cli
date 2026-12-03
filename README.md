@@ -89,11 +89,17 @@ coolhand close-optimization opt-123 --repo-auto --reason-code not_relevant "We n
 | `coolhand list-workloads` | List workloads with optional search and pagination |
 | `coolhand get-workload` | Fetch a single workload by ID |
 | `coolhand update-workload` | Update a workload's name and/or description |
+| `coolhand get-realized-savings` | Show the savings realized by switching templates or models, per workload |
 | `coolhand search-workloads` | List and search workloads, optionally with cost and performance metrics |
 | `coolhand search-templates` | List and search LLM request templates |
 | `coolhand get-template` | Fetch a single template by ID, with its prompt patterns |
 | `coolhand list-step-templates` | List the skills and recurring steps detected in captured agent sessions |
 | `coolhand get-step-template` | Fetch a single step template by its integer ID, with metrics |
+| `coolhand list-experiments` | List A/B tests (experiments), filtered by status, origin, kind or workload |
+| `coolhand get-experiment` | Fetch one experiment by ID, with its arms and last evaluation |
+| `coolhand get-experiment-by-key` | Fetch one experiment by the key it was registered with |
+| `coolhand register-experiment` | Register an A/B test for Coolhand to score |
+| `coolhand update-experiment` | Change an experiment, or end it as concluded or cancelled |
 | `coolhand search-help-articles` | Search or list Coolhand help center articles (no login needed) |
 | `coolhand get-help-article` | Read one help center article by slug, with its markdown body |
 | `coolhand list-help-categories` | List help center sections and their allowed tags |
@@ -104,6 +110,7 @@ coolhand close-optimization opt-123 --repo-auto --reason-code not_relevant "We n
 | `coolhand claim-optimization` | Assign an optimization to yourself (metadata only; never conflicts); `--repo-auto` teaches Coolhand which repo it belongs to |
 | `coolhand complete-optimization` | Report that you implemented an optimization (`--repo-auto` records its repo) |
 | `coolhand close-optimization` | Dismiss an optimization with a reason code (`--repo-auto` scopes `not_relevant` to this repo) |
+| `coolhand inbox` | Session-start hook: one line on the optimizations that apply to this repository, from a local cache |
 | `coolhand search-feedback` | Search and filter feedback records |
 | `coolhand get-feedback` | Fetch a single feedback record by ID |
 | `coolhand link-feedback` | Link feedback records to an optimization in bulk |

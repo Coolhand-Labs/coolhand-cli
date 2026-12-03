@@ -1,6 +1,5 @@
 import { execFile } from 'child_process';
 import { CliError } from '../errors.js';
-import { mcpCall } from './mcp-call.js';
 
 const GIT_TIMEOUT_MS = 5000;
 
@@ -15,7 +14,8 @@ export interface RepoOptions {
   repoAuto?: boolean;
 }
 
-function gitOriginUrl(): Promise<string> {
+/** The `origin` remote of the repository in the current directory, for `--repo-auto` and `inbox`. */
+export function gitOriginUrl(): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile('git', ['remote', 'get-url', 'origin'], { timeout: GIT_TIMEOUT_MS, windowsHide: true }, (err, stdout) => {
       const url = err ? '' : String(stdout).trim();
@@ -58,6 +58,8 @@ export async function mcpCallWithRepo(
   args: Record<string, unknown>,
   clientId: string | undefined
 ): Promise<unknown> {
+  // Loaded here, not at the top, because `inbox` imports this file and must not pull in coolhand-node (see src/bin.ts).
+  const { mcpCall } = await import('./mcp-call.js');
   try {
     return await mcpCall(tool, args, { clientId });
   } catch (err) {
