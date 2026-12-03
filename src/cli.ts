@@ -1829,7 +1829,7 @@ function enumFlag<T extends string>(parsed: ParsedArgs, name: string, allowed: r
   return value;
 }
 
-/** `--arm key=K,role=R[,name=N][,template_id=ID][,template_external_key=K]`. Values can't contain commas. */
+/** `--arm key=K,role=R[,name=N][,template_id=ID|,template_external_key=K]`. Values can't contain commas. */
 function parseArm(spec: string): RegisterExperimentArm {
   const fields: Partial<Record<(typeof ARM_FIELDS)[number], string>> = {};
   for (const part of spec.split(',')) {
@@ -1848,6 +1848,9 @@ function parseArm(spec: string): RegisterExperimentArm {
   const armRole = ARM_ROLES.find((r) => r === role);
   if (key === undefined || armRole === undefined) {
     throw new CliError('INVALID_ARGS', `--arm "${spec}" needs key=... and role=champion or role=challenger`);
+  }
+  if (rest.template_id !== undefined && rest.template_external_key !== undefined) {
+    throw new CliError('INVALID_ARGS', `--arm "${spec}": give template_id or template_external_key, not both`);
   }
   return { key, role: armRole, ...rest };
 }
@@ -1935,12 +1938,9 @@ function getExperimentOptions(parsed: ParsedArgs): GetExperimentOptions {
 function getExperimentByKeyOptions(parsed: ParsedArgs): GetExperimentByKeyOptions {
   const key = parsed.positional[0];
   if (!key) {
-    throw new CliError(
-      'INVALID_ARGS',
-      'get-experiment-by-key requires a <key> argument (for a key starting with "-", put -- before it and any flags before --: coolhand get-experiment-by-key --json -- -abc)'
-    );
+    throw new CliError('INVALID_ARGS', 'get-experiment-by-key requires a <key> argument');
   }
-  rejectExtraPositionals(parsed, 'get-experiment-by-key', '<key>', 'coolhand get-experiment-by-key --json -- -abc');
+  rejectExtraPositionals(parsed, 'get-experiment-by-key', '<key>', `coolhand get-experiment-by-key --json -- ${key}`);
   const opts: GetExperimentByKeyOptions = { key };
   if (typeof parsed.flags['client-id'] === 'string') {
     opts.clientId = parsed.flags['client-id'];
