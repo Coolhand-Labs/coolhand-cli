@@ -32,6 +32,7 @@ Re-running is safe: it updates what drifted and creates nothing twice. The one t
 | `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable; replaces the default, `coolhand-triage`). |
 | `--dry-run` | Print every planned change and API call. Secret values are redacted. Nothing is written. |
 | `--uninstall` | Remove what install created (see below). |
+| `--adopt` | Take over the one existing routine and secret with the Coolhand names that this command did not create (the secret value is replaced), and mark them as managed. |
 | `--allow-untested-version` | Continue on a Paperclip version outside the tested range. |
 | `--client-id ID` | Which stored Coolhand client's private key to store in Paperclip. |
 | `--json` | Machine-readable output. |
@@ -47,12 +48,23 @@ Creating agents and secrets is board-only in Paperclip; an agent cannot do eithe
 
 | Object | Details |
 |---|---|
-| Secret `coolhand_private_key` | The private key above. Re-running replaces its value from the stored client. |
+| Secret `coolhand_private_key` | The private key above. Re-running replaces its value from the stored client. Its description carries the line `Managed-By: coolhand-cli`; install and uninstall only rotate or delete a secret that has it (see [Objects install did not create](#objects-install-did-not-create)). |
 | Agent "Coolhand" | `process` adapter, no model. Command: the absolute path of this CLI, args `paperclip heartbeat`, working directory your home, 10 minute timeout. Reports to the lead agent. Paperclip's own timer heartbeat is off; the routine drives it. Install waits until Paperclip has verified the command and reports a clear error if it cannot run it; on a re-run it checks the command again and retries an agent left stuck in verification. The agent is found by its `managed_by: coolhand-cli` mark (so a rename in Paperclip does not lose it); an agent named "Coolhand" that install did not create is never touched, and install refuses to create its agent while one exists. |
 | Project | "Coolhand optimizations" (open), unless `--project` names one. |
 | Skills | Imported from `Coolhand-Labs/skills/<name>`. Paperclip records the commit at import time, so the skill does not move with `main`; update it explicitly in Paperclip. An already-imported skill is left alone. Attached to the lead agent, not to the Coolhand agent (it runs no model). |
-| Routine "Coolhand optimization sync" | Assigned to the Coolhand agent, `coalesce_if_active`, `skip_missed`. A daily schedule trigger at 09:00 in your machine's time zone, plus a webhook trigger with `--webhook`. |
+| Routine "Coolhand optimization sync" | Assigned to the Coolhand agent, `coalesce_if_active`, `skip_missed`. A daily schedule trigger at 09:00 in your machine's time zone, plus a webhook trigger with `--webhook`. Its description carries the same `Managed-By: coolhand-cli` line. |
 | `~/.coolhand/paperclip.json` | Company, project, lead agent, agent and routine ids, the secret's key name, the Coolhand server, the daily cap (default 3), the weekly parent-issue cadence, and the CLI and Paperclip versions. No credentials. |
+
+### Objects install did not create
+
+A name is not proof of ownership. Install and uninstall act on the routine and the secret only when they carry the `Managed-By: coolhand-cli` line in their description:
+
+- **Install refuses** (before it writes anything) when a secret with the key `coolhand_private_key`, or a routine titled "Coolhand optimization sync", already exists without that line. Rename or remove it in Paperclip and run install again, or run install with `--adopt` (below). Nothing is rotated, patched or reused without it.
+- **Uninstall leaves them alone** and prints a warning: it never archives, unassigns or deletes a routine, never deletes a trigger, and never deletes a secret that is not marked.
+- **Installs made by an earlier version** have no mark. They are still recognised, by the ids the install itself recorded: the routine whose id is `routine_id` in `~/.coolhand/paperclip.json` (for the same company), and the secret the Coolhand agent's environment is bound to. Install and uninstall adopt those, say so in their output (`adopted: made by an older version without a mark`), and carry on, so upgrading needs no manual step. The recorded id wins over any look-alike that merely carries the mark, because the mark is a line of text that anyone able to create a routine can write. Install then stamps them with the `Managed-By` line (Paperclip accepts a description update on both), so later runs recognise them directly. If `paperclip.json` is gone, an unmarked routine from an older install is refused like any other: run install with `--adopt`, or rename or remove it. Uninstall leaves such a routine (still assigned to the Coolhand agent) for you to archive by hand. An unmarked secret that the Coolhand agent is not bound to (left behind when an older install failed before creating the agent) is refused the same way.
+- **`--adopt`** (install only) takes over the one routine and the one secret that carry the Coolhand names but were not created by this command. The routine's project and assignee are set to this install, the secret's value is **replaced** with the Coolhand private key, and both are stamped with the `Managed-By` line, so the next install needs no flag. It acts only when exactly one candidate of each kind exists; with several it refuses and says so. It cannot be combined with `--uninstall`.
+
+The Coolhand agent was already recognised by its `managed_by: coolhand-cli` metadata, not by its name.
 
 The webhook is fired with `POST <url>` and `Authorization: Bearer <secret>`. Paperclip cannot show the secret again; rotate it in Paperclip if it is lost. Leaving `--webhook` off on a later run does not remove the trigger.
 
@@ -68,7 +80,11 @@ Each run:
 
 ### Which Paperclip issue belongs to which optimization
 
-The description of an implementation issue is the optimization's `agent_instructions`, which ends with the line `Coolhand-Optimization: <id>`. The heartbeat finds the issue for an optimization by searching Paperclip for that line (`?q=`, then checking for the exact line), so closed issues are found too, and so are issues a person wrote by hand. Nothing is stored on either side. If several issues carry the same line (a copied sub-issue, say), the open one is used, else the most recently updated done one. Titles and assignee names from Coolhand are put on a single line in issue text, and marker lines for other optimizations are removed from a brief, so neither can claim another optimization's issue. A done or cancelled issue only counts if it was closed after the optimization's current assignment began (or, for a done issue, it holds the pull request recorded as the work item, in a work product or a comment), so a dismissed and reopened optimization is not dismissed again by its old issue. The `idempotencyKey` (`coolhand-optimization:<id>:<time of the current assignment>`, so a reassignment gets a new one) is only a short-term guard against two runs racing, because Paperclip forgets keys after 7 days. The id is also in the issue title (`Coolhand optimization <id>: <title>`), because Paperclip treats an open issue with the same title and parent as a duplicate for 48 hours.
+The description of an implementation issue is the optimization's `agent_instructions`, which ends with the line `Coolhand-Optimization: <id>`. The heartbeat finds the issue for an optimization by searching Paperclip for that line (`?q=`, then checking for the exact line), so closed issues are found too. Nothing is stored on either side. The line alone is not trusted, because anyone who can write an issue can write it: an issue only counts if it was created by the Coolhand agent (`agent_id` in `~/.coolhand/paperclip.json`, or the agent whose token the run holds, normally the same one), or, when no agent created it (a person did), if it is in the Coolhand project (`project_id`). An issue with the marker that another agent created, or a person's in another project, is ignored: it neither blocks opening the optimization's own issue nor leads to a pull request, a completion or a dismissal in Coolhand. 
+
+The same test applies to the weekly parent and the triage issues the heartbeat reads; if Paperclip answers an attempt to open one of them with someone else's issue (same title, or an idempotency key they used first), the heartbeat opens its own beside it. The search is read page by page while pages are full, so many look-alikes cannot push the real issue out of sight. **Behavior change:** issues that earlier versions would have matched but that were created by another agent no longer match, so an optimization that was tracked in such an issue gets a new issue of its own. Issues made by an agent that install has since replaced (an uninstall that could not delete the old agent, then a new install) stop matching too. 
+
+The Coolhand project is shared with whoever can create issues in it, so use a project only the people you trust can write to (with `--project`, this is your project). If several issues carry the same line (a copied sub-issue, say), the open one is used, else the most recently updated done one. Titles and assignee names from Coolhand are put on a single line in issue text, and marker lines for other optimizations are removed from a brief, so neither can claim another optimization's issue. A done or cancelled issue only counts if it was closed after the optimization's current assignment began (or, for a done issue, it holds the pull request recorded as the work item, in a work product or a comment), so a dismissed and reopened optimization is not dismissed again by its old issue. The `idempotencyKey` (`coolhand-optimization:<id>:<time of the current assignment>`, so a reassignment gets a new one) is only a short-term guard against two runs racing, because Paperclip forgets keys after 7 days. The id is also in the issue title (`Coolhand optimization <id>: <title>`), because Paperclip treats an open issue with the same title and parent as a duplicate for 48 hours.
 
 ### Creating issues
 
@@ -89,6 +105,8 @@ For each optimization that has an issue, so the skill's own reports are never du
 | `cancelled` | `close-optimization --reason-code other` with a note naming the issue |
 | Stale assignment (7+ days), still open or done without a pull request | a comment on that issue asking the lead agent to review it, at most once a week per issue |
 
+Only `https:` pull request links are sent to Coolhand, in their normalised form. A `pull_request` work product whose URL has another scheme (`http:`, `ftp:`, `javascript:`), is not a URL, or has a user name or password in it is skipped; so is an `http:` pull request link (or an `https:` one with credentials) in a comment (other schemes in a comment are not recognised as pull request links at all). The run comment then says "Ignored at least one pull request link that is not an https link" and the run does not fail. The next usable link (another work product, another link in the comment, an older comment) is still used. The host is not restricted, so self-hosted GitHub and GitLab keep working.
+
 Paperclip does not say whether a pull request was merged unless something updated the work product, so "done" is the signal. A failure on one optimization (for example someone resolved it a moment ago) is reported in the run comment and does not stop the others.
 
 ### Limits and concurrency
@@ -108,7 +126,7 @@ The agent runs with `PAPERCLIP_API_KEY` (the run token, valid for the run) and `
 coolhand paperclip install --uninstall [--company ID|NAME] [--dry-run]
 ```
 
-Removes the routine's triggers, archives the routine (Paperclip has no routine delete), terminates and deletes the Coolhand agent, deletes the secret, and removes `paperclip.json` (when it belongs to the install being removed). Issues, the project and imported skills are left alone. If issues still reference the agent, Paperclip refuses to delete it: it stays terminated and inert, and a later install creates a fresh agent.
+Removes the routine's triggers, archives the routine (Paperclip has no routine delete), terminates and deletes the Coolhand agent, deletes the secret, and removes `paperclip.json` (when it belongs to the install being removed). Only the routine and secret that install created are touched (see [Objects install did not create](#objects-install-did-not-create)); a same-named one it did not create is reported and left alone. Issues, the project and imported skills are left alone. If issues still reference the agent, Paperclip refuses to delete it: it stays terminated and inert, and a later install creates a fresh agent.
 
 ## Version support
 

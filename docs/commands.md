@@ -1277,10 +1277,10 @@ capture (`monitor`/`claude`/`analyze-claude-sessions`) 401s on `client_files`.
 ### paperclip install
 
 ```bash
-coolhand paperclip install --lead-agent AGENT [--paperclip-url URL] [--company ID|NAME] [--project ID|NAME] [--daily-cap N] [--webhook] [--skill NAME] [--dry-run] [--uninstall] [--allow-untested-version] [--client-id ID] [--json]
+coolhand paperclip install --lead-agent AGENT [--paperclip-url URL] [--company ID|NAME] [--project ID|NAME] [--daily-cap N] [--webhook] [--skill NAME] [--dry-run] [--uninstall] [--adopt] [--allow-untested-version] [--client-id ID] [--json]
 ```
 
-Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret holding the client's private key, a skill import, and a daily routine. Idempotent: a second run creates nothing twice. A non-`local_trusted` Paperclip needs a board key in `COOLHAND_PAPERCLIP_BOARD_KEY`. Full details, what gets created and known limits: [paperclip.md](./paperclip.md).
+Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret holding the client's private key, a skill import, and a daily routine. Idempotent: a second run creates nothing twice. The routine and secret are marked `Managed-By: coolhand-cli`; install refuses to reuse, and `--uninstall` leaves alone, a same-named routine or secret without the mark (installs made before the mark existed are recognised by their saved ids and adopted). A non-`local_trusted` Paperclip needs a board key in `COOLHAND_PAPERCLIP_BOARD_KEY`. Full details, what gets created and known limits: [paperclip.md](./paperclip.md).
 
 | Flag | Description |
 |---|---|
@@ -1291,8 +1291,9 @@ Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret ho
 | `--daily-cap N` | Most implementation issues the heartbeat opens per day, saved for it. Default 3. |
 | `--webhook` | Also add a webhook trigger; its URL and secret are shown once. |
 | `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable; replaces the default, `coolhand-triage`). |
-| `--uninstall` | Remove the agent, routine and secret. Issues, the project and skills are left alone. |
+| `--uninstall` | Remove the agent, routine and secret this command created. Issues, the project and skills are left alone. |
 | `--dry-run` | Print the planned changes and API calls (secrets redacted) without changing anything. |
+| `--adopt` | Take over the one existing routine and secret with the Coolhand names that this command did not create (the secret value is replaced); both are then marked as managed. Without it, install refuses them. Not allowed with `--uninstall`. |
 | `--allow-untested-version` | Continue on a Paperclip version this CLI was not tested with. |
 | `--client-id ID` | Stored client whose private key is stored in Paperclip. |
 | `--json` | Emit JSON output instead of human-readable text. |
@@ -1303,7 +1304,7 @@ Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret ho
 coolhand paperclip heartbeat [--dry-run] [--allow-untested-version] [--client-id ID] [--json]
 ```
 
-What the Coolhand agent that `paperclip install` creates runs on each routine fire; it is not meant to be run by hand. It reads the saved install settings and the Paperclip run environment (`PAPERCLIP_API_KEY`, `PAPERCLIP_RUN_ID`, `PAPERCLIP_AGENT_ID`, and optionally `PAPERCLIP_API_URL` and `PAPERCLIP_COMPANY_ID`), pulls new optimizations, opens weekly, triage and implementation issues for the lead agent, reconciles issue state back into Coolhand, and always closes its own run issue with a summary. No LLM is involved. It authenticates to Coolhand with `COOLHAND_PRIVATE_KEY` (injected by the install) and prefers it over any stored client. Details and limits: [paperclip.md](./paperclip.md#heartbeat).
+What the Coolhand agent that `paperclip install` creates runs on each routine fire; it is not meant to be run by hand. It reads the saved install settings and the Paperclip run environment (`PAPERCLIP_API_KEY`, `PAPERCLIP_RUN_ID`, `PAPERCLIP_AGENT_ID`, and optionally `PAPERCLIP_API_URL` and `PAPERCLIP_COMPANY_ID`), pulls new optimizations, opens weekly, triage and implementation issues for the lead agent, reconciles issue state back into Coolhand (only issues the Coolhand agent created, or a person created in its project, and only `https` pull request links), and always closes its own run issue with a summary. No LLM is involved. It authenticates to Coolhand with `COOLHAND_PRIVATE_KEY` (injected by the install) and prefers it over any stored client. Details and limits: [paperclip.md](./paperclip.md#heartbeat).
 
 | Flag | Description |
 |---|---|

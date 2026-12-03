@@ -136,7 +136,7 @@ interface CommandMeta {
   notes?: string;
 }
 
-const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version', 'repo-auto']);
+const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version', 'repo-auto', 'adopt']);
 
 /** Flags whose repeated occurrences accumulate into an array instead of overwriting. */
 const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclude-skill', 'source', 'arm']);
@@ -316,6 +316,7 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--webhook', description: 'Also add a webhook trigger; its URL and secret are shown once' },
       { flag: '--skill NAME', description: 'Skill to import from Coolhand-Labs/skills (repeatable; default: coolhand-triage)' },
       { flag: '--uninstall', description: 'Remove the agent, routine and secret; issues are left alone' },
+      { flag: '--adopt', description: 'Take over the one existing routine and secret with the Coolhand names that were not created by this command (the secret value is replaced); they are then marked as managed' },
       { flag: '--dry-run', description: 'Print the planned changes and API calls without changing anything' },
       { flag: '--allow-untested-version', description: 'Continue on a Paperclip version this CLI was not tested with' },
       { flag: '--client-id ID', description: 'Use a specific stored client (its private key is stored in Paperclip)' },
@@ -1098,6 +1099,7 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
   for (const [flag, key] of [
     ['webhook', 'webhook'],
     ['uninstall', 'uninstall'],
+    ['adopt', 'adopt'],
     ['dry-run', 'dryRun'],
     ['allow-untested-version', 'allowUntestedVersion'],
     ['json', 'json'],
@@ -1107,7 +1109,7 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
     }
   }
   if (opts.uninstall) {
-    const installOnly = [['--lead-agent', opts.leadAgent], ['--client-id', opts.clientId], ['--project', opts.project], ['--daily-cap', opts.dailyCap], ['--skill', opts.skills], ['--webhook', opts.webhook]]
+    const installOnly = [['--lead-agent', opts.leadAgent], ['--client-id', opts.clientId], ['--project', opts.project], ['--daily-cap', opts.dailyCap], ['--skill', opts.skills], ['--webhook', opts.webhook], ['--adopt', opts.adopt]]
       .filter(([, value]) => value !== undefined)
       .map(([flag]) => flag);
     if (installOnly.length > 0) {
