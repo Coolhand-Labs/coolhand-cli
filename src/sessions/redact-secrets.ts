@@ -37,7 +37,7 @@ const TOKEN_PATTERNS: readonly RegExp[] = [
   /ya29\.[A-Za-z0-9_-]+/g, // Google OAuth access token
   /pypi-[A-Za-z0-9_-]{20,}/g, // PyPI API token
   /\b([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/:@]*:[^\s/]+@/gi, // credentials embedded in a URL (scheme://user:pass@host, empty user allowed, `@` inside the password)
-  /\b[A-Fa-f0-9]{40,}\b/g, // long hex blobs (generic tokens / hashes)
+  /(?<![A-Fa-f0-9])[A-Fa-f0-9]{40,}(?![A-Fa-f0-9])/g, // long hex blobs (generic tokens / hashes); not \b, which misses `prefix_<hex>`
   // PEM-formatted private key blocks (SSH/RSA/EC/OpenSSH/PGP/encrypted) — no assignment keyword
   // sits next to the base64 body, so ASSIGNMENT_QUOTED/BARE never catch these; a `cat ~/.ssh/id_rsa`
   // in a tool output or a deploy key embedded in a config file would otherwise sail through whole.

@@ -23,8 +23,11 @@ function blockType(block: unknown): unknown {
 
 /** Cursor wraps what the user typed in `<user_query>`; the wrapper is not part of the prompt. */
 function unwrapUserQuery(text: string): string {
-  const match = /<user_query>([\s\S]*?)<\/user_query>/.exec(text);
-  return (match ? match[1] : text).trim();
+  // indexOf, not a lazy regex: many unclosed openers in pasted text made the regex quadratic.
+  const open = '<user_query>';
+  const start = text.indexOf(open);
+  const end = start < 0 ? -1 : text.indexOf('</user_query>', start + open.length);
+  return (end < 0 ? text : text.slice(start + open.length, end)).trim();
 }
 
 function textOf(content: unknown): string {

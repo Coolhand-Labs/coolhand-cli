@@ -67,7 +67,7 @@ async function machineIdentity(): Promise<TesterIdentity> {
  * when launching a bare command name, so a repo could plant its own `git.exe`. An absolute path
  * resolved here avoids that on every platform.
  */
-async function findOnPath(name: string): Promise<string | undefined> {
+export async function findOnPath(name: string): Promise<string | undefined> {
   const suffixes = process.platform === 'win32' ? ['.exe'] : [''];
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     if (!dir || !path.isAbsolute(dir)) {

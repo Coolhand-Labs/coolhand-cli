@@ -56,6 +56,10 @@ export function sanitizeHeaders(
     "openai-api-key",
     "anthropic-api-key",
     "cf-aig-authorization",
+    "x-amz-security-token",
+    "ocp-apim-subscription-key",
+    "x-auth-token",
+    "x-access-token",
   ]);
 
   const sanitized: Record<string, string> = {};

@@ -86,8 +86,20 @@ maybe('inbox, as the built binary run once per session start', () => {
   };
   const cacheFiles = async (): Promise<string[]> => fs.readdir(path.join(config, 'cache', 'inbox')).catch(() => []);
   const hasAnswer = async (): Promise<boolean> => {
-    const [file] = await cacheFiles();
-    return file !== undefined && 'counts' in JSON.parse(await fs.readFile(path.join(config, 'cache', 'inbox', file), 'utf8'));
+    // The refresh writes through a dot-prefixed temporary file and renames it; only the renamed file is the cache entry,
+    // and a listing taken mid-write must not trip over the temporary one.
+    const [file] = (await cacheFiles()).filter((name) => !name.startsWith('.') && !name.endsWith('.tmp'));
+    if (file === undefined) {
+      return false;
+    }
+    try {
+      return 'counts' in JSON.parse(await fs.readFile(path.join(config, 'cache', 'inbox', file), 'utf8'));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        return false;
+      }
+      throw err;
+    }
   };
 
   async function storeClient(): Promise<void> {

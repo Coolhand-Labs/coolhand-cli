@@ -85,19 +85,23 @@ export async function runWrapped(
       let child;
       try {
         const { cmd: spawnCmd, spawnArgs, windowsVerbatimArguments } = resolveWrapSpawn(cmd, args);
+        const childEnv: NodeJS.ProcessEnv = {
+          ...process.env,
+          COOLHAND_API_KEY: entry.api_key,
+          HTTP_PROXY: `http://127.0.0.1:${proxy.port}`,
+          HTTPS_PROXY: `http://127.0.0.1:${proxy.port}`,
+          NO_PROXY: 'localhost,127.0.0.1,::1',
+          SSL_CERT_FILE: certPath,
+          NODE_EXTRA_CA_CERTS: certPath,
+          REQUESTS_CA_BUNDLE: certPath,
+        };
+        // Only the public ingest key belongs in the wrapped agent's environment: a private key there
+        // can end up in the agent's transcript, which this proxy then captures and uploads.
+        delete childEnv.COOLHAND_PRIVATE_KEY;
         child = spawnFn(spawnCmd, spawnArgs, {
           stdio: 'inherit',
           windowsVerbatimArguments,
-          env: {
-            ...process.env,
-            COOLHAND_API_KEY: entry.api_key,
-            HTTP_PROXY: `http://127.0.0.1:${proxy.port}`,
-            HTTPS_PROXY: `http://127.0.0.1:${proxy.port}`,
-            NO_PROXY: 'localhost,127.0.0.1,::1',
-            SSL_CERT_FILE: certPath,
-            NODE_EXTRA_CA_CERTS: certPath,
-            REQUESTS_CA_BUNDLE: certPath,
-          },
+          env: childEnv,
         });
       } catch (spawnErr) {
         if (spawnErr instanceof Error) { logger.info(`Error: ${redact(spawnErr.message)}`); }

@@ -5,6 +5,7 @@ import { logger, redact } from '../logger.js';
 import { loadConfig, resolveClient } from '../config.js';
 import { savePendingRecord } from '../pending-store.js';
 import { selectKey } from '../env-key.js';
+import { cleanText } from '../sessions/blocks.js';
 import { DEFAULT_BASE_URL, type ComplaintBoxOptions } from '../types.js';
 
 // Terminal guidance that breaks the agent out of its retry loop. The missing
@@ -57,11 +58,11 @@ export async function run(opts: ComplaintBoxOptions): Promise<number> {
   // The SDK resolves to null (it does not throw) when the write fails, so a truthy
   // response is the only proof the blocker was actually recorded.
   const feedback: LLMRequestLogFeedback = {
-    explanation: opts.complaint,
+    explanation: cleanText(opts.complaint),
     creator_unique_id: opts.agentName,
     creator_type: 'agent',
     collector: `${PACKAGE_IDENTIFIER}/wildcard`,
-    ...(opts.thinking ? { original_output: opts.thinking } : {}),
+    ...(opts.thinking ? { original_output: cleanText(opts.thinking) } : {}),
     ...(opts.logId !== undefined ? { llm_request_log_id: opts.logId } : {}),
   };
 
