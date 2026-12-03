@@ -21,7 +21,8 @@ function sameServer(a: string, b: string): boolean {
  * service is constructed without a key and the call is anonymous. When a client is selected its key
  * is sent (it lifts the anonymous rate limit), unless `--base-url` points at a different server —
  * a stored key must never be sent to a host the user did not log in to, so in that case the call is
- * anonymous: the key is withheld and `COOLHAND_API_KEY` is not consulted either.
+ * anonymous: the key is withheld and `COOLHAND_API_KEY` is not consulted either. `COOLHAND_API_KEY` is also
+ * never read for a stored client whose own `base_url` is not the default server and that has no key (see src/env-key.ts).
  */
 export async function getHelpCenterClient(
   opts: { clientId?: string; baseUrl?: string } = {}
