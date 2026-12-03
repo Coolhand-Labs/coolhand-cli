@@ -301,4 +301,44 @@ describe('mcpCall', () => {
     const result = await mcpCall('update_workload', {});
     expect(result).toEqual({ workload: { id: 'wl-1', name: 'Renamed' } });
   });
+
+  describe('a result flagged isError: true', () => {
+    const invalidArgs = 'Invalid arguments: value at `/reason_code` is not one of: ["other"]';
+
+    test('throws MCP_ERROR with the server text as the message', async () => {
+      mockFetch.mockResolvedValue(okResponse({ content: [{ type: 'text', text: invalidArgs }], isError: true }));
+      await expect(mcpCall('close_optimization', {})).rejects.toMatchObject({ code: 'MCP_ERROR', message: invalidArgs });
+    });
+
+    test('joins several text blocks and skips blocks without text', async () => {
+      mockFetch.mockResolvedValue(
+        okResponse({ content: [{ type: 'text', text: 'first' }, { type: 'image' }, { type: 'text', text: 'second' }], isError: true })
+      );
+      await expect(mcpCall('tool', {})).rejects.toMatchObject({ code: 'MCP_ERROR', message: 'first\nsecond' });
+    });
+
+    test('still throws a generic message when the result carries no text', async () => {
+      mockFetch.mockResolvedValue(okResponse({ isError: true }));
+      await expect(mcpCall('tool', {})).rejects.toMatchObject({
+        code: 'MCP_ERROR',
+        message: expect.stringContaining('failed'),
+      });
+    });
+
+    test('also applies to explicit credentials', async () => {
+      mockFetch.mockResolvedValue(okResponse({ content: [{ type: 'text', text: 'nope' }], isError: true }));
+      await expect(
+        mcpCall('tool', {}, { credentials: { privateKey: 'k', baseUrl: 'http://127.0.0.1:9' } })
+      ).rejects.toMatchObject({ code: 'MCP_ERROR', message: 'nope' });
+    });
+
+    test('isError: false and an envelope without the flag are returned unchanged', async () => {
+      const flaggedOff = { content: [{ type: 'text', text: 'fine' }], isError: false };
+      mockFetch.mockResolvedValue(okResponse(flaggedOff));
+      await expect(mcpCall('tool', {})).resolves.toEqual(flaggedOff);
+      const plain = { content: [{ type: 'text', text: 'fine' }] };
+      mockFetch.mockResolvedValue(okResponse(plain));
+      await expect(mcpCall('tool', {})).resolves.toEqual(plain);
+    });
+  });
 });
