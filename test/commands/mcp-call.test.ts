@@ -88,6 +88,16 @@ describe('mcpCall', () => {
     expect((init.headers as Record<string, string>)['X-API-Key']).toBe('env_priv_key');
   });
 
+  test('explicit credentials win over a stored client and an env key, and skip the config lookup', async () => {
+    process.env.COOLHAND_PRIVATE_KEY = 'env_priv_key';
+    await mcpCall('tool', {}, { credentials: { privateKey: 'given_key', baseUrl: 'http://127.0.0.1:9' } });
+    const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+    expect((init.headers as Record<string, string>)['X-API-Key']).toBe('given_key');
+    expect(url).toBe('http://127.0.0.1:9/mcp');
+    expect(loadConfig).not.toHaveBeenCalled();
+    expect(resolveClient).not.toHaveBeenCalled();
+  });
+
   test('uses specified clientId client private_key', async () => {
     const otherClient = { ...fakeClient, client_id: 'other', private_key: 'other_key' };
     (resolveClient as jest.Mock).mockResolvedValue(otherClient);

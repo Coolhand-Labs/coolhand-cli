@@ -18,12 +18,14 @@ export interface FakePaperclipOptions {
   /** DELETE /api/agents/:id answers 500, as when issues still reference the agent. */
   agentDeleteFails?: boolean;
   companyName?: string;
+  /** Cross-issue writes (comments, patches on an issue other than the run's own) allowed per run before a 429. Default 20. */
+  writeCap?: number;
 }
 
 export interface FakePaperclip {
   url: string;
   /** Flip while a test runs, e.g. `behavior.failVerify = false` after the user fixed the command. */
-  behavior: { failVerify: boolean; badCommand?: string };
+  behavior: { failVerify: boolean; badCommand?: string; /** Any GET whose URL contains this answers 500. */ failGetUrl?: string };
   companyId: string;
   leadId: string;
   state: {
@@ -34,11 +36,31 @@ export interface FakePaperclip {
     skills: Obj[];
     skillImports: number;
     skillSyncs: Obj[];
+    issues: Obj[];
+    comments: Obj[];
+    workProducts: Obj[];
+    /** run id -> the issue the run was fired for (null for an on-demand run) */
+    runs: Record<string, { issueId: string | null }>;
   };
+  /** Shifts the fake's clock (issue and comment timestamps, the 48h title guard) relative to the real one. */
+  clock: { offsetMs: number };
+  /** The bearer token a heartbeat run for this agent presents; the fake reads the acting agent from it. */
+  agentToken(agentId: string): string;
+  /** Registers a run (and its run issue, unless `withIssue` is false) and returns their ids. */
+  startRun(agentId: string, options?: { withIssue?: boolean }): { runId: string; issueId: string | null };
+  addIssue(fields: Obj): Obj;
+  addComment(issueId: string, body: string, author?: { agentId?: string; userId?: string }): Obj;
+  addWorkProduct(issueId: string, product: { url: string; status?: string; type?: string }): Obj;
+  setIssueStatus(issueId: string, status: string): void;
   /** Every request received: method, path, JSON body and Authorization header. */
   calls: Array<{ method: string; path: string; body: any; authorization?: string }>;
   writes(): Array<{ method: string; path: string; body: any }>;
   close(): Promise<void>;
+}
+
+interface Caller {
+  agentId?: string;
+  runId?: string;
 }
 
 async function readJson(req: IncomingMessage): Promise<any> {
@@ -64,6 +86,29 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
     skills: [],
     skillImports: 0,
     skillSyncs: [],
+    issues: [],
+    comments: [],
+    workProducts: [],
+    runs: {},
+  };
+  let seq = 0;
+  const writeCap = options.writeCap ?? 20;
+  const crossIssueWrites = new Map<string, number>();
+  const clock = { offsetMs: 0 };
+  const nowMs = (): number => Date.now() + clock.offsetMs;
+  const stamp = (): string => new Date(nowMs() + seq++).toISOString();
+  const touch = (issue: Obj): void => {
+    issue.updatedAt = stamp();
+    issue.updatedSeq = seq++;
+  };
+  const addComment: FakePaperclip['addComment'] = (issueId, body, author = {}) => {
+    const comment = { id: randomUUID(), issueId, body, authorAgentId: author.agentId ?? null, authorUserId: author.userId ?? null, createdAt: stamp() };
+    state.comments.push(comment);
+    const issue = state.issues.find((i) => i.id === issueId);
+    if (issue) {
+      touch(issue);
+    }
+    return comment;
   };
   const calls: FakePaperclip['calls'] = [];
   const behavior: FakePaperclip['behavior'] = { failVerify: options.failVerify === true };
@@ -91,8 +136,111 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
   const secretView = ({ value: _value, ...rest }: Obj): Obj => rest;
   const routineView = (r: Obj): Obj => ({ ...r, triggers: r.triggers.map((t: Obj) => ({ ...t })) });
 
-  async function handle(method: string, path: string, body: any): Promise<[number, unknown]> {
+  // Issues, comments, work products and runs: the slice of Paperclip `paperclip heartbeat` uses.
+  function handleIssues(method: string, path: string, query: URLSearchParams, body: any, caller: Caller): [number, unknown] | undefined {
     let m: RegExpExecArray | null;
+    const runIssueId = caller.runId ? state.runs[caller.runId]?.issueId ?? null : null;
+    // Paperclip lets a run write its own issue freely and caps (and requires a run issue for) the rest.
+    const crossIssueGuard = (issueId: string): [number, unknown] | undefined => {
+      if (!caller.runId || issueId === runIssueId) {
+        return undefined;
+      }
+      if (runIssueId === null) {
+        return [403, { error: 'cross_issue_influence_run_context_required' }];
+      }
+      const used = (crossIssueWrites.get(caller.runId) ?? 0) + 1;
+      crossIssueWrites.set(caller.runId, used);
+      return used > writeCap ? [429, { error: 'Cross-issue write limit reached for this run' }] : undefined;
+    };
+
+    if (method === 'GET' && (m = /^\/api\/heartbeat-runs\/([^/]+)$/.exec(path))) {
+      const run = state.runs[m[1]];
+      return run ? [200, { id: m[1], issueId: run.issueId }] : [404, { error: 'Run not found' }];
+    }
+    if ((m = /^\/api\/companies\/[^/]+\/issues$/.exec(path))) {
+      if (method === 'GET') {
+        const q = query.get('q')?.toLowerCase();
+        const statuses = query.get('status')?.split(',');
+        let list = state.issues.filter((i) => {
+          const text = [i.title, i.description, ...state.comments.filter((c) => c.issueId === i.id).map((c) => c.body)].join('\n').toLowerCase();
+          return (!q || text.includes(q)) && (!query.has('parentId') || i.parentId === query.get('parentId')) && (!statuses || statuses.includes(i.status));
+        });
+        list = [...list].sort((a, b) => b.updatedSeq - a.updatedSeq);
+        const offset = Number(query.get('offset') ?? 0);
+        return [200, list.slice(offset, offset + Number(query.get('limit') ?? 1000))];
+      }
+      if (method === 'POST') {
+        const assignee = state.agents.find((a) => a.id === body.assigneeAgentId);
+        if (assignee?.status === 'paused') {
+          return [409, { error: 'Cannot assign work to a paused agent' }];
+        }
+        const replay = body.idempotencyKey ? state.issues.find((i) => i.idempotencyKey === body.idempotencyKey) : undefined;
+        if (replay) {
+          return [200, { ...replay, deduplicated: true, deduplicationReason: 'idempotency_key' }];
+        }
+        // With a run issue and no parentId at all, Paperclip parents the new issue to the run issue; an explicit null does not.
+        const parentId = 'parentId' in body ? body.parentId : runIssueId;
+        const normalized = String(body.title).trim().toLowerCase();
+        const sameTitle = body.allowDuplicate ? undefined : state.issues.find((i) => i.parentId === parentId && i.title.trim().toLowerCase() === normalized && !['done', 'cancelled'].includes(i.status) && nowMs() - Date.parse(i.createdAt) < 48 * 3600 * 1000);
+        if (sameTitle) {
+          return [200, { ...sameTitle, deduplicated: true, deduplicationReason: 'recent_open_title' }];
+        }
+        const issue: Obj = {
+          id: randomUUID(),
+          identifier: `ACM-${state.issues.length + 1}`,
+          status: 'todo',
+          createdByAgentId: caller.agentId ?? null,
+          description: null,
+          ...body,
+          parentId,
+          createdAt: stamp(),
+        };
+        delete issue.allowDuplicate;
+        touch(issue);
+        state.issues.push(issue);
+        return [201, issue];
+      }
+    }
+    if ((m = /^\/api\/issues\/([^/]+)(?:\/(comments|work-products))?$/.exec(path))) {
+      const issue = state.issues.find((i) => i.id === m![1]);
+      if (!issue) {
+        return [404, { error: 'Issue not found' }];
+      }
+      if (m[2] === 'work-products' && method === 'GET') {
+        return [200, state.workProducts.filter((w) => w.issueId === issue.id)];
+      }
+      if (m[2] === 'comments' && method === 'GET') {
+        return [200, state.comments.filter((c) => c.issueId === issue.id).reverse()];
+      }
+      if (method === 'GET' && !m[2]) {
+        return [200, issue];
+      }
+      const blocked = crossIssueGuard(issue.id);
+      if (blocked) {
+        return blocked;
+      }
+      if (m[2] === 'comments' && method === 'POST') {
+        return [201, addComment(issue.id, body.body, { agentId: caller.agentId })];
+      }
+      if (!m[2] && method === 'PATCH') {
+        const { comment, ...changes } = body;
+        Object.assign(issue, changes);
+        touch(issue);
+        if (comment) {
+          addComment(issue.id, comment, { agentId: caller.agentId });
+        }
+        return [200, issue];
+      }
+    }
+    return undefined;
+  }
+
+  async function handle(method: string, path: string, body: any, query: URLSearchParams, caller: Caller): Promise<[number, unknown]> {
+    let m: RegExpExecArray | null;
+    const issueResponse = handleIssues(method, path, query, body, caller);
+    if (issueResponse) {
+      return issueResponse;
+    }
     if (method === 'GET' && path === '/api/health') {
       return [200, { status: 'ok', version: options.version ?? '2026.1023.0', deploymentMode: options.deploymentMode ?? 'local_trusted' }];
     }
@@ -229,16 +377,21 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
 
   const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
-      const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const path = url.pathname;
       const body = await readJson(req);
       const authorization = req.headers.authorization;
+      const agentToken = /^Bearer agent-jwt:(.+)$/.exec(authorization ?? '');
+      const caller: Caller = { agentId: agentToken?.[1], runId: req.headers['x-paperclip-run-id'] as string | undefined };
       calls.push({ method: req.method ?? 'GET', path, body, authorization });
       let status: number;
       let payload: unknown;
-      if (options.requireToken && path !== '/api/health' && authorization !== `Bearer ${options.requireToken}`) {
+      if (req.method === 'GET' && behavior.failGetUrl && (req.url ?? '').includes(behavior.failGetUrl)) {
+        [status, payload] = [500, { error: 'Internal server error' }];
+      } else if (options.requireToken && path !== '/api/health' && authorization !== `Bearer ${options.requireToken}`) {
         [status, payload] = [403, { error: 'Board access required' }];
       } else {
-        [status, payload] = await handle(req.method ?? 'GET', path, body);
+        [status, payload] = await handle(req.method ?? 'GET', path, body, url.searchParams, caller);
       }
       res.statusCode = status;
       res.setHeader('Content-Type', 'application/json');
@@ -254,6 +407,45 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
     companyId,
     leadId,
     state,
+    clock,
+    agentToken: (agentId) => `agent-jwt:${agentId}`,
+    startRun: (agentId, runOptions = {}) => {
+      const runId = randomUUID();
+      let issueId: string | null = null;
+      if (runOptions.withIssue !== false) {
+        const issue: Obj = { id: randomUUID(), identifier: `ACM-${state.issues.length + 1}`, title: 'Coolhand optimization sync', description: null, status: 'in_progress', parentId: null, assigneeAgentId: agentId, createdAt: stamp() };
+        touch(issue);
+        state.issues.push(issue);
+        issueId = issue.id;
+      }
+      state.runs[runId] = { issueId };
+      return { runId, issueId };
+    },
+    addIssue: (fields) => {
+      const issue: Obj = { id: randomUUID(), identifier: `ACM-${state.issues.length + 1}`, status: 'todo', description: null, parentId: null, createdAt: stamp(), ...fields };
+      touch(issue);
+      state.issues.push(issue);
+      return issue;
+    },
+    addComment,
+    addWorkProduct: (issueId, product) => {
+      const work = { id: randomUUID(), issueId, type: product.type ?? 'pull_request', provider: 'github', title: 'PR', url: product.url, status: product.status ?? 'active' };
+      state.workProducts.push(work);
+      return work;
+    },
+    setIssueStatus: (issueId, status) => {
+      const issue = state.issues.find((i) => i.id === issueId);
+      if (issue) {
+        issue.status = status;
+        // As on the real server: the closing time is its own field, and later comments move only updatedAt.
+        if (status === 'done') {
+          issue.completedAt = stamp();
+        } else if (status === 'cancelled') {
+          issue.cancelledAt = stamp();
+        }
+        touch(issue);
+      }
+    },
     calls,
     writes: () => calls.filter((c) => c.method !== 'GET' && !c.path.endsWith('/test-environment')),
     close: () => new Promise<void>((resolve) => { server.close(() => resolve()); }),

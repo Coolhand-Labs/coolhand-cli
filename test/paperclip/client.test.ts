@@ -5,6 +5,7 @@ import {
   PAPERCLIP_TESTED_MAX_VERSION,
   PAPERCLIP_TESTED_MIN_VERSION,
   PaperclipClient,
+  PaperclipHttpError,
   parsePaperclipVersion,
   redactBody,
 } from '../../src/paperclip/client.js';
@@ -100,6 +101,14 @@ describe('PaperclipClient', () => {
       await expectCliError(client.get('/api/companies'), 'PAPERCLIP_ERROR', /failed \(403\): Board access required.*COOLHAND_PAPERCLIP_BOARD_KEY/);
       const withWrongToken = new PaperclipClient({ baseUrl: fake.url, token: 'nope' });
       await expectCliError(withWrongToken.get('/api/companies'), 'PAPERCLIP_ERROR', /credential was not accepted/);
+    });
+
+    test('carries the HTTP status on the error, so callers can tell a paused assignee or the write cap', async () => {
+      fake = await startFakePaperclip({ requireToken: 'secret-board-key' });
+      const client = new PaperclipClient({ baseUrl: fake.url });
+      const err = await client.get('/api/companies').catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(PaperclipHttpError);
+      expect(err).toMatchObject({ code: 'PAPERCLIP_ERROR', status: 403 });
     });
 
     test('never puts the token in an error message', async () => {

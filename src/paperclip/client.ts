@@ -11,7 +11,9 @@
  *                                    tested range (below), returns the health document.
  *   client.get / post / patch / delete(path, body?)
  *                                    JSON in, JSON out (undefined for an empty body). A non-2xx answer
- *                                    throws CliError('PAPERCLIP_ERROR') with the status in the message.
+ *                                    throws a PaperclipHttpError (a CliError with code PAPERCLIP_ERROR) with
+ *                                    the status in the message and in `.status`, so a caller can tell a
+ *                                    paused assignee (409) or the per-run write cap (429) from a failure.
  *   client.plannedCalls              Writes recorded instead of sent when `dryRun` is on.
  *
  * Auth: `token` is sent as `Authorization: Bearer`. Redirects are refused. It is a board key for install (a loopback
@@ -60,6 +62,13 @@ export interface PaperclipHealth {
 }
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+
+export class PaperclipHttpError extends CliError {
+  constructor(message: string, public readonly status: number) {
+    super('PAPERCLIP_ERROR', message);
+    this.name = 'PaperclipHttpError';
+  }
+}
 
 /** `[year, mmdd, build]` of a stable `YYYY.MMDD.N` version, or null for anything else (pre-releases too). */
 export function parsePaperclipVersion(version: string): [number, number, number] | null {
@@ -206,7 +215,7 @@ export class PaperclipClient {
 
     const text = await res.text();
     if (!res.ok) {
-      throw new CliError('PAPERCLIP_ERROR', `Paperclip ${method} ${path} failed (${res.status}): ${redact(errorDetail(text))}${authHint(res.status, this.token)}`);
+      throw new PaperclipHttpError(`Paperclip ${method} ${path} failed (${res.status}): ${redact(errorDetail(text))}${authHint(res.status, this.token)}`, res.status);
     }
     if (!text) {
       return undefined as T;

@@ -545,5 +545,15 @@ export interface PaperclipInstallOptions {
   allowUntestedVersion?: boolean;
 }
 
+export interface PaperclipHeartbeatOptions {
+  /** Stored client to fall back to when the agent was not handed COOLHAND_PRIVATE_KEY. */
+  clientId?: string;
+  json?: boolean;
+  /** Plan only: Paperclip and Coolhand writes are listed, not sent, and the run issue is left open. */
+  dryRun?: boolean;
+  /** Continue on a Paperclip version outside the tested range. */
+  allowUntestedVersion?: boolean;
+}
+
 export const DEFAULT_BASE_URL = 'https://coolhandlabs.com';
 export const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;

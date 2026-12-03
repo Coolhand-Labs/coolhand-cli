@@ -1288,6 +1288,21 @@ Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret ho
 | `--client-id ID` | Stored client whose private key is stored in Paperclip. |
 | `--json` | Emit JSON output instead of human-readable text. |
 
+### paperclip heartbeat
+
+```bash
+coolhand paperclip heartbeat [--dry-run] [--allow-untested-version] [--client-id ID] [--json]
+```
+
+What the Coolhand agent that `paperclip install` creates runs on each routine fire; it is not meant to be run by hand. It reads the saved install settings and the Paperclip run environment (`PAPERCLIP_API_KEY`, `PAPERCLIP_RUN_ID`, `PAPERCLIP_AGENT_ID`, and optionally `PAPERCLIP_API_URL` and `PAPERCLIP_COMPANY_ID`), pulls new optimizations, opens weekly, triage and implementation issues for the lead agent, reconciles issue state back into Coolhand, and always closes its own run issue with a summary. No LLM is involved. It authenticates to Coolhand with `COOLHAND_PRIVATE_KEY` (injected by the install) and prefers it over any stored client. Details and limits: [paperclip.md](./paperclip.md#heartbeat).
+
+| Flag | Description |
+|---|---|
+| `--dry-run` | List the Paperclip and Coolhand writes it would make without sending any, and leave the run issue open. Reads are real, so it still needs the run environment. |
+| `--allow-untested-version` | Continue on a Paperclip version this CLI was not tested with. |
+| `--client-id ID` | Stored client to use when `COOLHAND_PRIVATE_KEY` is not set. |
+| `--json` | Emit the summary as JSON instead of one line of text. |
+
 ## Agent Integration
 
 ### wildcard / complaint-box / report-blocker

@@ -14,7 +14,11 @@ jest.mock('../src/commands/monitor.js', () => ({
 jest.mock('../src/commands/paperclip-install.js', () => ({
   run: jest.fn().mockResolvedValue(0),
 }));
+jest.mock('../src/commands/paperclip-heartbeat.js', () => ({
+  run: jest.fn().mockResolvedValue(0),
+}));
 import { run } from '../src/cli.js';
+import { run as runPaperclipHeartbeat } from '../src/commands/paperclip-heartbeat.js';
 import { run as runPaperclipInstall } from '../src/commands/paperclip-install.js';
 
 describe('coolhand paperclip install flags', () => {
@@ -92,5 +96,40 @@ describe('coolhand paperclip install flags', () => {
     expect(await run(['paperclip', 'frobnicate'])).toBe(1);
     expect(await run(['paperclip'])).toBe(1);
     expect(runPaperclipInstall).not.toHaveBeenCalled();
+  });
+});
+
+describe('coolhand paperclip heartbeat flags', () => {
+  beforeEach(() => {
+    (runPaperclipHeartbeat as jest.Mock).mockClear();
+  });
+
+  test('maps its flags to the heartbeat options', async () => {
+    expect(await run(['paperclip', 'heartbeat'])).toBe(0);
+    expect(runPaperclipHeartbeat).toHaveBeenLastCalledWith({});
+    expect(await run(['paperclip', 'heartbeat', '--dry-run', '--json', '--allow-untested-version', '--client-id', 'c1'])).toBe(0);
+    expect(runPaperclipHeartbeat).toHaveBeenLastCalledWith({ dryRun: true, json: true, allowUntestedVersion: true, clientId: 'c1' });
+  });
+
+  test('rejects install-only flags instead of ignoring them', async () => {
+    const errors: string[] = [];
+    const spy = jest.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { errors.push(String(chunk)); return true; });
+    try {
+      expect(await run(['paperclip', 'heartbeat', '--daily-cap', '5'])).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(errors.join('')).toMatch(/does not take --daily-cap/);
+    expect(runPaperclipHeartbeat).not.toHaveBeenCalled();
+  });
+
+  test('takes no positional arguments', async () => {
+    expect(await run(['paperclip', 'heartbeat', 'now'])).toBe(1);
+    expect(runPaperclipHeartbeat).not.toHaveBeenCalled();
+  });
+
+  test('--client-id needs a value', async () => {
+    expect(await run(['paperclip', 'heartbeat', '--client-id'])).toBe(1);
+    expect(runPaperclipHeartbeat).not.toHaveBeenCalled();
   });
 });

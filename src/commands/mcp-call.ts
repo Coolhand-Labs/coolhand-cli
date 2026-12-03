@@ -3,11 +3,23 @@ import { CliError } from '../errors.js';
 import { loadConfig, resolveClient } from '../config.js';
 import { type ClientEntry, DEFAULT_BASE_URL } from '../types.js';
 
+export interface McpCredentials {
+  privateKey: string;
+  baseUrl: string;
+}
+
+/**
+ * `opts.credentials` skips the stored-client lookup: an unattended caller (the Paperclip heartbeat)
+ * that was handed a key by its host uses exactly that key, whatever clients are stored on the machine.
+ */
 export async function mcpCall(
   toolName: string,
   args: Record<string, unknown>,
-  opts: { clientId?: string } = {}
+  opts: { clientId?: string; credentials?: McpCredentials } = {}
 ): Promise<unknown> {
+  if (opts.credentials) {
+    return callTool(opts.credentials.privateKey, opts.credentials.baseUrl, toolName, args);
+  }
   const cfg = await loadConfig();
 
   const hasStoredClients = Object.keys(cfg.clients).length > 0;
@@ -64,6 +76,10 @@ export async function mcpCall(
     privateKey = envPrivateKey as string;
     baseUrl = DEFAULT_BASE_URL;
   }
+  return callTool(privateKey, baseUrl, toolName, args);
+}
+
+async function callTool(privateKey: string, baseUrl: string, toolName: string, args: Record<string, unknown>): Promise<unknown> {
   let mcp: McpService;
   try {
     // McpService's constructor rejects a bad base_url (https required; http only for localhost).

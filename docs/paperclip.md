@@ -2,7 +2,7 @@
 
 `coolhand paperclip install` adds Coolhand to a [Paperclip](https://docs.paperclip.ing) company as a non-LLM agent. A daily routine runs a command on your own machine, so the Paperclip server never has to be reachable from the internet. The command (`coolhand paperclip heartbeat`) turns Coolhand optimizations into issues for the coding agents you already run in Paperclip; your agents do the triage and the implementation.
 
-`heartbeat` is delivered separately (#252); until it ships, the routine the installer creates fails on every run. This page covers `install`. It needs a Coolhand private key (`coolhand login --scope private`) and the [`coolhand-triage` skill](https://github.com/Coolhand-Labs/skills).
+This page covers `install` and [`heartbeat`](#heartbeat). It needs a Coolhand private key (`coolhand login --scope private`) and the [`coolhand-triage` skill](https://github.com/Coolhand-Labs/skills).
 
 ## Install
 
@@ -56,6 +56,52 @@ Creating agents and secrets is board-only in Paperclip; an agent cannot do eithe
 
 The webhook is fired with `POST <url>` and `Authorization: Bearer <secret>`. Paperclip cannot show the secret again; rotate it in Paperclip if it is lost. Leaving `--webhook` off on a later run does not remove the trigger.
 
+## Heartbeat
+
+`coolhand paperclip heartbeat` is the command the routine runs; you do not run it yourself. It is plain sync code with no LLM. Your own coding agents do the judgment (which optimizations to take, how to implement them) using the `coolhand-triage` skill; the heartbeat only moves work between Coolhand and Paperclip. It needs the server API from Coolhand's agent-handoff change (assignment metadata, `triage_optimizations`, `complete_optimization`, reason-coded dismissal), and the `coolhand claim-optimization`, `complete-optimization` and `close-optimization` commands.
+
+Each run:
+
+1. **Version gate and run issue.** It checks the Paperclip version (the same gate as `install`), then finds the issue the routine fired for with `GET /api/heartbeat-runs/{PAPERCLIP_RUN_ID}`. **However the run ends, it closes that issue with a comment** (`done`, with a one-line summary, or the failure message), including when the version check, the saved settings or Coolhand fail, as long as the run still has its token, id and server URL. Paperclip otherwise starts the command again and open run issues pile up. A failure also exits non-zero, which shows on the run. To stay clear of the agent's 10 minute timeout, the heartbeat stops starting new work after about 7.5 minutes, says so in the run comment, and leaves the rest to the next heartbeat. An on-demand run has no issue: the heartbeat then creates issues but posts no comments and updates no issue.
+2. **Pull.** It lists up to 50 proposed optimizations (`triage_optimizations`, highest impact and lowest complexity first). `repo` is not used. When more than 50 are proposed, the rest wait: they are neither reconciled nor opened until earlier ones are resolved.
+3. **Reconcile** (below), then **create work**, then **stale reminders**.
+
+### Which Paperclip issue belongs to which optimization
+
+The description of an implementation issue is the optimization's `agent_instructions`, which ends with the line `Coolhand-Optimization: <id>`. The heartbeat finds the issue for an optimization by searching Paperclip for that line (`?q=`, then checking for the exact line), so closed issues are found too, and so are issues a person wrote by hand. Nothing is stored on either side. If several issues carry the same line (a copied sub-issue, say), the open one is used, else the most recently updated done one. Titles and assignee names from Coolhand are put on a single line in issue text, and marker lines for other optimizations are removed from a brief, so neither can claim another optimization's issue. A done or cancelled issue only counts if it was closed after the optimization's current assignment began (or, for a done issue, it holds the pull request recorded as the work item, in a work product or a comment), so a dismissed and reopened optimization is not dismissed again by its old issue. The `idempotencyKey` (`coolhand-optimization:<id>:<time of the current assignment>`, so a reassignment gets a new one) is only a short-term guard against two runs racing, because Paperclip forgets keys after 7 days. The id is also in the issue title (`Coolhand optimization <id>: <title>`), because Paperclip treats an open issue with the same title and parent as a duplicate for 48 hours.
+
+### Creating issues
+
+All issues go to the lead agent, in the project saved by `install`, and are children of a **weekly parent**, `Coolhand optimizations — week of <Monday>` (your machine's time zone), which is created only when there is something to put in it, so a quiet week costs the lead agent nothing. The parent is created with `parentId: null`: Paperclip otherwise makes an issue created in a routine run a child of the run issue.
+
+- **Triage issue** (`Triage Coolhand optimizations — week of <Monday>`) lists the optimizations that need a decision, with impact, complexity and who they are assigned to, and asks the lead agent, using the `coolhand-triage` skill, to assign (`claim-optimization`), dismiss (`close-optimization --reason-code`) or leave each one. A decision is needed for an optimization that is unassigned, or whose assignment is stale (unresolved for 7 or more days), and that has no issue yet. Each optimization is listed once a week: items that arrive later are added as a comment on the open triage issue, or in a new triage issue when the earlier one is closed. A week later, whatever is still undecided is listed again in the new week's issue.
+- **Implementation issues.** An optimization that is assigned, not stale, has no other work item link and no issue yet gets one issue, which is the brief itself. They are opened highest impact first, then lowest complexity, up to the daily cap saved by `install` (`--daily-cap`, counted over the last 24 hours across weeks). The rest stay assigned and are picked up by a later heartbeat; the run comment says how many are waiting. An assignment that already carries a work item link (someone is working on it elsewhere) is left alone until it goes stale.
+
+### Reconciling
+
+For each optimization that has an issue, so the skill's own reports are never duplicated (anything it already reported is no longer proposed, or already carries the link):
+
+| Paperclip issue | Coolhand |
+|---|---|
+| Open, with a pull request URL (a `pull_request` work product, else the newest comment with a pull request link, whoever wrote it and whatever it is about; the heartbeat's own comments are ignored) that is not already the work item | `claim-optimization --work-item-url <PR>`. The claim is made with the Coolhand key, so it also records that key's holder as the assignee, and refreshes the assignment time, which counts as progress |
+| `done`, with a pull request URL, unless the work product says the pull request was closed unmerged | `complete-optimization --pr-url <PR> --note ...` |
+| `done`, with no pull request | nothing; it becomes a stale reminder in a week |
+| `cancelled` | `close-optimization --reason-code other` with a note naming the issue |
+| Stale assignment (7+ days), still open or done without a pull request | a comment on that issue asking the lead agent to review it, at most once a week per issue |
+
+Paperclip does not say whether a pull request was merged unless something updated the work product, so "done" is the signal. A failure on one optimization (for example someone resolved it a moment ago) is reported in the run comment and does not stop the others.
+
+### Limits and concurrency
+
+- **20 writes per run.** Paperclip allows 20 cross-issue writes per run (comments, updates; closing the run issue is exempt). Creating an issue was not counted in the tested version, but the heartbeat counts every write except closing the run issue, so creations use the budget too. Order: parent, triage, implementation issues, then stale reminders. When the budget is used up (or Paperclip answers 429) it stops, says so in the run comment, and the next heartbeat continues from what exists, since everything above is found by search rather than remembered. A run opens at most 20 issues, fewer when it also creates the weekly parent or the triage issue, so a daily cap above that takes more than one run.
+- **Paused lead agent.** Paperclip refuses to assign work to a paused agent (409). The heartbeat reports it in the run comment (exit code 0) and tries again next time, so resume the agent in Paperclip.
+- **Safe to run twice.** The routine coalesces runs while one is live, and the heartbeat is also idempotent on its own: it finds what exists by search, and creates parent, triage and implementation issues with an `idempotencyKey`, so a concurrent run creates no second issue. Comments are not deduplicated, so two overlapping runs may post the same triage or stale comment twice, and each works out the daily cap on its own, so together they may open more than the cap (different optimizations, never the same one twice).
+- **Dry run.** `--dry-run` lists every write it would make, to Paperclip and to Coolhand, and leaves the run issue open.
+
+### Credentials
+
+The agent runs with `PAPERCLIP_API_KEY` (the run token, valid for the run) and `COOLHAND_PRIVATE_KEY` (the secret `install` bound to it). The heartbeat uses `COOLHAND_PRIVATE_KEY` against the Coolhand server saved by `install` even when a client is stored on the machine; with no such variable it falls back to a stored client (`--client-id`). It sends the run token only to Paperclip and the Coolhand key only to Coolhand, never prints either, and removes both from any error text it prints or posts. The inherited-environment caveat under [Known limits](#known-limits) applies: it cannot tell a bound key from one exported in the shell that started Paperclip.
+
 ## Uninstall
 
 ```bash
@@ -76,4 +122,4 @@ Paperclip has no API versioning, so the only compatibility check is its version 
 - **Skills are statically scanned on import.** Paperclip skips a skill whose files contain patterns such as `bash -c`, `node -e`, `eval` or a `curl` piped to a shell. Install fails with Paperclip's reason instead of continuing without the skill.
 - **Skill attachment depends on the lead agent's adapter.** Paperclip may report that an adapter does not support skill sync; install prints that warning.
 - **Approval.** If the company requires board approval for new agents, approve the Coolhand agent in Paperclip before the routine can run.
-- **Not yet covered:** a board key against an authenticated (non-`local_trusted`) deployment, Paperclip versions after `2026.1023.0`, and the full loop with a real coding agent were not tested.
+- **Not yet covered:** a board key against an authenticated (non-`local_trusted`) deployment, Paperclip versions after `2026.1023.0`, and the full loop with a real coding agent were not tested. The heartbeat was run by Paperclip against a local `2026.1023.0` server with a stand-in Coolhand server (the agent-handoff API is not deployed yet); the 409 for a paused agent and the 429 write limit are covered by unit tests with a fake Paperclip, not by the live server.

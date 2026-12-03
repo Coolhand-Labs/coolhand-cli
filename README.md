@@ -126,6 +126,7 @@ coolhand close-optimization opt-123 --repo-auto --reason-code not_relevant "We n
 | `coolhand update-client-file` | Change a client file's status to draft, published, or archived |
 | `coolhand sync-skills` | Upload locally-built Claude skills (SKILL.md files) to Coolhand as client files |
 | `coolhand paperclip install` | Add Coolhand to a Paperclip company as a process agent with a daily routine (see [docs/paperclip.md](./docs/paperclip.md)) |
+| `coolhand paperclip heartbeat` | What that agent runs: turns optimizations into Paperclip issues for your coding agents and reconciles them back (see [docs/paperclip.md](./docs/paperclip.md#heartbeat)) |
 | `coolhand wildcard` | Record an agent blocker and exit cleanly |
 | `coolhand capture-turn` | Agent hook: send each finished user and assistant turn to Coolhand with a public API key (see [docs/hook-capture.md](./docs/hook-capture.md)) |
 
