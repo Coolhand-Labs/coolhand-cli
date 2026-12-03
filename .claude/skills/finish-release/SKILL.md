@@ -46,8 +46,8 @@ approval. The workflow does **not** create a GitHub release; Phase 4 does.
 4. Check all of these, and stop and tell the user which one failed:
    - `X.Y.Z` is greater than the latest tag (`git describe --tags --abbrev=0
      origin/main`).
-   - `CHANGELOG.md` has a `## [X.Y.Z] - <date>` heading and `package-lock.json`
-     has the same top-level `version`.
+   - `CHANGELOG.md` has a `## [X.Y.Z] - <date>` heading and `package.json`
+     has the same `version`.
    - **No git dependencies** (the check from `RELEASING.md`): run its
      `node -p "...filter(...)"` one-liner against the PR head's `package.json`.
      Anything but `[]` (e.g. a `coolhand-node` pinned to a commit) means stop;

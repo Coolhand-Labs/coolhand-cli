@@ -38,6 +38,7 @@
   "engines": {
     "node": ">=20.0.0"
   },
+  "packageManager": "pnpm@11.29.0",
   "files": [
     "dist/",
     "scripts/postinstall.mjs",
@@ -47,9 +48,9 @@
   "scripts": {
     "postinstall": "node scripts/postinstall.mjs",
     "sync-version": "node scripts/sync-version.mjs",
-    "prepare": "npm run build",
-    "build": "npm run sync-version && tsc && chmod +x dist/bin.js",
-    "prepublishOnly": "npm run build && npm run lint && npm run typecheck && npm test",
+    "prepare": "node scripts/sync-version.mjs && tsc && chmod +x dist/bin.js",
+    "build": "node scripts/sync-version.mjs && tsc && chmod +x dist/bin.js",
+    "prepublishOnly": "pnpm run build && pnpm run lint && pnpm run typecheck && pnpm test",
     "test": "jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
@@ -64,12 +65,6 @@
   "dependencies": {
     "coolhand-node": "git+https://github.com/Coolhand-Labs/coolhand-node.git#259367afb895519a0fdc4f1c3421d2a4f581fb31",
     "mockttp": "^4.2.1"
-  },
-  "overrides": {
-    "js-yaml": "^4.2.0",
-    "get-port": "^5.1.1",
-    "ip-address": "^10.4.0",
-    "basic-ftp": "^6.2.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

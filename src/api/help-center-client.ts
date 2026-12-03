@@ -1,8 +1,8 @@
 import { HttpError, HelpCenterDocsService } from 'coolhand-node';
 import { CliError } from '../errors.js';
-import { findClient, loadConfig } from '../config.js';
+import { loadConfig, selectStoredClient } from '../config.js';
 import { logger, stripAnsiEscapes } from '../logger.js';
-import { ClientEntry, ConfigFile, DEFAULT_BASE_URL } from '../types.js';
+import { DEFAULT_BASE_URL } from '../types.js';
 
 export interface HelpCenterClient {
   service: HelpCenterDocsService;
@@ -13,32 +13,6 @@ export interface HelpCenterClient {
 
 function sameServer(a: string, b: string): boolean {
   return a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
-}
-
-/**
- * Picks the stored client whose key to send, without ever prompting or failing for lack of one:
- * `--client-id` (unknown id is an error, the user named it), then `COOLHAND_CLIENT_ID` and the
- * configured default (a stale value is ignored, the read is public), then the sole stored client.
- * Several clients with no usable default means anonymous rather than the interactive picker that
- * `resolveClient` would open.
- */
-function selectStoredClient(cfg: ConfigFile, clientId?: string): ClientEntry | undefined {
-  if (clientId !== undefined) {
-    const entry = findClient(cfg, clientId);
-    if (!entry) {
-      throw new CliError('CLIENT_NOT_FOUND', `No client "${clientId}" is configured.`);
-    }
-    return entry;
-  }
-  const preferred = [process.env.COOLHAND_CLIENT_ID, cfg.default_client_id];
-  for (const id of preferred) {
-    const entry = id ? findClient(cfg, id) : undefined;
-    if (entry) {
-      return entry;
-    }
-  }
-  const clients = Object.values(cfg.clients);
-  return clients.length === 1 ? clients[0] : undefined;
 }
 
 /**

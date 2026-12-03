@@ -34,7 +34,9 @@ export type ErrorCode =
   | 'UPLOAD_ERROR'
   | 'CLIENT_FILE_ERROR'
   | 'OUTPUT_EXISTS'
-  | 'UPDATE_ERROR';
+  | 'UPDATE_ERROR'
+  | 'PAPERCLIP_ERROR'
+  | 'PAPERCLIP_UNSUPPORTED_VERSION';
 
 export class CliError extends Error {
   public readonly code: ErrorCode;

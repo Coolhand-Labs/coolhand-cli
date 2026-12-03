@@ -40,7 +40,8 @@ shDescribe('documented hook commands', () => {
     for (const command of commands) {
       const result = spawnSync('sh', ['-n', '-c', command], { encoding: 'utf8' });
       expect({ command, status: result.status, stderr: result.stderr }).toEqual({ command, status: 0, stderr: '' });
-      expect(command).toContain('capture-turn');
+      // hook-capture.md also documents the SessionStart inbox hook.
+      expect(command).toMatch(/capture-turn|coolhand inbox /);
     }
   });
 });

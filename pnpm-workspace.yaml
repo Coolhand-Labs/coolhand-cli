@@ -1,0 +1,17 @@
+overrides:
+  js-yaml: ^4.2.0
+  get-port: ^5.1.1
+  ip-address: ^10.4.0
+  basic-ftp: ^6.2.3
+
+# pnpm 11 fails an install that has unreviewed dependency build scripts. None of these needs to run:
+# they all ship prebuilt native binaries (as platform-specific optional dependencies, or in the
+# package itself for tls-impersonate), and their install scripts only act as a fallback when those
+# are missing.
+allowBuilds:
+  '@parcel/watcher': false
+  tls-impersonate: false
+  unrs-resolver: false
+  # TEMPORARY: coolhand-node is pinned to a git commit (experiments, coolhand-node#325) until it is
+  # published to npm; building it from git needs its prepare script. Remove with the git pin.
+  'coolhand-node@https://codeload.github.com/Coolhand-Labs/coolhand-node/tar.gz/259367afb895519a0fdc4f1c3421d2a4f581fb31': true

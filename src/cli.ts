@@ -25,8 +25,11 @@ import { REPO_AUTO_FLAG_HELP, REPO_FLAG_HELP, type RepoOptions } from './command
 import { run as runUpdate } from './commands/update.js';
 import { run as runAutoUpdate, maybeAutoUpdate } from './auto-update/index.js';
 import { run as runUpdateOptimization } from './commands/update-optimization.js';
+import { run as runPaperclipHeartbeat } from './commands/paperclip-heartbeat.js';
+import { run as runPaperclipInstall } from './commands/paperclip-install.js';
 import { run as runWildcard } from './commands/wildcard.js';
 import { run as runCaptureTurn } from './commands/capture-turn.js';
+import { INBOX_REFRESH_AFTER_MS, runInboxCommand, runInboxRefreshCommand } from './commands/inbox.js';
 import { isCaptureDisabled } from './hooks/disabled.js';
 import { logHookEvent } from './hooks/hook-log.js';
 import { HOOK_AGENTS, type HookAgent } from './hooks/types.js';
@@ -80,6 +83,8 @@ import type {
   ClaimOptimizationOptions,
   CompleteOptimizationOptions,
   UpdateOptimizationOptions,
+  PaperclipHeartbeatOptions,
+  PaperclipInstallOptions,
   ComplaintBoxOptions,
   CaptureTurnOptions,
   AnalyzeClaudeSessionsOptions,
@@ -131,7 +136,7 @@ interface CommandMeta {
   notes?: string;
 }
 
-const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'repo-auto']);
+const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version', 'repo-auto']);
 
 /** Flags whose repeated occurrences accumulate into an array instead of overwriting. */
 const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclude-skill', 'source', 'arm']);
@@ -297,6 +302,27 @@ const COMMANDS: CommandMeta[] = [
     ],
   },
   {
+    name: 'paperclip',
+    oneLiner: 'Connect Coolhand to a Paperclip company (paperclip install, paperclip heartbeat)',
+    usage: 'coolhand paperclip install --lead-agent AGENT [options]\n  coolhand paperclip install --uninstall [--company ID|NAME] [options]\n  coolhand paperclip heartbeat [--dry-run] [options]',
+    options: [
+      { flag: 'install', description: 'Create or update the Coolhand agent, secret, skills and daily routine (safe to re-run)' },
+      { flag: 'heartbeat', description: 'What the Coolhand agent runs on each routine fire: sync optimizations into Paperclip issues and reconcile them back. Runs inside a Paperclip agent run; --dry-run, --allow-untested-version, --client-id and --json apply' },
+      { flag: '--lead-agent AGENT', description: 'Agent (id or name) that implements optimizations; it gets the imported skills (required to install)' },
+      { flag: '--paperclip-url URL', description: 'Paperclip server (default: http://127.0.0.1:3100). A board key goes in COOLHAND_PAPERCLIP_BOARD_KEY unless the server is local_trusted' },
+      { flag: '--company ID|NAME', description: 'Paperclip company (optional when there is only one)' },
+      { flag: '--project ID|NAME', description: 'Project for the routine and its issues (default: create "Coolhand optimizations")' },
+      { flag: '--daily-cap N', description: 'Most implementation issues the heartbeat opens per day, saved for it (default: 3)' },
+      { flag: '--webhook', description: 'Also add a webhook trigger; its URL and secret are shown once' },
+      { flag: '--skill NAME', description: 'Skill to import from Coolhand-Labs/skills (repeatable; default: coolhand-triage)' },
+      { flag: '--uninstall', description: 'Remove the agent, routine and secret; issues are left alone' },
+      { flag: '--dry-run', description: 'Print the planned changes and API calls without changing anything' },
+      { flag: '--allow-untested-version', description: 'Continue on a Paperclip version this CLI was not tested with' },
+      { flag: '--client-id ID', description: 'Use a specific stored client (its private key is stored in Paperclip)' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
     name: 'wildcard',
     aliases: ['complaint-box', 'report-blocker'],
     oneLiner: 'Agent complaint box: report a missing capability or a task that would take too long, and stop',
@@ -326,6 +352,18 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--no-declare', description: "Don't declare a workload for the skill (by default the skill, or the one a --skill pattern matched, gets one workload)" },
       { flag: '--anonymous', description: 'Anonymous machine id instead of the git email or COOLHAND_CAPTURE_USER; also omits the working directory' },
     ],
+  },
+  {
+    name: 'inbox',
+    oneLiner: 'Session-start hook: one line on the optimizations that apply to this repository, read from a local cache',
+    usage: 'coolhand inbox [--repo REMOTE | --repo-auto] [--hook-output claude|plain|json] [options]',
+    options: [
+      { flag: '--repo REMOTE', description: 'The repository git remote (SSH or HTTPS). Only the normalized host/owner/name is cached and sent' },
+      { flag: '--repo-auto', description: "Use the current directory's 'git remote get-url origin' (the default)" },
+      { flag: '--hook-output claude|plain|json', description: "claude: the SessionStart hook JSON that adds the line as context; plain: the line (default); json: the counts and the line" },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+    ],
+    notes: `Never waits on the network: it prints from the cache and refreshes it in a background process when it is older than ${INBOX_REFRESH_AFTER_MS / 60_000} minutes. Prints nothing, and exits 0, when no optimization applies to this repository and none is waiting to be matched to a repo, or on any failure (no key, offline, not a git repository); failures are logged to ~/.coolhand/capture-turns/hook.log. Needs a private key.`,
   },
   {
     name: 'search-feedback',
@@ -1019,6 +1057,88 @@ function clientsOptions(parsed: ParsedArgs): ClientsOptions {
   const opts: ClientsOptions = {};
   if (parsed.flags.json === true) {
     opts.json = true;
+  }
+  return opts;
+}
+
+function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
+  const opts: PaperclipInstallOptions = {};
+  const strings: Array<[string, 'paperclipUrl' | 'company' | 'project' | 'leadAgent' | 'clientId']> = [
+    ['paperclip-url', 'paperclipUrl'],
+    ['company', 'company'],
+    ['project', 'project'],
+    ['lead-agent', 'leadAgent'],
+    ['client-id', 'clientId'],
+  ];
+  for (const [flag, key] of strings) {
+    const value = parsed.flags[flag];
+    if (value === undefined) {
+      continue;
+    }
+    if (Array.isArray(value)) {
+      throw new CliError('INVALID_ARGS', `--${flag} can only be given once`);
+    }
+    if (typeof value !== 'string' || value === '') {
+      throw new CliError('INVALID_ARGS', `--${flag} requires a value`);
+    }
+    opts[key] = value;
+  }
+  const dailyCap = positiveIntFlag(parsed, 'daily-cap');
+  if (dailyCap !== undefined) {
+    opts.dailyCap = dailyCap;
+  }
+  const skills = stringListFlag(parsed.flags.skill);
+  if (skills) {
+    const bad = skills.find((name) => !/^[a-z0-9][a-z0-9-]*$/i.test(name));
+    if (bad !== undefined) {
+      throw new CliError('INVALID_ARGS', `--skill "${bad}" is not a skill name in Coolhand-Labs/skills (letters, digits and dashes only).`);
+    }
+    opts.skills = skills;
+  }
+  for (const [flag, key] of [
+    ['webhook', 'webhook'],
+    ['uninstall', 'uninstall'],
+    ['dry-run', 'dryRun'],
+    ['allow-untested-version', 'allowUntestedVersion'],
+    ['json', 'json'],
+  ] as const) {
+    if (parsed.flags[flag] === true) {
+      opts[key] = true;
+    }
+  }
+  if (opts.uninstall) {
+    const installOnly = [['--lead-agent', opts.leadAgent], ['--client-id', opts.clientId], ['--project', opts.project], ['--daily-cap', opts.dailyCap], ['--skill', opts.skills], ['--webhook', opts.webhook]]
+      .filter(([, value]) => value !== undefined)
+      .map(([flag]) => flag);
+    if (installOnly.length > 0) {
+      throw new CliError('INVALID_ARGS', `${installOnly.join(', ')} ${installOnly.length > 1 ? 'have' : 'has'} no effect with --uninstall.`);
+    }
+  }
+  return opts;
+}
+
+const HEARTBEAT_FLAGS = new Set(['client-id', 'json', 'dry-run', 'allow-untested-version', 'help', 'h']);
+
+function paperclipHeartbeatOptions(parsed: ParsedArgs): PaperclipHeartbeatOptions {
+  if (parsed.positional.length > 1) {
+    throw new CliError('INVALID_ARGS', `paperclip heartbeat takes no arguments (got "${parsed.positional.slice(1).join(' ')}").`);
+  }
+  const unknown = Object.keys(parsed.flags).filter((flag) => !HEARTBEAT_FLAGS.has(flag));
+  if (unknown.length > 0) {
+    throw new CliError('INVALID_ARGS', `paperclip heartbeat does not take ${unknown.map((f) => `--${f}`).join(', ')}. It reads its settings from the install and from the Paperclip run environment.`);
+  }
+  const opts: PaperclipHeartbeatOptions = {};
+  const clientId = parsed.flags['client-id'];
+  if (clientId !== undefined) {
+    if (typeof clientId !== 'string' || clientId === '') {
+      throw new CliError('INVALID_ARGS', '--client-id requires a value (and can only be given once)');
+    }
+    opts.clientId = clientId;
+  }
+  for (const [flag, key] of [['json', 'json'], ['dry-run', 'dryRun'], ['allow-untested-version', 'allowUntestedVersion']] as const) {
+    if (parsed.flags[flag] === true) {
+      opts[key] = true;
+    }
   }
   return opts;
 }
@@ -2496,11 +2616,11 @@ function captureTurnOptions(parsed: ParsedArgs): CaptureTurnOptions {
 
 // Commands that must never trigger the failed-flush reminder: the flush itself, and
 // login (which runs its own pending-flush prompt).
-const NO_FLUSH_REMINDER = new Set(['__flush-pending', '__auto-update', 'login', 'help', 'version', 'capture-turn']);
+const NO_FLUSH_REMINDER = new Set(['__flush-pending', '__auto-update', 'login', 'help', 'version', 'capture-turn', 'inbox', '__inbox-refresh']);
 
 // Commands that run unattended (agent hooks, background workers) and must stay silent, so they
 // never print the first-run skills note.
-const NO_FIRST_RUN_NOTICE = new Set(['__flush-pending', '__auto-update', 'capture-turn']);
+const NO_FIRST_RUN_NOTICE = new Set(['__flush-pending', '__auto-update', 'capture-turn', 'inbox', '__inbox-refresh']);
 
 /**
  * Option B retry: if a previous background flush failed, remind the user on their next
@@ -2613,7 +2733,9 @@ export async function run(argv: string[]): Promise<number> {
     }
 
     const resolvedCommand = findCommand(parsed.command)?.name ?? parsed.command;
-    if (!NO_FIRST_RUN_NOTICE.has(resolvedCommand)) {
+    // `paperclip heartbeat` runs unattended inside a Paperclip agent, like the hook commands.
+    const unattended = NO_FIRST_RUN_NOTICE.has(resolvedCommand) || (resolvedCommand === 'paperclip' && parsed.positional[0] === 'heartbeat');
+    if (!unattended) {
       await maybeShowFirstRunNotice();
     }
     await maybeRemindFailedFlush(resolvedCommand, parsed.flags.json === true);
@@ -2649,6 +2771,16 @@ export async function run(argv: string[]): Promise<number> {
         return await runCompleteOptimization(completeOptimizationOptions(parsed));
       case 'update-optimization':
         return await runUpdateOptimization(updateOptimizationOptions(parsed));
+      case 'paperclip': {
+        const sub = parsed.positional[0];
+        if (sub === 'install') {
+          return await runPaperclipInstall(paperclipInstallOptions(parsed));
+        }
+        if (sub === 'heartbeat') {
+          return await runPaperclipHeartbeat(paperclipHeartbeatOptions(parsed));
+        }
+        throw new CliError('INVALID_ARGS', `Usage: coolhand paperclip install|heartbeat [options]${sub ? ` (unknown subcommand "${sub}")` : ''}`);
+      }
       case 'wildcard':
         return await runWildcard(wildcardOptions(parsed));
       case 'capture-turn': {
@@ -2669,6 +2801,10 @@ export async function run(argv: string[]): Promise<number> {
         }
         return await runCaptureTurn(captureOpts);
       }
+      case 'inbox':
+        return await runInboxCommand(argv2.slice(argv2.indexOf('inbox') + 1), globalClientId);
+      case '__inbox-refresh':
+        return await runInboxRefreshCommand(argv2.slice(argv2.indexOf('__inbox-refresh') + 1), globalClientId);
       case 'search-feedback':
         return await runSearchFeedback(searchFeedbackOptions(parsed));
       case 'link-feedback':

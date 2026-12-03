@@ -52,34 +52,33 @@ This is the one genuinely awkward step, so it is spelled out.
 
 **The problem:** `package.json` here depends on `coolhand-node` from npm
 (`"coolhand-node": "^0.8.0"`). The node agent's new method exists only on a git branch —
-it has not been published. A plain `npm install` gets you the old package without the
+it has not been published. A plain `pnpm install` gets you the old package without the
 method you need.
 
-**The fix — link the local build, do not edit `package.json`:**
+**The fix — symlink the local build over the installed package, do not edit `package.json`:**
 
 ```
 cd <workspaceRoot>/coolhand-node
-npm run build          # dist/ must exist, or the link resolves to nothing
-npm link
+# build it with that repo's own build script; dist/ must exist, or the link resolves to nothing
 
 cd <workspaceRoot>/coolhand-cli
-npm link coolhand-node
+ln -sfn <workspaceRoot>/coolhand-node node_modules/coolhand-node
 ```
 
-`npm link` creates a symlink in `node_modules`. It leaves `package.json` untouched, which
-is the point — **an `npm install ../coolhand-node` would write `"file:../coolhand-node"`
-into `package.json`, and if that gets committed the published CLI is broken for everyone.**
-Never commit a `file:` dependency.
+This replaces one symlink in `node_modules` and leaves every tracked file untouched, which
+is the point. Do not use `pnpm link <path>` or `pnpm add ../coolhand-node`: they write a
+`link:` / `file:` entry into `pnpm-workspace.yaml` or `package.json`, and if that gets
+committed the published CLI is broken for everyone. Never commit a `file:` or `link:` dependency.
 
 **Undo before you commit:**
 
 ```
 cd <workspaceRoot>/coolhand-cli
-npm unlink coolhand-node && npm install
-git diff package.json package-lock.json     # must be empty, or intentional
+rm node_modules/coolhand-node && pnpm install --frozen-lockfile --force
+git diff package.json pnpm-lock.yaml pnpm-workspace.yaml   # must be empty, or intentional
 ```
 
-If `npm link` is unavailable in your environment, escalate — do not fall back to editing
+If the symlink is unavailable in your environment, escalate — do not fall back to editing
 `package.json` and hoping to remember to revert it.
 
 ## 3. Add the command
@@ -101,7 +100,7 @@ node, do not work around it.
 You are the only agent that tests the full chain: CLI → node → local server.
 
 ```
-npm run build
+pnpm run build
 node dist/bin.js <your-command> --base-url http://127.0.0.1:<port>
 ```
 
@@ -112,9 +111,9 @@ insecure host.
 Then the full gate:
 
 ```
-npm test
-npm run typecheck
-npm run lint
+pnpm test
+pnpm run typecheck
+pnpm run lint
 ```
 
 All must pass. **Never delete an assertion, skip a test, or widen a type to get green (R4).**
@@ -146,7 +145,7 @@ this depth spawn the reviewer subagent the review skill needs — see
 to confirm by trying; go straight to the request below.
 
 1. Commit locally first — sections 2 through 4 (linked build, the command, the full chain
-   proven end to end, `npm test`/`typecheck`/`lint`) all done before this step.
+   proven end to end, `pnpm test`/`typecheck`/`lint`) all done before this step.
 2. Send an R8 escalation to node naming your repo path, branch, and `HEAD` sha:
    ```
    node <workspaceRoot>/coolhand/harness/harness.mjs send --run <RUN_DIR> --channel cli \
@@ -204,8 +203,8 @@ nothing.
 - [ ] Command exists, registered, follows this repo's command pattern
 - [ ] It calls the server through `coolhand-node`, not through its own HTTP code
 - [ ] Proven against the real chain: CLI → linked node build → `http://127.0.0.1:<port>`
-- [ ] `npm test`, `npm run typecheck`, `npm run lint` all pass
-- [ ] `package.json` / `package-lock.json` contain no `file:` link to a local path
+- [ ] `pnpm test`, `pnpm run typecheck`, `pnpm run lint` all pass
+- [ ] `package.json` / `pnpm-lock.yaml` / `pnpm-workspace.yaml` contain no `file:` or `link:` to a local path
 - [ ] Node ran your review for real (not approximated by you) and its Iteration Breakdown
       table is posted as a comment on your PR, naming node and the reviewed sha, and
       recorded with `harness.mjs loop-review`

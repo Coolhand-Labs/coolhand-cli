@@ -32,15 +32,15 @@ both points at the prompt or the command's framing.
 
 ```bash
 # 1. Build the CLI once so dist/bin.js exists:
-cd .. && npm run build && cd test-agent
+cd .. && pnpm run build && cd test-agent
 
 # 2. Install this harness's only dependency:
-npm install
+pnpm install
 
 # 3. Run a scenario:
 export ANTHROPIC_API_KEY=sk-...
-npm start -- --mode=prompted
-npm start -- --mode=discover
+pnpm start -- --mode=prompted
+pnpm start -- --mode=discover
 ```
 
 Optional environment overrides: `MODEL` (default `claude-sonnet-4-6`),

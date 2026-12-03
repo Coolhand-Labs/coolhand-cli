@@ -110,6 +110,7 @@ coolhand close-optimization opt-123 --repo-auto --reason-code not_relevant "We n
 | `coolhand claim-optimization` | Assign an optimization to yourself (metadata only; never conflicts); `--repo-auto` teaches Coolhand which repo it belongs to |
 | `coolhand complete-optimization` | Report that you implemented an optimization (`--repo-auto` records its repo) |
 | `coolhand close-optimization` | Dismiss an optimization with a reason code (`--repo-auto` scopes `not_relevant` to this repo) |
+| `coolhand inbox` | Session-start hook: one line on the optimizations that apply to this repository, from a local cache |
 | `coolhand search-feedback` | Search and filter feedback records |
 | `coolhand get-feedback` | Fetch a single feedback record by ID |
 | `coolhand link-feedback` | Link feedback records to an optimization in bulk |
@@ -124,6 +125,8 @@ coolhand close-optimization opt-123 --repo-auto --reason-code not_relevant "We n
 | `coolhand download-client-file` | Download a client file's contents to disk |
 | `coolhand update-client-file` | Change a client file's status to draft, published, or archived |
 | `coolhand sync-skills` | Upload locally-built Claude skills (SKILL.md files) to Coolhand as client files |
+| `coolhand paperclip install` | Add Coolhand to a Paperclip company as a process agent with a daily routine (see [docs/paperclip.md](./docs/paperclip.md)) |
+| `coolhand paperclip heartbeat` | What that agent runs: turns optimizations into Paperclip issues for your coding agents and reconciles them back (see [docs/paperclip.md](./docs/paperclip.md#heartbeat)) |
 | `coolhand wildcard` | Record an agent blocker and exit cleanly |
 | `coolhand capture-turn` | Agent hook: send each finished user and assistant turn to Coolhand with a public API key (see [docs/hook-capture.md](./docs/hook-capture.md)) |
 

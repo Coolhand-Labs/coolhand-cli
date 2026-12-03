@@ -1271,6 +1271,46 @@ it before it appears on the client's dashboard.
 Requires a **private** API key (`coolhand login --scope private`) — the public key used for LLM
 capture (`monitor`/`claude`/`analyze-claude-sessions`) 401s on `client_files`.
 
+## Paperclip
+
+### paperclip install
+
+```bash
+coolhand paperclip install --lead-agent AGENT [--paperclip-url URL] [--company ID|NAME] [--project ID|NAME] [--daily-cap N] [--webhook] [--skill NAME] [--dry-run] [--uninstall] [--allow-untested-version] [--client-id ID] [--json]
+```
+
+Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret holding the client's private key, a skill import, and a daily routine. Idempotent: a second run creates nothing twice. A non-`local_trusted` Paperclip needs a board key in `COOLHAND_PAPERCLIP_BOARD_KEY`. Full details, what gets created and known limits: [paperclip.md](./paperclip.md).
+
+| Flag | Description |
+|---|---|
+| `--lead-agent AGENT` | Agent (id or name) that implements optimizations; it gets the imported skills and the Coolhand agent reports to it. Required to install. |
+| `--paperclip-url URL` | Paperclip server (default `http://127.0.0.1:3100`, or the URL of the last install). `http` only for localhost. |
+| `--company ID\|NAME` | Paperclip company. Optional when there is only one. |
+| `--project ID\|NAME` | Project for the routine and its issues. Default: an open project named "Coolhand optimizations", created if missing. |
+| `--daily-cap N` | Most implementation issues the heartbeat opens per day, saved for it. Default 3. |
+| `--webhook` | Also add a webhook trigger; its URL and secret are shown once. |
+| `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable; replaces the default, `coolhand-triage`). |
+| `--uninstall` | Remove the agent, routine and secret. Issues, the project and skills are left alone. |
+| `--dry-run` | Print the planned changes and API calls (secrets redacted) without changing anything. |
+| `--allow-untested-version` | Continue on a Paperclip version this CLI was not tested with. |
+| `--client-id ID` | Stored client whose private key is stored in Paperclip. |
+| `--json` | Emit JSON output instead of human-readable text. |
+
+### paperclip heartbeat
+
+```bash
+coolhand paperclip heartbeat [--dry-run] [--allow-untested-version] [--client-id ID] [--json]
+```
+
+What the Coolhand agent that `paperclip install` creates runs on each routine fire; it is not meant to be run by hand. It reads the saved install settings and the Paperclip run environment (`PAPERCLIP_API_KEY`, `PAPERCLIP_RUN_ID`, `PAPERCLIP_AGENT_ID`, and optionally `PAPERCLIP_API_URL` and `PAPERCLIP_COMPANY_ID`), pulls new optimizations, opens weekly, triage and implementation issues for the lead agent, reconciles issue state back into Coolhand, and always closes its own run issue with a summary. No LLM is involved. It authenticates to Coolhand with `COOLHAND_PRIVATE_KEY` (injected by the install) and prefers it over any stored client. Details and limits: [paperclip.md](./paperclip.md#heartbeat).
+
+| Flag | Description |
+|---|---|
+| `--dry-run` | List the Paperclip and Coolhand writes it would make without sending any, and leave the run issue open. Reads are real, so it still needs the run environment. |
+| `--allow-untested-version` | Continue on a Paperclip version this CLI was not tested with. |
+| `--client-id ID` | Stored client to use when `COOLHAND_PRIVATE_KEY` is not set. |
+| `--json` | Emit the summary as JSON instead of one line of text. |
+
 ## Agent Integration
 
 ### wildcard / complaint-box / report-blocker
@@ -1313,3 +1353,28 @@ Supported agents are `claude` (Claude Code's `Stop` hook), `cursor` (**unverifie
 | `--skill-version V` | Optional. The skill's version; sent as `metadata.skill_version` (never in the declaration). Keep it equal to the skill's frontmatter `version:` |
 | `--no-declare` | With `--skill`, don't declare a workload for the skill. By default `--skill NAME` (or the skill a `--skill` pattern matched) declares one workload per skill (`<agent>-skill:NAME`, for example `claude-skill:NAME`) and the log is attached to it; see [the skill's workload, its text and token usage](./hook-capture.md#the-skills-workload-its-text-and-token-usage) |
 | `--anonymous` | Attribute turns to the anonymous machine id instead of the git email, and leave out the working directory. Overrides `COOLHAND_CAPTURE_USER` |
+
+### inbox
+
+```bash
+coolhand inbox [--repo REMOTE | --repo-auto] [--hook-output claude|plain|json] [--client-id ID]
+```
+
+Session-start hook entrypoint: prints one line about the open optimizations that apply to the repository you are in, so a coding agent (or you) is nudged to run the `coolhand-triage` skill (also when optimizations exist but none is matched to a repository yet). Wire it to a Claude Code `SessionStart` hook; see [Optimization inbox at session start](./hook-capture.md#optimization-inbox-at-session-start). It needs a **private** key (`coolhand login --scope private`).
+
+```
+2 Coolhand optimizations apply to this repo (1 high impact, 1 assigned and stale), 3 not yet matched to a repo. Run the coolhand-triage skill.
+```
+
+The count is the proposed optimizations mapped to this repository. The parenthesis appears when some of them are high impact, or assigned for 7 or more days and still unresolved (stale: [review them](#triage-optimizations) before trusting the assignment). `, N not yet matched to a repo` appears when proposed optimizations have no repository yet. When no optimization is mapped to this repository but some are not yet matched to any repo (every optimization, for a client with no repository access), it prints one line instead, `N Coolhand optimizations aren't matched to a repo yet. Run the coolhand-triage skill to review them.` (`1 Coolhand optimization isn't matched to a repo yet. Run the coolhand-triage skill to review it.` for one), so the nudge is not silent forever. It prints nothing at all only when there are none of either. With `--hook-output json` the object carries the four counts and this line as `message`.
+
+It never waits on the network. It prints from a local cache, `~/.coolhand/cache/inbox/<hash>.json`, where the hash is of the normalized remote (`host/owner/name`, so SSH and HTTPS clones share an entry) and of the stored client and server it was fetched with, so switching client never shows another account's counts. When the cache is missing or older than 15 minutes it starts a detached background process that calls `GET /api/v2/optimizations/inbox?repo=<remote>` (5 second timeout) and rewrites the cache, so the first run in a repository prints nothing and the next session start shows the answer. A failed refresh keeps the last answer, which stops being shown after 7 days, and is not retried until the interval has passed again. Only the normalized remote is sent: no code, paths, or credentials embedded in the remote.
+
+It always exits 0 and prints nothing but the line. No key (nothing is then started in the background), offline, a server error, not a git repository, a remote it cannot parse and a mistyped flag all end silently; each is appended to `~/.coolhand/capture-turns/hook.log` (the `capture-turn` log), unless you run the command by hand in a terminal, where a bad flag is reported. It needs the server's `GET /api/v2/optimizations/inbox` endpoint; against an older server the refresh fails quietly and nothing is shown.
+
+| Flag | Description |
+|------|-------------|
+| `--repo REMOTE` | The repository's git remote, SSH or HTTPS |
+| `--repo-auto` | Use `git remote get-url origin` in the current directory. This is the default when no `--repo` is given; it cannot be combined with `--repo` |
+| `--hook-output plain\|claude\|json` | `plain` (default) prints the line. `claude` prints only the `SessionStart` hook JSON, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"<line>"}}`, which Claude Code adds to the session's context. `json` prints the four counts and the line as `message`. Each prints nothing when there is no line |
+| `--client-id ID` | Use a specific stored client. Unlike other commands it never prompts: with several stored clients and no default it stays silent. With no stored client, `COOLHAND_PRIVATE_KEY` is used |

@@ -1,0 +1,545 @@
+import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { run, resolveCoolhandCommand } from '../../src/commands/paperclip-install.js';
+import { upsertClient } from '../../src/config.js';
+import { logger } from '../../src/logger.js';
+import { loadPaperclipConfig, paperclipConfigPath, savePaperclipConfig } from '../../src/paperclip/config.js';
+import type { PaperclipInstallOptions } from '../../src/types.js';
+import { startFakePaperclip, FakePaperclip, FakePaperclipOptions } from '../helpers/fake-paperclip.js';
+import { createTmpHome, TmpHome } from '../helpers/tmp-home.js';
+
+const PRIVATE_KEY = 'test-private-key-0123456789abcdef0123456789abcdef0123456789abcdef';
+const BIN = process.execPath;
+
+describe('paperclip install', () => {
+  let home: TmpHome;
+  let fake: FakePaperclip;
+  let output: string[];
+  let stdout: string[];
+  const saved = { privateKey: process.env.COOLHAND_PRIVATE_KEY, board: process.env.COOLHAND_PAPERCLIP_BOARD_KEY };
+
+  async function start(options: FakePaperclipOptions = { knownSkills: ['coolhand-triage'] }): Promise<void> {
+    fake = await startFakePaperclip(options);
+  }
+
+  function opts(extra: Partial<PaperclipInstallOptions> = {}): PaperclipInstallOptions {
+    return { paperclipUrl: fake.url, leadAgent: 'Eng Lead', ...extra };
+  }
+
+  const install = (extra: Partial<PaperclipInstallOptions> = {}): Promise<number> => run(opts(extra), { binPath: BIN });
+  const everythingPrinted = (): string => [...output, ...stdout].join('\n');
+  const coolhandAgents = (): Array<Record<string, any>> => fake.state.agents.filter((a) => a.name === 'Coolhand');
+
+  beforeEach(async () => {
+    home = await createTmpHome();
+    process.env.COOLHAND_PRIVATE_KEY = PRIVATE_KEY;
+    delete process.env.COOLHAND_PAPERCLIP_BOARD_KEY;
+    output = [];
+    stdout = [];
+    jest.spyOn(logger, 'info').mockImplementation((m) => { output.push(m); });
+    jest.spyOn(logger, 'warn').mockImplementation((m) => { output.push(m); });
+    jest.spyOn(logger, 'json').mockImplementation((p) => { output.push(JSON.stringify(p)); });
+    jest.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => { stdout.push(String(chunk)); return true; });
+    await start();
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await fake.close();
+    await home.cleanup();
+    for (const [name, value] of [['COOLHAND_PRIVATE_KEY', saved.privateKey], ['COOLHAND_PAPERCLIP_BOARD_KEY', saved.board]] as const) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  });
+
+  describe('install', () => {
+    test('creates the secret, agent, skill, routine and schedule trigger, and saves settings', async () => {
+      expect(await install()).toBe(0);
+
+      const [secret] = fake.state.secrets;
+      expect(secret).toMatchObject({ key: 'coolhand_private_key', value: PRIVATE_KEY });
+
+      const [agent] = coolhandAgents();
+      expect(agent).toMatchObject({
+        adapterType: 'process',
+        reportsTo: fake.leadId,
+        runtimeConfig: { heartbeat: { enabled: false } },
+        adapterConfig: {
+          command: await fs.realpath(BIN),
+          args: ['paperclip', 'heartbeat'],
+          env: { COOLHAND_PRIVATE_KEY: { type: 'secret_ref', secretId: secret.id, version: 'latest' } },
+        },
+      });
+      expect(agent.adapterConfig.timeoutSec).toBeGreaterThan(0);
+      expect(JSON.stringify(agent)).not.toContain(PRIVATE_KEY);
+      expect(await fs.readFile(paperclipConfigPath(), 'utf8')).not.toContain(PRIVATE_KEY);
+
+      expect(fake.state.skillImports).toBe(1);
+      expect(fake.state.skillSyncs).toEqual([{ agentId: fake.leadId, mode: 'add', desiredSkills: ['coolhand-labs/skills/coolhand-triage'] }]);
+
+      const [routine] = fake.state.routines;
+      expect(routine).toMatchObject({
+        assigneeAgentId: agent.id,
+        projectId: fake.state.projects[0].id,
+        concurrencyPolicy: 'coalesce_if_active',
+        catchUpPolicy: 'skip_missed',
+        status: 'active',
+      });
+      expect(routine.triggers).toHaveLength(1);
+      expect(routine.triggers[0]).toMatchObject({ kind: 'schedule', cronExpression: '0 9 * * *' });
+
+      expect(await loadPaperclipConfig()).toMatchObject({
+        paperclip_url: fake.url,
+        company_id: fake.companyId,
+        project_id: fake.state.projects[0].id,
+        lead_agent_id: fake.leadId,
+        agent_id: agent.id,
+        routine_id: routine.id,
+        secret_key: 'coolhand_private_key',
+        coolhand_base_url: 'https://coolhandlabs.com',
+        daily_cap: 3,
+        parent_issue_cadence: 'weekly',
+        paperclip_version: '2026.1023.0',
+      });
+    });
+
+    test('never prints the Coolhand private key', async () => {
+      await install();
+      await install({ dryRun: true });
+      await install({ json: true });
+      expect(everythingPrinted()).not.toContain(PRIVATE_KEY);
+    });
+
+    test('a second run makes no duplicates', async () => {
+      await install({ webhook: true });
+      const counts = () => ({
+        agents: fake.state.agents.length,
+        projects: fake.state.projects.length,
+        secrets: fake.state.secrets.length,
+        routines: fake.state.routines.length,
+        triggers: fake.state.routines[0].triggers.length,
+        imports: fake.state.skillImports,
+      });
+      const before = counts();
+      fake.calls.length = 0;
+
+      await install({ webhook: true });
+
+      expect(counts()).toEqual(before);
+      expect(before).toEqual({ agents: 2, projects: 1, secrets: 1, routines: 1, triggers: 2, imports: 1 });
+      const creates = fake.writes().filter((c) => c.method === 'POST' && /\/(agents|projects|secrets|routines|triggers|import)$/.test(c.path));
+      expect(creates).toEqual([]);
+    });
+
+    test('a second run refreshes the stored key and leaves a matching agent and routine untouched', async () => {
+      await install();
+      process.env.COOLHAND_PRIVATE_KEY = 'rotated-private-key';
+      fake.calls.length = 0;
+      await install();
+      expect(fake.state.secrets[0].value).toBe('rotated-private-key');
+      expect(fake.writes().map((c) => c.path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, 'ID'))).toEqual(['/api/secrets/ID/rotate', '/api/agents/ID/skills/sync']);
+    });
+
+    test('updates an agent whose command drifted, replacing its adapter config', async () => {
+      await install();
+      coolhandAgents()[0].adapterConfig.command = '/old/place/coolhand';
+      fake.calls.length = 0;
+      await install();
+      const patches = fake.writes().filter((c) => c.method === 'PATCH');
+      expect(patches).toHaveLength(1);
+      expect(patches[0].body.replaceAdapterConfig).toBe(true);
+      expect(coolhandAgents()[0].adapterConfig.command).toBe(await fs.realpath(BIN));
+    });
+
+    test('--webhook shows the URL and secret once and a re-run shows no secret', async () => {
+      await install({ webhook: true });
+      expect(stdout.join('')).toContain('Webhook URL: http://paperclip.test/hook/');
+      expect(stdout.join('')).toContain(`whsec-${'f'.repeat(48)}`);
+      stdout.length = 0;
+      await install({ webhook: true });
+      expect(stdout.join('')).not.toContain('whsec-');
+      expect(fake.state.routines[0].triggers.filter((t: { kind: string }) => t.kind === 'webhook')).toHaveLength(1);
+    });
+
+    test('without --webhook no webhook trigger is created', async () => {
+      await install();
+      expect(fake.state.routines[0].triggers.map((t: { kind: string }) => t.kind)).toEqual(['schedule']);
+    });
+
+    test('--daily-cap is saved and kept on a later run that omits it', async () => {
+      await install({ dailyCap: 5 });
+      expect((await loadPaperclipConfig())?.daily_cap).toBe(5);
+      await install();
+      expect((await loadPaperclipConfig())?.daily_cap).toBe(5);
+      await expect(install({ dailyCap: 0 })).rejects.toThrow(/positive integer/);
+    });
+
+    test('uses an existing project by name and by id, and warns about a private one', async () => {
+      fake.state.projects.push({ id: 'proj-1', name: 'Platform', visibility: 'private' });
+      await install({ project: 'Platform' });
+      expect(fake.state.projects).toHaveLength(1);
+      expect(fake.state.routines[0].projectId).toBe('proj-1');
+      expect(everythingPrinted()).toMatch(/private/);
+      await expect(install({ project: 'Missing' })).rejects.toThrow(/No project "Missing"/);
+    });
+
+    test('uses the private key of a stored client and records its Coolhand server', async () => {
+      delete process.env.COOLHAND_PRIVATE_KEY;
+      await upsertClient({ client_id: 'c1', client_name: 'C One', private_key: 'stored-private-key', base_url: 'https://staging.example.com', saved_at: new Date().toISOString() });
+      await install();
+      expect(fake.state.secrets[0].value).toBe('stored-private-key');
+      expect((await loadPaperclipConfig())?.coolhand_base_url).toBe('https://staging.example.com');
+    });
+
+    test('fails without a private key, but --dry-run still works', async () => {
+      delete process.env.COOLHAND_PRIVATE_KEY;
+      await expect(install()).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+      await upsertClient({ client_id: 'c1', client_name: 'C One', api_key: 'pub', base_url: 'https://coolhandlabs.com', saved_at: new Date().toISOString() });
+      await expect(install()).rejects.toMatchObject({ code: 'NO_PRIVATE_KEY' });
+      expect(await install({ dryRun: true })).toBe(0);
+      expect(fake.writes()).toEqual([]);
+    });
+
+    test('asks to delete a saved settings file that is not usable', async () => {
+      await install();
+      const good = JSON.parse(await fs.readFile(paperclipConfigPath(), 'utf8'));
+      await fs.writeFile(paperclipConfigPath(), JSON.stringify({ ...good, daily_cap: 0 }));
+      await expect(install()).rejects.toThrow(/daily_cap must be a positive integer/);
+      await fs.writeFile(paperclipConfigPath(), JSON.stringify({ version: 1 }));
+      await expect(install()).rejects.toThrow(/not usable \(missing paperclip_url\).*Delete the file/);
+      await fs.writeFile(paperclipConfigPath(), '{nope');
+      await expect(install()).rejects.toThrow(/not usable \(not valid JSON/);
+    });
+
+    test('requires --lead-agent and a lead that exists', async () => {
+      await expect(run({ paperclipUrl: fake.url }, { binPath: BIN })).rejects.toThrow(/--lead-agent is required/);
+      await expect(install({ leadAgent: 'Nobody' })).rejects.toThrow(/No agent "Nobody"/);
+      expect(fake.writes()).toEqual([]);
+    });
+
+    test('accepts the lead by id', async () => {
+      await install({ leadAgent: fake.leadId });
+      expect(coolhandAgents()[0].reportsTo).toBe(fake.leadId);
+    });
+
+    test.each([
+      ['a non-process agent', { adapterType: 'claude_local' }],
+      ['a process agent this command did not create', { adapterType: 'process', metadata: { managed_by: 'someone-else' } }],
+    ])('refuses to take over %s that is already named Coolhand', async (_label, extra) => {
+      fake.state.agents.push({ id: 'x', name: 'Coolhand', status: 'idle', adapterConfig: {}, ...extra });
+      await expect(install()).rejects.toThrow(/did not create/);
+      expect(fake.writes()).toEqual([]);
+    });
+
+    test('treats an agent called coolhand in any case as a name clash', async () => {
+      fake.state.agents.push({ id: 'x', name: 'COOLHAND', status: 'idle', adapterType: 'claude_local', adapterConfig: {} });
+      await expect(install()).rejects.toThrow(/did not create/);
+    });
+
+    test('says to approve a pending agent instead of failing on Paperclip\'s frozen config', async () => {
+      await install();
+      coolhandAgents()[0].status = 'pending_approval';
+      coolhandAgents()[0].adapterConfig.timeoutSec = 1;
+      await expect(install()).rejects.toThrow(/waiting for board approval.*Approve it in Paperclip/s);
+    });
+
+    test('rejects the Coolhand agent as the lead, even after it was renamed', async () => {
+      await install();
+      await expect(install({ leadAgent: 'Coolhand' })).rejects.toThrow(/not the "Coolhand" agent itself/);
+      coolhandAgents()[0].name = 'Optimization Sync';
+      await expect(install({ leadAgent: 'Optimization Sync' })).rejects.toThrow(/not the "Coolhand" agent itself/);
+    });
+
+    test('a lead whose name merely starts with coolhand is fine, and a renamed agent is not renamed back by a drift fix', async () => {
+      fake.state.agents.push({ id: 'l2', name: 'coolhand-lead', status: 'idle', adapterType: 'claude_local', adapterConfig: {} });
+      await install({ leadAgent: 'l2' });
+      const [agent] = coolhandAgents();
+      agent.name = 'Optimization Sync';
+      agent.adapterConfig.timeoutSec = 1;
+      await install({ leadAgent: 'l2' });
+      expect(agent.adapterConfig.timeoutSec).toBe(600);
+      expect(agent.name).toBe('Optimization Sync');
+    });
+
+    test('warns about a paused routine or agent', async () => {
+      await install();
+      fake.state.routines[0].status = 'paused';
+      coolhandAgents()[0].status = 'paused';
+      output.length = 0;
+      await install();
+      expect(output.join('\n')).toMatch(/routine is paused/);
+      expect(output.join('\n')).toMatch(/agent is paused/);
+    });
+
+    test('treats the same company reached through another URL as the same install', async () => {
+      await install({ paperclipUrl: fake.url });
+      output.length = 0;
+      await install({ paperclipUrl: fake.url.replace('127.0.0.1', 'localhost') });
+      expect(output.join('\n')).not.toMatch(/Saved settings pointed at another/);
+    });
+
+    test('ignores a terminated Coolhand agent left over from an uninstall', async () => {
+      fake.state.agents.push({ id: 'old', name: 'Coolhand', status: 'terminated', adapterType: 'process', adapterConfig: {} });
+      await install();
+      expect(coolhandAgents().filter((a) => a.status !== 'terminated')).toHaveLength(1);
+    });
+
+    test('fails loudly, with Paperclip\'s own reason, when the agent cannot be verified', async () => {
+      await fake.close();
+      await start({ failVerify: true, knownSkills: ['coolhand-triage'] });
+      await expect(install()).rejects.toThrow(/could not verify.*Command is not executable/s);
+    });
+
+    test('fails loudly when Paperclip skips the skill, before creating the routine', async () => {
+      await expect(install({ skills: ['not-importable'] })).rejects.toThrow(/did not import skill "not-importable".*dynamic execution/);
+      expect(fake.state.routines).toEqual([]);
+    });
+
+    test('does not re-import a skill that is already in the company', async () => {
+      fake.state.skills.push({ id: 's', key: 'Coolhand-Labs/skills/coolhand-triage', sourceRef: 'b'.repeat(40) });
+      await install();
+      expect(fake.state.skillImports).toBe(0);
+      expect(fake.state.skillSyncs[0].desiredSkills).toEqual(['Coolhand-Labs/skills/coolhand-triage']);
+    });
+
+    test('refuses an untested Paperclip version before any write, unless allowed', async () => {
+      await fake.close();
+      await start({ version: '2026.1117.0', knownSkills: ['coolhand-triage'] });
+      await expect(install()).rejects.toMatchObject({ code: 'PAPERCLIP_UNSUPPORTED_VERSION' });
+      expect(fake.writes()).toEqual([]);
+      expect(await install({ allowUntestedVersion: true })).toBe(0);
+    });
+
+    test('an authenticated Paperclip needs a board key, which is sent on every call and never saved', async () => {
+      await fake.close();
+      await start({ deploymentMode: 'authenticated', requireToken: 'board-key-xyz', knownSkills: ['coolhand-triage'] });
+      await expect(install()).rejects.toThrow(/board key/);
+      process.env.COOLHAND_PAPERCLIP_BOARD_KEY = 'board-key-xyz';
+      fake.calls.length = 0;
+      expect(await install()).toBe(0);
+      expect(fake.calls.every((c) => c.authorization === 'Bearer board-key-xyz')).toBe(true);
+      expect(await fs.readFile(paperclipConfigPath(), 'utf8')).not.toContain('board-key-xyz');
+    });
+
+    test('picks the only company, and asks for --company when there are several', async () => {
+      await expect(install({ company: 'Nope' })).rejects.toThrow(/No company "Nope"/);
+      expect(await install()).toBe(0);
+      await fake.close();
+      await start({ extraCompanies: 2, knownSkills: ['coolhand-triage'] });
+      await expect(install()).rejects.toThrow(/Pass --company.*Other 0/s);
+      expect(fake.writes()).toEqual([]);
+      expect(await install({ company: 'Acme' })).toBe(0);
+    });
+
+    test('ignores saved ids that belong to another company or no longer exist', async () => {
+      const saved = {
+        version: 1 as const, paperclip_url: fake.url, company_id: 'old-company', project_id: 'old-project', lead_agent_id: 'l', agent_id: 'a',
+        routine_id: 'r', secret_key: 'coolhand_private_key', coolhand_base_url: 'https://coolhandlabs.com', daily_cap: 3,
+        parent_issue_cadence: 'weekly' as const, cli_version: '0', paperclip_version: '2026.1023.0', installed_at: 'then',
+      };
+      await savePaperclipConfig(saved);
+      expect(await install()).toBe(0);
+      expect(fake.state.projects.map((p) => p.name)).toEqual(['Coolhand optimizations']);
+      expect(output.join('\n')).toMatch(/Saved settings pointed at another Paperclip company \(old-company\)/);
+
+      await savePaperclipConfig({ ...saved, company_id: fake.companyId, project_id: 'gone' });
+      expect(await install()).toBe(0);
+      expect(fake.state.projects).toHaveLength(1);
+    });
+
+    test('a stuck agent is retried on a re-run once the problem is fixed', async () => {
+      await fake.close();
+      await start({ failVerify: true, knownSkills: ['coolhand-triage'] });
+      await expect(install()).rejects.toThrow(/could not verify/);
+
+      fake.behavior.failVerify = false;
+      fake.calls.length = 0;
+      expect(await install()).toBe(0);
+
+      expect(fake.calls.some((c) => c.path.endsWith('/lifecycle/retry'))).toBe(true);
+      expect(coolhandAgents()).toHaveLength(1);
+      expect(fake.state.secrets).toHaveLength(1);
+    });
+
+    test('a stuck agent whose command was fixed is patched first and then retried, so the new command is the one checked', async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bin-test-'));
+      const fixed = path.join(dir, 'coolhand.js');
+      await fs.writeFile(fixed, '');
+      try {
+        fake.behavior.badCommand = await fs.realpath(BIN);
+        await expect(install()).rejects.toThrow(/could not verify/);
+
+        fake.calls.length = 0;
+        expect(await run(opts(), { binPath: fixed })).toBe(0);
+
+        const order = fake.writes().filter((c) => /\/agents\/[^/]+(\/lifecycle\/retry)?$/.test(c.path)).map((c) => c.method + (c.path.endsWith('retry') ? ' retry' : ''));
+        expect(order).toEqual(['PATCH', 'POST retry']);
+        expect(coolhandAgents()[0].adapterConfig.command).toBe(await fs.realpath(fixed));
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    test('finds its agent by the mark when someone renamed it, instead of creating a second one', async () => {
+      await install();
+      const [agent] = coolhandAgents();
+      agent.name = 'Renamed by a person';
+      await install();
+      expect(fake.state.agents.filter((a) => a.metadata?.managed_by === 'coolhand-cli')).toHaveLength(1);
+      expect(coolhandAgents()).toEqual([]);
+    });
+
+    test('warns when the schedule trigger was disabled in Paperclip', async () => {
+      await install();
+      fake.state.routines[0].triggers[0].enabled = false;
+      output.length = 0;
+      await install();
+      expect(output.join('\n')).toMatch(/schedule trigger is disabled/);
+    });
+
+    test('fails when the command of an existing agent no longer runs, even though its config is unchanged', async () => {
+      await install();
+      fake.behavior.failVerify = true;
+      await expect(install()).rejects.toThrow(/cannot run the "Coolhand" command.*Command is not executable/s);
+    });
+
+    test('puts the agent back on the routine when someone turned Paperclip\'s own heartbeat on', async () => {
+      await install();
+      coolhandAgents()[0].runtimeConfig = { heartbeat: { enabled: true } };
+      fake.calls.length = 0;
+      await install();
+      expect(coolhandAgents()[0].runtimeConfig).toEqual({ heartbeat: { enabled: false } });
+    });
+  });
+
+  describe('--dry-run', () => {
+    test('sends no write, saves nothing, and prints every planned call with the secret redacted', async () => {
+      expect(await install({ dryRun: true, webhook: true })).toBe(0);
+
+      expect(fake.writes()).toEqual([]);
+      await expect(fs.access(paperclipConfigPath())).rejects.toThrow();
+      const text = output.join('\n');
+      for (const needle of ['/projects', '/secrets', '/agents', '/skills/import', '/skills/sync', '/routines', '/triggers']) {
+        expect(text).toContain(needle);
+      }
+      expect(text).toContain('"value":"<redacted>"');
+      expect(text).toContain('would create agent');
+    });
+
+    test('--json carries the planned calls', async () => {
+      await install({ dryRun: true, json: true });
+      const payload = JSON.parse(output[output.length - 1]);
+      expect(payload).toMatchObject({ ok: true, dry_run: true });
+      expect(payload.planned_calls.length).toBeGreaterThan(5);
+      expect(payload.actions.map((a: { action: string }) => a.action)).toContain('create');
+    });
+
+    test('after an install it plans no creates', async () => {
+      await install();
+      output.length = 0;
+      await install({ dryRun: true });
+      expect(output.join('\n')).not.toMatch(/would create/);
+    });
+  });
+
+  describe('--uninstall', () => {
+    test('removes the agent, routine, triggers and secret, keeps the project and skills, and drops saved settings', async () => {
+      await install({ webhook: true });
+      const projectCount = fake.state.projects.length;
+
+      expect(await run(opts({ uninstall: true }))).toBe(0);
+
+      expect(coolhandAgents()).toEqual([]);
+      expect(fake.state.secrets).toEqual([]);
+      expect(fake.state.routines[0]).toMatchObject({ status: 'archived', assigneeAgentId: null, triggers: [] });
+      expect(fake.state.projects).toHaveLength(projectCount);
+      expect(fake.state.skills).toHaveLength(1);
+      expect(fake.state.agents.map((a) => a.id)).toContain(fake.leadId);
+      expect(await loadPaperclipConfig()).toBeNull();
+      expect(output.join('\n')).toMatch(/Removed .*paperclip\.json/);
+    });
+
+    test('finds the agent by its mark when it was renamed', async () => {
+      await install();
+      coolhandAgents()[0].name = 'Renamed by a person';
+      await run(opts({ uninstall: true }));
+      expect(fake.state.agents.filter((a) => a.metadata?.managed_by === 'coolhand-cli')).toEqual([]);
+    });
+
+    test('is safe to repeat and to run before an install', async () => {
+      expect(await run(opts({ uninstall: true }))).toBe(0);
+      await install();
+      await run(opts({ uninstall: true }));
+      expect(await run(opts({ uninstall: true }))).toBe(0);
+      expect(output.join('\n')).toContain('not found');
+    });
+
+    test('keeps a terminated agent that issues still reference, and says so', async () => {
+      await fake.close();
+      await start({ agentDeleteFails: true, knownSkills: ['coolhand-triage'] });
+      await install();
+      expect(await run(opts({ uninstall: true }))).toBe(0);
+      expect(coolhandAgents()[0].status).toBe('terminated');
+      expect(output.join('\n')).toMatch(/would not delete it/);
+      expect(await install()).toBe(0);
+    });
+
+    test('--dry-run changes nothing and keeps the saved settings', async () => {
+      await install();
+      fake.calls.length = 0;
+      await run(opts({ uninstall: true, dryRun: true }));
+      expect(fake.writes()).toEqual([]);
+      expect(await loadPaperclipConfig()).not.toBeNull();
+      expect(output.join('\n')).toMatch(/DELETE \/api\/agents\//);
+    });
+
+    test('leaves an agent named Coolhand alone when this command did not create it', async () => {
+      fake.state.agents.push({ id: 'mine', name: 'Coolhand', status: 'idle', adapterType: 'claude_local', adapterConfig: {} });
+      expect(await run(opts({ uninstall: true }))).toBe(0);
+      expect(fake.state.agents.map((a) => a.id)).toContain('mine');
+      expect(fake.writes().some((c) => c.path.includes('/agents/'))).toBe(false);
+      expect(output.join('\n')).toMatch(/did not create; it was left alone/);
+    });
+
+    test('keeps the saved settings when it removes a different company\'s install', async () => {
+      await install();
+      await run({ paperclipUrl: fake.url, company: 'Acme', uninstall: true });
+      expect(await loadPaperclipConfig()).toBeNull();
+      await install();
+      await savePaperclipConfig({ ...(await loadPaperclipConfig())!, company_id: 'some-other-company' });
+      output.length = 0;
+      await run({ paperclipUrl: fake.url, company: 'Acme', uninstall: true });
+      expect(await loadPaperclipConfig()).not.toBeNull();
+      expect(output.join('\n')).toMatch(/Kept .*paperclip\.json/);
+    });
+
+    test('reads the Paperclip URL and company from the saved settings', async () => {
+      await install();
+      expect(await run({ uninstall: true })).toBe(0);
+      expect(fake.state.secrets).toEqual([]);
+    });
+  });
+
+  describe('resolveCoolhandCommand', () => {
+    test.each(['_npx', 'dlx', 'dlx-abc123'])('rejects a temporary %s path', async (segment) => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dlx-test-'));
+      try {
+        const file = path.join(dir, segment, 'abc', 'bin.js');
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, '');
+        await expect(resolveCoolhandCommand(file)).rejects.toThrow(/npm install -g coolhand-cli/);
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    test('returns the real path of an existing file', async () => {
+      expect(await resolveCoolhandCommand(BIN)).toBe(await fs.realpath(BIN));
+    });
+  });
+});
