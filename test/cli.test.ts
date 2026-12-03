@@ -1028,6 +1028,40 @@ describe('run', () => {
   });
 
   test.each([
+    ['key=a,role=champion,template_id=t1,template_external_key=ext', 'give template_id or template_external_key, not both'],
+    ['key=a,role=champion,', 'empty part (stray comma?)'],
+    ['key=a,role=champion,name=', 'name needs a value'],
+    ['key=a,role=champion,key=b', 'key is given more than once'],
+    ['key=a,role=champion,weight=5', 'each part must be FIELD=VALUE'],
+    ['', '--arm requires a value'],
+  ])('register-experiment explains what is wrong with --arm %j', async (spec, message) => {
+    (runRegisterExperimentCommand as jest.Mock).mockClear();
+    const spy = jest.spyOn(logger, 'json');
+    expect(await run([...registerBase, '--json', '--arm', spec])).toBe(1);
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({ ok: false, error: 'INVALID_ARGS', message: expect.stringContaining(message) })
+    );
+    spy.mockRestore();
+    expect(runRegisterExperimentCommand).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [[...registerBase, '--arm', 'key=a,role=champion', '--started_at', '2026-12-01'], 'register-experiment has no --started_at flag'],
+    [['update-experiment', 'exp_1', '--name', 'x', '--evaluate_at', '2026-12-30'], 'update-experiment has no --evaluate_at flag'],
+  ])('%j names the unknown flag', async (argv, message) => {
+    (runRegisterExperimentCommand as jest.Mock).mockClear();
+    (runUpdateExperimentCommand as jest.Mock).mockClear();
+    const spy = jest.spyOn(logger, 'json');
+    expect(await run([...argv, '--json'])).toBe(1);
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({ ok: false, error: 'INVALID_ARGS', message: expect.stringContaining(message) })
+    );
+    spy.mockRestore();
+    expect(runRegisterExperimentCommand).not.toHaveBeenCalled();
+    expect(runUpdateExperimentCommand).not.toHaveBeenCalled();
+  });
+
+  test.each([
     [[...registerBase, '--arm', 'key=a,role=champion', '--arm', 'key=b,role=challenger', '--arm']],
     [[...registerBase, '--arm', '--arm', 'key=a,role=champion', '--arm', 'key=b,role=challenger']],
   ])('register-experiment reports a bare --arm in %j as missing its value', async (argv) => {
@@ -1072,7 +1106,7 @@ describe('run', () => {
     [['update-experiment', 'exp_1', '--status', 'running']],
     [['update-experiment', 'exp_1', '--primary-metric', 'speed']],
     [['update-experiment', 'exp_1', '--name']],
-    [['update-experiment', 'exp_1', '--evaluate_at', '2026-12-30']],
+    [['update-experiment', 'exp_1', '--name', 'x', '--evaluate_at', '2026-12-30']],
   ])('update-experiment rejects %j with exit 1 before calling the command', async (argv) => {
     (runUpdateExperimentCommand as jest.Mock).mockClear();
     expect(await run(argv)).toBe(1);
