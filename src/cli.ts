@@ -1667,8 +1667,11 @@ function parseArm(spec: string): RegisterExperimentArm {
     const eq = part.indexOf('=');
     const field = ARM_FIELDS.find((f) => eq > 0 && f === part.slice(0, eq).trim());
     const value = part.slice(eq + 1).trim();
-    if (field === undefined || value.length === 0) {
+    if (field === undefined) {
       throw new CliError('INVALID_ARGS', `--arm "${spec}": each part must be FIELD=VALUE, FIELD one of: ${ARM_FIELDS.join(', ')}`);
+    }
+    if (value.length === 0) {
+      throw new CliError('INVALID_ARGS', `--arm "${spec}": ${field} needs a value`);
     }
     if (fields[field] !== undefined) {
       throw new CliError('INVALID_ARGS', `--arm "${spec}": ${field} is given more than once`);
@@ -1735,14 +1738,14 @@ function listExperimentsOptions(parsed: ParsedArgs): ListExperimentsOptions {
 
 /**
  * These commands read one positional, and `parseArgs` makes everything after `--` positional, so
- * a flag typed after `--` (or a stray second argument) would otherwise be dropped without a word.
+ * a flag typed after `--` (or the rest of an unquoted flag value) would otherwise be dropped without a word.
  */
-function rejectExtraPositionals(parsed: ParsedArgs, command: string, argName: string, example: string): void {
+function rejectExtraPositionals(parsed: ParsedArgs, command: string, argName: string): void {
   const extra = parsed.positional[1];
   if (extra !== undefined) {
     throw new CliError(
       'INVALID_ARGS',
-      `${command} takes one ${argName} argument but also got "${extra}"; flags go before --, as in ${example}`
+      `${command} takes one ${argName} argument but also got "${extra}"; quote a flag value that contains spaces, and put any flags before --`
     );
   }
 }
@@ -1762,7 +1765,7 @@ function experimentIdArg(parsed: ParsedArgs, command: string): string {
       `${command}: "${id}" is not an experiment ID; use the ID that coolhand list-experiments prints`
     );
   }
-  rejectExtraPositionals(parsed, command, '<experiment-id>', `coolhand ${command} --json -- ${id}`);
+  rejectExtraPositionals(parsed, command, '<experiment-id>');
   return id;
 }
 
@@ -1783,7 +1786,7 @@ function getExperimentByKeyOptions(parsed: ParsedArgs): GetExperimentByKeyOption
   if (!key) {
     throw new CliError('INVALID_ARGS', 'get-experiment-by-key requires a <key> argument');
   }
-  rejectExtraPositionals(parsed, 'get-experiment-by-key', '<key>', `coolhand get-experiment-by-key --json -- ${key}`);
+  rejectExtraPositionals(parsed, 'get-experiment-by-key', '<key>');
   const opts: GetExperimentByKeyOptions = { key };
   if (typeof parsed.flags['client-id'] === 'string') {
     opts.clientId = parsed.flags['client-id'];

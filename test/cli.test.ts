@@ -742,6 +742,7 @@ describe('run', () => {
     [['get-experiment', '--', 'exp_1', '--client-id', 'acme'], '--client-id'],
     [['get-experiment', 'exp_1', 'exp_2'], 'exp_2'],
     [['update-experiment', '--name', 'x', '--', 'exp_1', '--status', 'cancelled'], '--status'],
+    [['update-experiment', 'exp_1', '--name', 'New', 'Name'], 'Name'],
   ])('%j rejects the extra argument as INVALID_ARGS before calling the command', async (argv, extra) => {
     (runGetExperimentCommand as jest.Mock).mockClear();
     (runGetExperimentByKeyCommand as jest.Mock).mockClear();
@@ -752,7 +753,7 @@ describe('run', () => {
       expect.objectContaining({
         ok: false,
         error: 'INVALID_ARGS',
-        message: expect.stringMatching(new RegExp(`also got "${extra}"; flags go before --`)),
+        message: expect.stringMatching(new RegExp(`also got "${extra}"; quote a flag value that contains spaces, and put any flags before --`)),
       })
     );
     spy.mockRestore();
