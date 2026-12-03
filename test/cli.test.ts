@@ -14,6 +14,18 @@ jest.mock('../src/commands/monitor.js', () => ({
 jest.mock('../src/commands/search-optimizations.js', () => ({
   run: jest.fn(),
 }));
+jest.mock('../src/commands/close-optimization.js', () => ({
+  run: jest.fn().mockResolvedValue(0),
+}));
+jest.mock('../src/commands/triage-optimizations.js', () => ({
+  run: jest.fn().mockResolvedValue(0),
+}));
+jest.mock('../src/commands/claim-optimization.js', () => ({
+  run: jest.fn().mockResolvedValue(0),
+}));
+jest.mock('../src/commands/complete-optimization.js', () => ({
+  run: jest.fn().mockResolvedValue(0),
+}));
 jest.mock('../src/commands/search-feedback.js', () => ({
   run: jest.fn(),
 }));
@@ -114,6 +126,10 @@ import { createTmpHome, TmpHome } from './helpers/tmp-home.js';
 import { run as runClaudeCommand } from '../src/commands/claude.js';
 import { run as runMonitorCommand } from '../src/commands/monitor.js';
 import { run as runSearchOptimizationsCommand } from '../src/commands/search-optimizations.js';
+import { run as runCloseOptimizationCommand } from '../src/commands/close-optimization.js';
+import { run as runTriageOptimizationsCommand } from '../src/commands/triage-optimizations.js';
+import { run as runClaimOptimizationCommand } from '../src/commands/claim-optimization.js';
+import { run as runCompleteOptimizationCommand } from '../src/commands/complete-optimization.js';
 import { run as runSearchFeedbackCommand } from '../src/commands/search-feedback.js';
 import { run as runGetFeedbackCommand } from '../src/commands/get-feedback.js';
 import { run as runFetchLogCommand } from '../src/commands/fetch-log.js';
@@ -254,6 +270,10 @@ describe('run', () => {
     (runClaudeCommand as jest.Mock).mockResolvedValue(0);
     (runMonitorCommand as jest.Mock).mockResolvedValue(0);
     (runSearchOptimizationsCommand as jest.Mock).mockResolvedValue(0);
+    (runCloseOptimizationCommand as jest.Mock).mockResolvedValue(0);
+    (runTriageOptimizationsCommand as jest.Mock).mockResolvedValue(0);
+    (runClaimOptimizationCommand as jest.Mock).mockResolvedValue(0);
+    (runCompleteOptimizationCommand as jest.Mock).mockResolvedValue(0);
     (runSearchFeedbackCommand as jest.Mock).mockResolvedValue(0);
     (runGetFeedbackCommand as jest.Mock).mockResolvedValue(0);
     (runLinkFeedbackCommand as jest.Mock).mockResolvedValue(0);
@@ -278,6 +298,10 @@ describe('run', () => {
     (runClaudeCommand as jest.Mock).mockReset();
     (runMonitorCommand as jest.Mock).mockReset();
     (runSearchOptimizationsCommand as jest.Mock).mockReset();
+    (runCloseOptimizationCommand as jest.Mock).mockReset();
+    (runTriageOptimizationsCommand as jest.Mock).mockReset();
+    (runClaimOptimizationCommand as jest.Mock).mockReset();
+    (runCompleteOptimizationCommand as jest.Mock).mockReset();
     (runSearchFeedbackCommand as jest.Mock).mockReset();
     (runGetFeedbackCommand as jest.Mock).mockReset();
     (runLinkFeedbackCommand as jest.Mock).mockReset();
@@ -340,9 +364,136 @@ describe('run', () => {
     expect(code).toBe(1);
   });
 
-  test('close-optimization with id but no reason returns exit 1', async () => {
-    const code = await run(['close-optimization', 'abc-123']);
+  test('close-optimization with id but no --reason-code returns exit 1', async () => {
+    const code = await run(['close-optimization', 'abc-123', 'shipped it']);
     expect(code).toBe(1);
+    expect(runCloseOptimizationCommand).not.toHaveBeenCalled();
+  });
+
+  test('close-optimization without --reason-code names the codes in --json mode', async () => {
+    const { logger } = await import('../src/logger.js');
+    const spy = jest.spyOn(logger, 'json').mockImplementation(() => undefined);
+    const code = await run(['close-optimization', 'abc-123', '--json']);
+    expect(code).toBe(1);
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ ok: false, error: 'INVALID_ARGS', message: expect.stringContaining('too_risky') }));
+    spy.mockRestore();
+  });
+
+  test('close-optimization dispatches the reason code and the positional note', async () => {
+    const code = await run(['close-optimization', 'abc-123', '--reason-code', 'not_now', 'later', 'this', 'quarter', '--json']);
+    expect(code).toBe(0);
+    expect(runCloseOptimizationCommand).toHaveBeenCalledWith({
+      id: 'abc-123', reasonCode: 'not_now', reason: 'later this quarter', json: true,
+    });
+  });
+
+  test('close-optimization dispatches with only a reason code', async () => {
+    await run(['close-optimization', 'abc-123', '--reason-code=other']);
+    expect(runCloseOptimizationCommand).toHaveBeenCalledWith({ id: 'abc-123', reasonCode: 'other' });
+  });
+
+  test('triage-optimizations dispatches with defaults', async () => {
+    const code = await run(['triage-optimizations']);
+    expect(code).toBe(0);
+    expect(runTriageOptimizationsCommand).toHaveBeenCalledWith({});
+  });
+
+  test('triage-optimizations dispatches --repo, --limit, --json and --client-id', async () => {
+    await run(['triage-optimizations', '--repo', 'git@github.com:acme/app.git', '--limit', '5', '--json', '--client-id', 'acme']);
+    expect(runTriageOptimizationsCommand).toHaveBeenCalledWith({
+      repo: 'git@github.com:acme/app.git', limit: 5, json: true, clientId: 'acme',
+    });
+  });
+
+  test('triage-optimizations --repo-auto does not swallow the next flag', async () => {
+    await run(['triage-optimizations', '--repo-auto', '--json']);
+    expect(runTriageOptimizationsCommand).toHaveBeenCalledWith({ repoAuto: true, json: true });
+  });
+
+  test('triage-optimizations rejects --repo with --repo-auto', async () => {
+    const code = await run(['triage-optimizations', '--repo', 'x', '--repo-auto']);
+    expect(code).toBe(1);
+    expect(runTriageOptimizationsCommand).not.toHaveBeenCalled();
+  });
+
+  test.each(['abc', '0', '51', '-1'])('triage-optimizations rejects --limit %s', async (limit) => {
+    const code = await run(['triage-optimizations', `--limit=${limit}`]);
+    expect(code).toBe(1);
+    expect(runTriageOptimizationsCommand).not.toHaveBeenCalled();
+  });
+
+  test('claim-optimization requires an <id>', async () => {
+    const code = await run(['claim-optimization']);
+    expect(code).toBe(1);
+    expect(runClaimOptimizationCommand).not.toHaveBeenCalled();
+  });
+
+  test('claim-optimization dispatches the work item url', async () => {
+    await run(['claim-optimization', 'opt-1', '--work-item-url', 'https://example.com/issues/1', '--json']);
+    expect(runClaimOptimizationCommand).toHaveBeenCalledWith({
+      id: 'opt-1', workItemUrl: 'https://example.com/issues/1', json: true,
+    });
+  });
+
+  test('claim-optimization rejects a bare --work-item-url', async () => {
+    const code = await run(['claim-optimization', 'opt-1', '--work-item-url']);
+    expect(code).toBe(1);
+    expect(runClaimOptimizationCommand).not.toHaveBeenCalled();
+  });
+
+  test('complete-optimization requires an <id> and a --note', async () => {
+    expect(await run(['complete-optimization'])).toBe(1);
+    expect(await run(['complete-optimization', 'opt-1'])).toBe(1);
+    expect(await run(['complete-optimization', 'opt-1', '--note', '  '])).toBe(1);
+    expect(runCompleteOptimizationCommand).not.toHaveBeenCalled();
+  });
+
+  test('complete-optimization dispatches the note and PR url', async () => {
+    await run(['complete-optimization', 'opt-1', '--note', 'Added the index', '--pr-url', 'https://example.com/pull/2']);
+    expect(runCompleteOptimizationCommand).toHaveBeenCalledWith({
+      id: 'opt-1', note: 'Added the index', prUrl: 'https://example.com/pull/2',
+    });
+  });
+
+  test.each([
+    ['claim-optimization', runClaimOptimizationCommand, ['opt-1'], { id: 'opt-1' }],
+    ['complete-optimization', runCompleteOptimizationCommand, ['opt-1', '--note', 'n'], { id: 'opt-1', note: 'n' }],
+    ['close-optimization', runCloseOptimizationCommand, ['opt-1', '--reason-code', 'not_relevant'], { id: 'opt-1', reasonCode: 'not_relevant' }],
+  ])('%s dispatches --repo and --repo-auto, and rejects both together', async (command, runner, argv, base) => {
+    await run([command, ...argv, '--repo', 'git@github.com:acme/app.git']);
+    expect(runner).toHaveBeenLastCalledWith({ ...base, repo: 'git@github.com:acme/app.git' });
+    await run([command, ...argv, '--repo-auto', '--json']);
+    expect(runner).toHaveBeenLastCalledWith({ ...base, repoAuto: true, json: true });
+    await run([command, ...argv]);
+    expect(runner).toHaveBeenLastCalledWith(base);
+    (runner as jest.Mock).mockClear();
+    expect(await run([command, ...argv, '--repo', 'x', '--repo-auto'])).toBe(1);
+    expect(await run([command, ...argv, '--repo'])).toBe(1);
+    expect(runner).not.toHaveBeenCalled();
+  });
+
+  test('triage-optimizations rejects a bare --repo', async () => {
+    expect(await run(['triage-optimizations', '--repo'])).toBe(1);
+    expect(runTriageOptimizationsCommand).not.toHaveBeenCalled();
+  });
+
+  test('close-optimization --repo-auto does not swallow the positional note', async () => {
+    await run(['close-optimization', 'opt-1', '--reason-code', 'not_relevant', '--repo-auto', 'wrong', 'stack']);
+    expect(runCloseOptimizationCommand).toHaveBeenCalledWith({
+      id: 'opt-1', reasonCode: 'not_relevant', repoAuto: true, reason: 'wrong stack',
+    });
+  });
+
+  test('command help for the triage commands tells agents to review stale assignments first', async () => {
+    const { logger } = await import('../src/logger.js');
+    for (const command of ['triage-optimizations', 'claim-optimization', 'get-optimization']) {
+      const spy = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      expect(await run([command, '--help'])).toBe(0);
+      const help = spy.mock.calls.map(([msg]) => msg as string).join('\n');
+      expect(help).toMatch(/review them first/i);
+      expect(help).toContain('complete-optimization');
+      spy.mockRestore();
+    }
   });
 
   test('update-optimization without id returns exit 1', async () => {

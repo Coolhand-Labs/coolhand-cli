@@ -1,6 +1,7 @@
-import { CliError, ExitCode } from '../errors.js';
-import { logger, redact } from '../logger.js';
+import { ExitCode } from '../errors.js';
+import { logger } from '../logger.js';
 import { mcpCall } from './mcp-call.js';
+import { STALE_ASSIGNMENT_GUIDANCE, assignmentOf, describeAssignment, isStale, reportError } from './optimization-handoff.js';
 import type { GetOptimizationOptions } from '../types.js';
 
 const SUMMARY_FIELDS: Array<{ key: string; label: string }> = [
@@ -33,6 +34,10 @@ function stripOrchestratorMessages(r: Record<string, unknown>): Record<string, u
   return rest;
 }
 
+function staleGuidance(r: Record<string, unknown>): { guidance?: string } {
+  return isStale(r) ? { guidance: STALE_ASSIGNMENT_GUIDANCE } : {};
+}
+
 function printSummary(r: Record<string, unknown>): void {
   for (const { key, label } of SUMMARY_FIELDS) {
     const v = r[key];
@@ -55,40 +60,42 @@ export async function run(opts: GetOptimizationOptions): Promise<number> {
 
     if (opts.json) {
       if (opts.full) {
-        logger.json({ ok: true, result });
+        logger.json({ ok: true, result, ...staleGuidance(r) });
       } else {
         const wrapper = result as Record<string, unknown>;
         const stripped = isWrapped(wrapper)
           ? { ...wrapper, optimization: stripOrchestratorMessages(r) }
           : stripOrchestratorMessages(r);
-        logger.json({ ok: true, result: stripped });
+        logger.json({ ok: true, result: stripped, ...staleGuidance(r) });
       }
       return ExitCode.OK;
     }
 
     printSummary(r);
+    const assignment = assignmentOf(r);
+    if (assignment) {
+      logger.info(`Assignment: ${describeAssignment(assignment)}`);
+      if (isStale(r)) {
+        logger.info(STALE_ASSIGNMENT_GUIDANCE);
+      }
+    }
     if (typeof r.pr_number === 'number' && typeof r.pr_url === 'string') {
       logger.info(`PR: #${r.pr_number} ${r.pr_url}`);
     }
     if (typeof r.coding_prompt === 'string') {
       logger.info(`\n--- Coding Prompt ---\n${r.coding_prompt}`);
     }
+    if (typeof r.agent_instructions === 'string' && r.agent_instructions.length > 0) {
+      logger.info(`\n--- Agent Instructions ---\n${r.agent_instructions}`);
+    }
     logger.info(
-      `\nNext steps:\n  coolhand close-optimization ${opts.id} "<reason>"\n  coolhand update-optimization ${opts.id} [--title V] [--analysis V] [--plan V]`
+      `\nNext steps:\n  coolhand claim-optimization ${opts.id} [--work-item-url URL]\n  coolhand complete-optimization ${opts.id} --note "<what changed>" [--pr-url URL]\n  coolhand close-optimization ${opts.id} --reason-code <code> ["<note>"]\n  coolhand update-optimization ${opts.id} [--title V] [--analysis V] [--plan V]`
     );
     if (opts.full && r.orchestrator_messages !== undefined) {
       logger.info(`\n--- Orchestrator Messages (--full) ---\n${JSON.stringify(r.orchestrator_messages, null, 2)}`);
     }
     return ExitCode.OK;
   } catch (err) {
-    if (err instanceof CliError) {
-      if (opts.json) {
-        logger.json({ ok: false, error: err.code, message: redact(err.message) });
-      } else {
-        logger.info(`Error: ${redact(err.message)} [${err.code}]`);
-      }
-      return err.exitCode;
-    }
-    throw err;
+    return reportError(err, opts.json);
   }
 }
