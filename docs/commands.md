@@ -483,14 +483,15 @@ coolhand get-experiment-by-key <key> [--client-id ID] [--json]
 
 Fetches one experiment, by the hashid `list-experiments` returns or by the key it was registered
 with. Both print its fields, its arms, its Squishling revisions (one per fingerprint, with its share
-of traffic; a fingerprint longer than 12 characters is shortened, and `--json` has it in full) and its last evaluation (`result`, as JSON). An arm with no template is scored on the
-logs tagged with it, and the command prints the `declared` value to send on those logs. Quote a key
-that contains `#` or `?`. Each command takes one argument: a second one (such as a flag typed after
-`--`) is rejected as `INVALID_ARGS`, as it is for `update-experiment`. A key with an empty, `.` or `..` path part (`a//b`,
-`exp/`, `a/../b`) can't be looked up by key; use its id. A key no experiment can have (blank, over
-255 characters, leading or trailing whitespace, control or invisible characters) is rejected as
-`INVALID_ARGS` without a request. An unknown id or key, and another client's, return "not found"
-(by key, a public key stored in the private-key slot can too).
+of traffic; a fingerprint longer than 12 characters is shortened, and `--json` has it in full) and
+its last evaluation (`result`, as JSON). An arm with no template is scored on the logs tagged with
+it, and the command prints the `declared` value to send on those logs. Quote a key that contains `#`
+or `?`. Each command takes one argument: a second one (such as a flag typed after `--`) is rejected
+as `INVALID_ARGS`, as it is for `update-experiment`. A key with an empty, `.` or `..` path part
+(`a//b`, `exp/`, `a/../b`) can't be looked up by key; use its id. A key no experiment can have
+(blank, over 255 characters, leading or trailing whitespace, control or invisible characters) is
+rejected as `INVALID_ARGS` without a request. An unknown id or key, and another client's, return
+"not found" (by key, a public key stored in the private-key slot can too).
 
 | Flag | Description |
 |------|-------------|
@@ -548,10 +549,10 @@ coolhand update-experiment <experiment-id> [--name NAME] [--hypothesis TEXT] [--
 
 Changes an experiment and prints it; only the flags given are sent, and at least one is required.
 `--primary-metric` and `--evaluate-at` apply only while the test is running (changing either
-re-scores it). `--status concluded` ends a running test and scores it one last time over its traffic so far;
-`--status cancelled` stops it. A test that hasn't started yet can only be cancelled (the server
-refuses `concluded` with a `422`). A concluded or cancelled test can't be reopened. Works on detected
-tests too.
+re-scores it). `--status concluded` ends a running test and scores it one last time over its traffic
+so far; `--status cancelled` stops it. A test that hasn't started yet can only be cancelled (the
+server refuses `concluded` with a `422`). A concluded or cancelled test can't be reopened. Works on
+detected tests too.
 
 | Flag | Description |
 |------|-------------|
