@@ -63,8 +63,13 @@ coolhand search-optimizations --status proposed --sort-by impact_desc
 # Inspect one in full (human-readable by default; add --json for scripting)
 coolhand get-optimization opt-123
 
-# Apply the fix, then close it out with a reason
-coolhand close-optimization opt-123 "Added the suggested index; verified query latency dropped from 800ms to 120ms in staging."
+# Coding agents: list what to work on (review stale assignments first), claim one, then report back
+coolhand triage-optimizations --repo-auto
+coolhand claim-optimization opt-123 --repo-auto --work-item-url https://github.com/acme/app/issues/42
+coolhand complete-optimization opt-123 --repo-auto --note "Added the suggested index; query latency dropped from 800ms to 120ms in staging." --pr-url https://github.com/acme/app/pull/57
+
+# Or turn one down with a reason code
+coolhand close-optimization opt-123 --repo-auto --reason-code not_relevant "We no longer use that endpoint."
 ```
 
 `get-optimization` prints a scannable summary by default — title, status, impact/complexity, analysis, and plan — not a raw JSON dump. Internal agent transcript data (`orchestrator_messages`) is only included with `--full`. See [docs/commands.md](./docs/commands.md) for the full flag reference, including `update-optimization` for editing an optimization's fields in place.
@@ -84,18 +89,27 @@ coolhand close-optimization opt-123 "Added the suggested index; verified query l
 | `coolhand list-workloads` | List workloads with optional search and pagination |
 | `coolhand get-workload` | Fetch a single workload by ID |
 | `coolhand update-workload` | Update a workload's name and/or description |
+| `coolhand get-realized-savings` | Show the savings realized by switching templates or models, per workload |
 | `coolhand search-workloads` | List and search workloads, optionally with cost and performance metrics |
 | `coolhand search-templates` | List and search LLM request templates |
 | `coolhand get-template` | Fetch a single template by ID, with its prompt patterns |
 | `coolhand list-step-templates` | List the skills and recurring steps detected in captured agent sessions |
 | `coolhand get-step-template` | Fetch a single step template by its integer ID, with metrics |
+| `coolhand list-experiments` | List A/B tests (experiments), filtered by status, origin, kind or workload |
+| `coolhand get-experiment` | Fetch one experiment by ID, with its arms and last evaluation |
+| `coolhand get-experiment-by-key` | Fetch one experiment by the key it was registered with |
+| `coolhand register-experiment` | Register an A/B test for Coolhand to score |
+| `coolhand update-experiment` | Change an experiment, or end it as concluded or cancelled |
 | `coolhand search-help-articles` | Search or list Coolhand help center articles (no login needed) |
 | `coolhand get-help-article` | Read one help center article by slug, with its markdown body |
 | `coolhand list-help-categories` | List help center sections and their allowed tags |
 | `coolhand search-optimizations` | List and filter optimization records |
 | `coolhand get-optimization` | Fetch a single optimization by ID |
 | `coolhand update-optimization` | Update an optimization's fields |
-| `coolhand close-optimization` | Close an optimization with a reason |
+| `coolhand triage-optimizations` | List optimizations to work on next, with assignments and stale ones marked (`--repo-auto` also lists ones not yet matched to a repo) |
+| `coolhand claim-optimization` | Assign an optimization to yourself (metadata only; never conflicts); `--repo-auto` teaches Coolhand which repo it belongs to |
+| `coolhand complete-optimization` | Report that you implemented an optimization (`--repo-auto` records its repo) |
+| `coolhand close-optimization` | Dismiss an optimization with a reason code (`--repo-auto` scopes `not_relevant` to this repo) |
 | `coolhand search-feedback` | Search and filter feedback records |
 | `coolhand get-feedback` | Fetch a single feedback record by ID |
 | `coolhand link-feedback` | Link feedback records to an optimization in bulk |
