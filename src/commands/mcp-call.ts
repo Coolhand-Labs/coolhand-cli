@@ -88,8 +88,9 @@ async function callTool(privateKey: string, baseUrl: string, toolName: string, a
     throw new CliError('INVALID_BASE_URL', `Invalid base_url for client: ${baseUrl} (${(err as Error).message})`);
   }
 
+  let result: unknown;
   try {
-    return await mcp.mcpCall(toolName, args);
+    result = await mcp.mcpCall(toolName, args);
   } catch (err) {
     // A 401 means the stored private key was rejected. Re-add the login hint that
     // lived in the CLI before /mcp moved into coolhand-node.
@@ -100,4 +101,32 @@ async function callTool(privateKey: string, baseUrl: string, toolName: string, a
         : '';
     throw new CliError('MCP_ERROR', `${(err as Error).message}${hint}`);
   }
+  const failure = toolFailureMessage(result);
+  if (failure !== undefined) {
+    // Same masking coolhand-node applies to its own error messages.
+    throw new CliError('MCP_ERROR', privateKey ? failure.split(privateKey).join('[redacted]') : failure);
+  }
+  return result;
+}
+
+/**
+ * The server's text when a tool result is flagged `isError: true` (an MCP tool-level failure such as
+ * rejected arguments), so it fails like any other server error instead of being returned as a success.
+ * coolhand-node already throws for a `{ error: "..." }` result; this covers the `isError` envelope.
+ */
+function toolFailureMessage(result: unknown): string | undefined {
+  if (result === null || typeof result !== 'object' || (result as { isError?: unknown }).isError !== true) {
+    return undefined;
+  }
+  const content = (result as { content?: unknown }).content;
+  const text = Array.isArray(content)
+    ? content
+        .map((block) => {
+          const b = block as { type?: unknown; text?: unknown } | null;
+          return b?.type === 'text' ? b.text : undefined;
+        })
+        .filter((t): t is string => typeof t === 'string' && t.length > 0)
+        .join('\n')
+    : '';
+  return text || 'The tool call failed (the server returned an error with no message)';
 }
