@@ -1,3 +1,4 @@
+import type { ListExperimentsParams, RegisterExperimentParams, UpdateExperimentParams } from 'coolhand-node';
 import type { HookAgent } from './hooks/types.js';
 
 export interface ClientEntry {
@@ -171,6 +172,11 @@ export interface SearchWorkloadsOptions {
   clientId?: string;
 }
 
+export interface GetRealizedSavingsOptions {
+  json?: boolean;
+  clientId?: string;
+}
+
 export interface GetTemplateOptions {
   id: string;
   /** `--no-metrics`: send `includeMetrics: false` (the server includes metrics by default). */
@@ -196,6 +202,42 @@ export interface GetStepTemplateOptions {
   id: number;
   /** `--no-metrics`: send `includeMetrics: false` (the server includes metrics by default). */
   noMetrics?: boolean;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface ListExperimentsOptions {
+  status?: ListExperimentsParams['status'];
+  origin?: ListExperimentsParams['origin'];
+  kind?: ListExperimentsParams['kind'];
+  workloadId?: string;
+  page?: number;
+  perPage?: number;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface GetExperimentOptions {
+  id: string;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface GetExperimentByKeyOptions {
+  key: string;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface RegisterExperimentOptions {
+  experiment: RegisterExperimentParams;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface UpdateExperimentOptions {
+  id: string;
+  changes: UpdateExperimentParams;
   json?: boolean;
   clientId?: string;
 }
@@ -246,8 +288,48 @@ export interface GetOptimizationOptions {
 }
 
 export interface CloseOptimizationOptions {
+  repo?: string;
+  repoAuto?: boolean;
   id: string;
-  reason: string;
+  reasonCode: string;
+  reason?: string;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface TriageOptimizationsOptions {
+  repo?: string;
+  repoAuto?: boolean;
+  limit?: number;
+  json?: boolean;
+  clientId?: string;
+}
+
+export type InboxHookOutput = 'claude' | 'plain' | 'json';
+
+export interface InboxOptions {
+  /** The repository's git remote, in any form. Without it (or `repoAuto`) the current directory's `origin` is used. */
+  repo?: string;
+  repoAuto?: boolean;
+  hookOutput?: InboxHookOutput;
+  clientId?: string;
+}
+
+export interface ClaimOptimizationOptions {
+  repo?: string;
+  repoAuto?: boolean;
+  id: string;
+  workItemUrl?: string;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface CompleteOptimizationOptions {
+  repo?: string;
+  repoAuto?: boolean;
+  id: string;
+  note: string;
+  prUrl?: string;
   json?: boolean;
   clientId?: string;
 }
@@ -438,6 +520,39 @@ export interface MonitorOptions {
   // Arguments to forward verbatim to that CLI.
   args: string[];
   clientId?: string;
+}
+
+export interface PaperclipInstallOptions {
+  clientId?: string;
+  json?: boolean;
+  /** Print the planned changes and API calls without sending any write. */
+  dryRun?: boolean;
+  /** Remove the agent, routine and secret that a previous install created. */
+  uninstall?: boolean;
+  /** Also create a webhook trigger on the routine (its URL and secret are shown once). */
+  webhook?: boolean;
+  paperclipUrl?: string;
+  /** Company id or exact name. */
+  company?: string;
+  /** Project id or exact name. */
+  project?: string;
+  /** Lead (implementing) agent id or exact name. */
+  leadAgent?: string;
+  dailyCap?: number;
+  /** Skills to import from Coolhand-Labs/skills (--skill, repeatable). */
+  skills?: string[];
+  /** Continue on a Paperclip version outside the tested range. */
+  allowUntestedVersion?: boolean;
+}
+
+export interface PaperclipHeartbeatOptions {
+  /** Stored client to fall back to when the agent was not handed COOLHAND_PRIVATE_KEY. */
+  clientId?: string;
+  json?: boolean;
+  /** Plan only: Paperclip and Coolhand writes are listed, not sent, and the run issue is left open. */
+  dryRun?: boolean;
+  /** Continue on a Paperclip version outside the tested range. */
+  allowUntestedVersion?: boolean;
 }
 
 export const DEFAULT_BASE_URL = 'https://coolhandlabs.com';

@@ -1,3 +1,11 @@
+import type {
+  ExperimentArmRole,
+  ExperimentOrigin,
+  ExperimentPrimaryMetric,
+  RegisterExperimentArm,
+  RegisterExperimentParams,
+  UpdateExperimentParams,
+} from 'coolhand-node';
 import { CliError, ExitCode } from './errors.js';
 import { logger, redact } from './logger.js';
 import { PACKAGE_VERSION } from './version.js';
@@ -9,11 +17,19 @@ import { run as runClients } from './commands/clients.js';
 import { run as runSearchOptimizations } from './commands/search-optimizations.js';
 import { run as runGetOptimization } from './commands/get-optimization.js';
 import { run as runCloseOptimization } from './commands/close-optimization.js';
+import { run as runTriageOptimizations } from './commands/triage-optimizations.js';
+import { run as runClaimOptimization } from './commands/claim-optimization.js';
+import { run as runCompleteOptimization } from './commands/complete-optimization.js';
+import { REASON_CODES, STALE_ASSIGNMENT_HELP } from './commands/optimization-handoff.js';
+import { REPO_AUTO_FLAG_HELP, REPO_FLAG_HELP, type RepoOptions } from './commands/optimization-repo.js';
 import { run as runUpdate } from './commands/update.js';
 import { run as runAutoUpdate, maybeAutoUpdate } from './auto-update/index.js';
 import { run as runUpdateOptimization } from './commands/update-optimization.js';
+import { run as runPaperclipHeartbeat } from './commands/paperclip-heartbeat.js';
+import { run as runPaperclipInstall } from './commands/paperclip-install.js';
 import { run as runWildcard } from './commands/wildcard.js';
 import { run as runCaptureTurn } from './commands/capture-turn.js';
+import { INBOX_REFRESH_AFTER_MS, runInboxCommand, runInboxRefreshCommand } from './commands/inbox.js';
 import { isCaptureDisabled } from './hooks/disabled.js';
 import { logHookEvent } from './hooks/hook-log.js';
 import { HOOK_AGENTS, type HookAgent } from './hooks/types.js';
@@ -34,9 +50,14 @@ import { run as runFetchLog } from './commands/fetch-log.js';
 import { run as runSearchLogs } from './commands/search-logs.js';
 import { run as runSearchTemplates } from './commands/search-templates.js';
 import { run as runSearchWorkloads } from './commands/search-workloads.js';
+import { run as runGetRealizedSavings } from './commands/get-realized-savings.js';
 import { run as runGetTemplate } from './commands/get-template.js';
 import { run as runListStepTemplates } from './commands/list-step-templates.js';
 import { run as runGetStepTemplate } from './commands/get-step-template.js';
+import { run as runListExperiments } from './commands/list-experiments.js';
+import { run as runGetExperiment, runByKey as runGetExperimentByKey } from './commands/get-experiment.js';
+import { run as runRegisterExperiment } from './commands/register-experiment.js';
+import { run as runUpdateExperiment } from './commands/update-experiment.js';
 import { run as runFlushPending, spawnBackgroundFlush } from './commands/flush-pending.js';
 import { run as runSearchFeedback } from './commands/search-feedback.js';
 import { run as runGetFeedback } from './commands/get-feedback.js';
@@ -58,7 +79,12 @@ import type {
   SearchOptimizationsOptions,
   GetOptimizationOptions,
   CloseOptimizationOptions,
+  TriageOptimizationsOptions,
+  ClaimOptimizationOptions,
+  CompleteOptimizationOptions,
   UpdateOptimizationOptions,
+  PaperclipHeartbeatOptions,
+  PaperclipInstallOptions,
   ComplaintBoxOptions,
   CaptureTurnOptions,
   AnalyzeClaudeSessionsOptions,
@@ -79,9 +105,15 @@ import type {
   SearchLogsOptions,
   SearchTemplatesOptions,
   SearchWorkloadsOptions,
+  GetRealizedSavingsOptions,
   GetTemplateOptions,
   ListStepTemplatesOptions,
   GetStepTemplateOptions,
+  ListExperimentsOptions,
+  GetExperimentOptions,
+  GetExperimentByKeyOptions,
+  RegisterExperimentOptions,
+  UpdateExperimentOptions,
   SearchReferencedFilesOptions,
   ListReferencedFileSessionsOptions,
   HelpCenterReadOptions,
@@ -101,12 +133,19 @@ interface CommandMeta {
   oneLiner: string;
   usage: string;
   options: Array<{ flag: string; description: string }>;
+  notes?: string;
 }
 
-const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare']);
+const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version', 'repo-auto']);
 
 /** Flags whose repeated occurrences accumulate into an array instead of overwriting. */
-const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclude-skill', 'source']);
+const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclude-skill', 'source', 'arm']);
+
+/**
+ * Repeatable flags whose command rejects an occurrence without a value. Once given bare, the flag
+ * stays `true` so neither an earlier nor a later value can hide the missing one.
+ */
+const STICKY_BARE_FLAGS = new Set(['arm']);
 
 const COMMANDS: CommandMeta[] = [
   {
@@ -196,15 +235,59 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
+    notes: `Shows the assignment and, for a proposed optimization, agent_instructions (a brief for a coding agent). ${STALE_ASSIGNMENT_HELP}`,
   },
   {
-    name: 'close-optimization',
-    oneLiner: 'Close an optimization with a reason',
-    usage: 'coolhand close-optimization <id> <reason> [options]',
+    name: 'triage-optimizations',
+    oneLiner: 'List optimizations to work on next, with who is assigned and which assignments are stale',
+    usage: 'coolhand triage-optimizations [--repo REMOTE | --repo-auto] [--limit N] [options]',
     options: [
+      { flag: '--repo REMOTE', description: 'Your git remote URL (SSH or HTTPS), sent to the server for repository matching; also lists optimizations not yet matched to any repo' },
+      { flag: '--repo-auto', description: REPO_AUTO_FLAG_HELP },
+      { flag: '--limit N', description: 'How many to list (default: 10, max: 50)' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
+    notes: STALE_ASSIGNMENT_HELP,
+  },
+  {
+    name: 'claim-optimization',
+    oneLiner: 'Assign an optimization to yourself (never conflicts; claiming again refreshes it)',
+    usage: 'coolhand claim-optimization <id> [--work-item-url URL] [--repo REMOTE | --repo-auto] [options]',
+    options: [
+      { flag: '--repo REMOTE', description: `Your git remote URL (SSH or HTTPS). ${REPO_FLAG_HELP}` },
+      { flag: '--repo-auto', description: REPO_AUTO_FLAG_HELP },
+      { flag: '--work-item-url URL', description: 'http(s) URL of the issue or pull request tracking the work' },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+    notes: `Assignment is only a hint, not a lock: the optimization stays proposed and you take over from any previous assignee. ${STALE_ASSIGNMENT_HELP}`,
+  },
+  {
+    name: 'complete-optimization',
+    oneLiner: 'Report that you implemented an optimization',
+    usage: 'coolhand complete-optimization <id> --note TEXT [--pr-url URL] [--repo REMOTE | --repo-auto] [options]',
+    options: [
+      { flag: '--repo REMOTE', description: `Your git remote URL (SSH or HTTPS). ${REPO_FLAG_HELP}` },
+      { flag: '--repo-auto', description: REPO_AUTO_FLAG_HELP },
+      { flag: '--note TEXT', description: 'What was changed and where (required, max 5,000 characters)' },
+      { flag: '--pr-url URL', description: 'http(s) URL of the pull request with the change' },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'close-optimization',
+    oneLiner: 'Dismiss an optimization with a reason code',
+    usage: 'coolhand close-optimization <id> --reason-code CODE [note] [--repo REMOTE | --repo-auto] [options]',
+    options: [
+      { flag: '--reason-code CODE', description: `Why it is dismissed (required): ${REASON_CODES.join(', ')}` },
+      { flag: '--repo REMOTE', description: `Your git remote URL (SSH or HTTPS). ${REPO_FLAG_HELP}` },
+      { flag: '--repo-auto', description: REPO_AUTO_FLAG_HELP },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+    notes: 'The optional positional note explains the dismissal (quote it if it contains spaces). With --repo or --repo-auto, --reason-code not_relevant marks the optimization rejected for that repo only.',
   },
   {
     name: 'update-optimization',
@@ -215,6 +298,27 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--analysis VALUE', description: 'New analysis text' },
       { flag: '--plan VALUE', description: 'New optimization plan' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'paperclip',
+    oneLiner: 'Connect Coolhand to a Paperclip company (paperclip install, paperclip heartbeat)',
+    usage: 'coolhand paperclip install --lead-agent AGENT [options]\n  coolhand paperclip install --uninstall [--company ID|NAME] [options]\n  coolhand paperclip heartbeat [--dry-run] [options]',
+    options: [
+      { flag: 'install', description: 'Create or update the Coolhand agent, secret, skills and daily routine (safe to re-run)' },
+      { flag: 'heartbeat', description: 'What the Coolhand agent runs on each routine fire: sync optimizations into Paperclip issues and reconcile them back. Runs inside a Paperclip agent run; --dry-run, --allow-untested-version, --client-id and --json apply' },
+      { flag: '--lead-agent AGENT', description: 'Agent (id or name) that implements optimizations; it gets the imported skills (required to install)' },
+      { flag: '--paperclip-url URL', description: 'Paperclip server (default: http://127.0.0.1:3100). A board key goes in COOLHAND_PAPERCLIP_BOARD_KEY unless the server is local_trusted' },
+      { flag: '--company ID|NAME', description: 'Paperclip company (optional when there is only one)' },
+      { flag: '--project ID|NAME', description: 'Project for the routine and its issues (default: create "Coolhand optimizations")' },
+      { flag: '--daily-cap N', description: 'Most implementation issues the heartbeat opens per day, saved for it (default: 3)' },
+      { flag: '--webhook', description: 'Also add a webhook trigger; its URL and secret are shown once' },
+      { flag: '--skill NAME', description: 'Skill to import from Coolhand-Labs/skills (repeatable; default: coolhand-triage)' },
+      { flag: '--uninstall', description: 'Remove the agent, routine and secret; issues are left alone' },
+      { flag: '--dry-run', description: 'Print the planned changes and API calls without changing anything' },
+      { flag: '--allow-untested-version', description: 'Continue on a Paperclip version this CLI was not tested with' },
+      { flag: '--client-id ID', description: 'Use a specific stored client (its private key is stored in Paperclip)' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
   },
@@ -238,16 +342,28 @@ const COMMANDS: CommandMeta[] = [
   {
     name: 'capture-turn',
     oneLiner: 'Agent hook: send the turn that just finished, with the conversation so far, to Coolhand',
-    usage: 'coolhand capture-turn --agent claude|copilot [--skill NAME|PATTERN] [options]   (reads the hook JSON on stdin)',
+    usage: 'coolhand capture-turn --agent claude|copilot|cursor [--skill NAME|PATTERN] [options]   (reads the hook JSON on stdin)',
     options: [
-      { flag: '--agent claude|copilot', description: 'Which agent is calling the hook (required)' },
-      { flag: '--skill NAME', description: "Skill that enabled the hook; sent as metadata (required for --agent copilot, which sends only chats that invoked it). A trailing * is a pattern, for a hook that runs in every session: '*' captures any skill, 'acme-*' any skill named acme-…. Join alternatives with | ('qa-*|other-skill'); each is a prefix pattern or an exact name. Quote the value: an unquoted * is expanded by the shell and an unquoted | starts a pipeline" },
+      { flag: '--agent claude|copilot|cursor', description: 'Which agent is calling the hook (required)' },
+      { flag: '--skill NAME', description: "Skill that enabled the hook; sent as metadata (required for --agent copilot, which sends only chats that invoked it; a plain name only for cursor). A trailing * is a pattern, for a hook that runs in every session: '*' captures any skill, 'acme-*' any skill named acme-…. Join alternatives with | ('qa-*|other-skill'); each is a prefix pattern or an exact name. Quote the value: an unquoted * is expanded by the shell and an unquoted | starts a pipeline" },
       { flag: '--api-key KEY', description: 'Public API key only, never a private key (or set COOLHAND_API_KEY). No login needed' },
       { flag: '--base-url URL', description: 'Coolhand base URL (default: https://coolhandlabs.com)' },
       { flag: '--skill-version V', description: "The skill's version; sent as metadata.skill_version" },
       { flag: '--no-declare', description: "Don't declare a workload for the skill (by default the skill, or the one a --skill pattern matched, gets one workload)" },
       { flag: '--anonymous', description: 'Anonymous machine id instead of the git email or COOLHAND_CAPTURE_USER; also omits the working directory' },
     ],
+  },
+  {
+    name: 'inbox',
+    oneLiner: 'Session-start hook: one line on the optimizations that apply to this repository, read from a local cache',
+    usage: 'coolhand inbox [--repo REMOTE | --repo-auto] [--hook-output claude|plain|json] [options]',
+    options: [
+      { flag: '--repo REMOTE', description: 'The repository git remote (SSH or HTTPS). Only the normalized host/owner/name is cached and sent' },
+      { flag: '--repo-auto', description: "Use the current directory's 'git remote get-url origin' (the default)" },
+      { flag: '--hook-output claude|plain|json', description: "claude: the SessionStart hook JSON that adds the line as context; plain: the line (default); json: the counts and the line" },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+    ],
+    notes: `Never waits on the network: it prints from the cache and refreshes it in a background process when it is older than ${INBOX_REFRESH_AFTER_MS / 60_000} minutes. Prints nothing, and exits 0, when no optimization applies to this repository and none is waiting to be matched to a repo, or on any failure (no key, offline, not a git repository); failures are logged to ~/.coolhand/capture-turns/hook.log. Needs a private key.`,
   },
   {
     name: 'search-feedback',
@@ -517,6 +633,15 @@ const COMMANDS: CommandMeta[] = [
     ],
   },
   {
+    name: 'get-realized-savings',
+    oneLiner: 'Show the savings realized by switching templates or models, with a per-workload breakdown (requires a private key)',
+    usage: 'coolhand get-realized-savings [options]',
+    options: [
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
     name: 'get-template',
     oneLiner: 'Get a single LLM request template by ID, including its prompt patterns and metrics (requires a private key)',
     usage: 'coolhand get-template <template-id> [options]',
@@ -549,6 +674,71 @@ const COMMANDS: CommandMeta[] = [
     usage: 'coolhand get-step-template <step-template-id> [options]',
     options: [
       { flag: '--no-metrics', description: 'Omit the metrics object (included by default)' },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'list-experiments',
+    oneLiner: "List the client's A/B tests (experiments), newest first (requires a private key)",
+    usage: 'coolhand list-experiments [options]',
+    options: [
+      { flag: '--status VALUE', description: 'Filter by status: running, concluded or cancelled' },
+      { flag: '--origin VALUE', description: 'Filter by origin: detected, bakeoff, api, admin or squishling' },
+      { flag: '--kind VALUE', description: 'Filter by kind: model, temperature, provider, mixed, prompt, custom or bakeoff' },
+      { flag: '--workload-id ID', description: 'Filter to a single workload, by workload hashid' },
+      { flag: '--page N', description: 'Page number (default: 1)' },
+      { flag: '--per-page N', description: 'Results per page (default: 25, max: 100)' },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'get-experiment',
+    oneLiner: 'Get one experiment by ID, with its arms and last evaluation (requires a private key)',
+    usage: 'coolhand get-experiment <experiment-id> [options]',
+    options: [
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'get-experiment-by-key',
+    oneLiner: 'Get one experiment by the key it was registered with (requires a private key)',
+    usage: 'coolhand get-experiment-by-key <key> [options]',
+    options: [
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'register-experiment',
+    oneLiner: 'Register an A/B test for Coolhand to score nightly (requires a private key)',
+    usage: 'coolhand register-experiment --key KEY --name NAME --evaluate-at TS --arm SPEC --arm SPEC [options]',
+    options: [
+      { flag: '--key KEY', description: 'Your key for the experiment, unique within the client (required)' },
+      { flag: '--name NAME', description: 'Display name (required)' },
+      { flag: '--evaluate-at TS', description: 'When the test concludes, ISO8601 (required)' },
+      { flag: '--arm SPEC', description: 'Repeat 2-10 times, exactly one champion: key=K,role=champion|challenger[,name=N][,template_id=ID|,template_external_key=K]' },
+      { flag: '--hypothesis TEXT', description: 'What the test is meant to show (max 2000 characters)' },
+      { flag: '--kind VALUE', description: 'model, temperature, provider, mixed, prompt or custom (default: custom)' },
+      { flag: '--primary-metric VALUE', description: 'correctness_pass_rate (default), feedback, failures, correctness_score, cost or latency' },
+      { flag: '--started-at TS', description: 'When traffic starts counting, ISO8601 (default: now)' },
+      { flag: '--workload-id ID', description: 'Workload hashid' },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'update-experiment',
+    oneLiner: 'Change an experiment, or end it with --status concluded|cancelled (requires a private key)',
+    usage: 'coolhand update-experiment <experiment-id> [options]',
+    options: [
+      { flag: '--name NAME', description: 'New display name' },
+      { flag: '--hypothesis TEXT', description: 'New hypothesis (max 2000 characters)' },
+      { flag: '--primary-metric VALUE', description: 'New primary metric (running tests only; re-scores it)' },
+      { flag: '--evaluate-at TS', description: 'New conclusion time, ISO8601 (running tests only)' },
+      { flag: '--status VALUE', description: "End the test: concluded (scores it one last time) or cancelled. A test that hasn't started can only be cancelled. An ended test cannot be reopened" },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
@@ -656,7 +846,7 @@ function buildCommandHelp(meta: CommandMeta): string {
 
 Usage:
   ${meta.usage}
-${optLines}`;
+${optLines}${meta.notes ? `\n${meta.notes}\n` : ''}`;
 }
 
 /**
@@ -737,6 +927,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
   const setValueFlag = (name: string, value: string): void => {
     const prev = flags[name];
+    if (STICKY_BARE_FLAGS.has(name) && prev === true) {
+      return;
+    }
     if (REPEATABLE_FLAGS.has(name) && typeof prev === 'string') {
       flags[name] = [prev, value];
     } else if (REPEATABLE_FLAGS.has(name) && Array.isArray(prev)) {
@@ -868,6 +1061,88 @@ function clientsOptions(parsed: ParsedArgs): ClientsOptions {
   return opts;
 }
 
+function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
+  const opts: PaperclipInstallOptions = {};
+  const strings: Array<[string, 'paperclipUrl' | 'company' | 'project' | 'leadAgent' | 'clientId']> = [
+    ['paperclip-url', 'paperclipUrl'],
+    ['company', 'company'],
+    ['project', 'project'],
+    ['lead-agent', 'leadAgent'],
+    ['client-id', 'clientId'],
+  ];
+  for (const [flag, key] of strings) {
+    const value = parsed.flags[flag];
+    if (value === undefined) {
+      continue;
+    }
+    if (Array.isArray(value)) {
+      throw new CliError('INVALID_ARGS', `--${flag} can only be given once`);
+    }
+    if (typeof value !== 'string' || value === '') {
+      throw new CliError('INVALID_ARGS', `--${flag} requires a value`);
+    }
+    opts[key] = value;
+  }
+  const dailyCap = positiveIntFlag(parsed, 'daily-cap');
+  if (dailyCap !== undefined) {
+    opts.dailyCap = dailyCap;
+  }
+  const skills = stringListFlag(parsed.flags.skill);
+  if (skills) {
+    const bad = skills.find((name) => !/^[a-z0-9][a-z0-9-]*$/i.test(name));
+    if (bad !== undefined) {
+      throw new CliError('INVALID_ARGS', `--skill "${bad}" is not a skill name in Coolhand-Labs/skills (letters, digits and dashes only).`);
+    }
+    opts.skills = skills;
+  }
+  for (const [flag, key] of [
+    ['webhook', 'webhook'],
+    ['uninstall', 'uninstall'],
+    ['dry-run', 'dryRun'],
+    ['allow-untested-version', 'allowUntestedVersion'],
+    ['json', 'json'],
+  ] as const) {
+    if (parsed.flags[flag] === true) {
+      opts[key] = true;
+    }
+  }
+  if (opts.uninstall) {
+    const installOnly = [['--lead-agent', opts.leadAgent], ['--client-id', opts.clientId], ['--project', opts.project], ['--daily-cap', opts.dailyCap], ['--skill', opts.skills], ['--webhook', opts.webhook]]
+      .filter(([, value]) => value !== undefined)
+      .map(([flag]) => flag);
+    if (installOnly.length > 0) {
+      throw new CliError('INVALID_ARGS', `${installOnly.join(', ')} ${installOnly.length > 1 ? 'have' : 'has'} no effect with --uninstall.`);
+    }
+  }
+  return opts;
+}
+
+const HEARTBEAT_FLAGS = new Set(['client-id', 'json', 'dry-run', 'allow-untested-version', 'help', 'h']);
+
+function paperclipHeartbeatOptions(parsed: ParsedArgs): PaperclipHeartbeatOptions {
+  if (parsed.positional.length > 1) {
+    throw new CliError('INVALID_ARGS', `paperclip heartbeat takes no arguments (got "${parsed.positional.slice(1).join(' ')}").`);
+  }
+  const unknown = Object.keys(parsed.flags).filter((flag) => !HEARTBEAT_FLAGS.has(flag));
+  if (unknown.length > 0) {
+    throw new CliError('INVALID_ARGS', `paperclip heartbeat does not take ${unknown.map((f) => `--${f}`).join(', ')}. It reads its settings from the install and from the Paperclip run environment.`);
+  }
+  const opts: PaperclipHeartbeatOptions = {};
+  const clientId = parsed.flags['client-id'];
+  if (clientId !== undefined) {
+    if (typeof clientId !== 'string' || clientId === '') {
+      throw new CliError('INVALID_ARGS', '--client-id requires a value (and can only be given once)');
+    }
+    opts.clientId = clientId;
+  }
+  for (const [flag, key] of [['json', 'json'], ['dry-run', 'dryRun'], ['allow-untested-version', 'allowUntestedVersion']] as const) {
+    if (parsed.flags[flag] === true) {
+      opts[key] = true;
+    }
+  }
+  return opts;
+}
+
 function searchOptimizationsOptions(parsed: ParsedArgs): SearchOptimizationsOptions {
   const opts: SearchOptimizationsOptions = {};
   if (typeof parsed.flags.status === 'string') {
@@ -946,11 +1221,105 @@ function getOptimizationOptions(parsed: ParsedArgs): GetOptimizationOptions {
 
 function closeOptimizationOptions(parsed: ParsedArgs): CloseOptimizationOptions {
   const id = parsed.positional[0];
-  const reason = parsed.positional.slice(1).join(' ').trim();
-  if (!id || !reason) {
-    throw new CliError('INVALID_ARGS', 'close-optimization requires <id> and <reason> arguments');
+  if (!id) {
+    throw new CliError('INVALID_ARGS', 'close-optimization requires an <id> argument');
   }
-  const opts: CloseOptimizationOptions = { id, reason };
+  const reasonCode = parsed.flags['reason-code'];
+  if (typeof reasonCode !== 'string' || reasonCode.length === 0) {
+    throw new CliError(
+      'INVALID_ARGS',
+      `close-optimization requires --reason-code (one of: ${REASON_CODES.join(', ')})`
+    );
+  }
+  const opts: CloseOptimizationOptions = { id, reasonCode };
+  applyRepoFlags(parsed, opts);
+  const reason = parsed.positional.slice(1).join(' ').trim();
+  if (reason) {
+    opts.reason = reason;
+  }
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+function applyRepoFlags(parsed: ParsedArgs, opts: RepoOptions): void {
+  if (parsed.flags['repo-auto'] === true && parsed.flags.repo !== undefined) {
+    throw new CliError('INVALID_ARGS', '--repo and --repo-auto cannot be combined');
+  }
+  if (parsed.flags.repo !== undefined) {
+    if (typeof parsed.flags.repo !== 'string' || parsed.flags.repo.length === 0) {
+      throw new CliError('INVALID_ARGS', '--repo requires a git remote value');
+    }
+    opts.repo = parsed.flags.repo;
+  }
+  if (parsed.flags['repo-auto'] === true) {
+    opts.repoAuto = true;
+  }
+}
+
+function triageOptimizationsOptions(parsed: ParsedArgs): TriageOptimizationsOptions {
+  const opts: TriageOptimizationsOptions = {};
+  applyRepoFlags(parsed, opts);
+  if (parsed.flags.limit !== undefined) {
+    const raw = parsed.flags.limit;
+    const n = typeof raw === 'string' ? parseInt(raw, 10) : NaN;
+    if (typeof raw !== 'string' || !/^\d+$/.test(raw) || n < 1 || n > 50) {
+      throw new CliError('INVALID_ARGS', '--limit must be an integer between 1 and 50');
+    }
+    opts.limit = n;
+  }
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+function claimOptimizationOptions(parsed: ParsedArgs): ClaimOptimizationOptions {
+  const id = parsed.positional[0];
+  if (!id) {
+    throw new CliError('INVALID_ARGS', 'claim-optimization requires an <id> argument');
+  }
+  const opts: ClaimOptimizationOptions = { id };
+  applyRepoFlags(parsed, opts);
+  if (parsed.flags['work-item-url'] !== undefined) {
+    if (typeof parsed.flags['work-item-url'] !== 'string' || parsed.flags['work-item-url'].length === 0) {
+      throw new CliError('INVALID_ARGS', '--work-item-url requires a URL');
+    }
+    opts.workItemUrl = parsed.flags['work-item-url'];
+  }
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+function completeOptimizationOptions(parsed: ParsedArgs): CompleteOptimizationOptions {
+  const id = parsed.positional[0];
+  if (!id) {
+    throw new CliError('INVALID_ARGS', 'complete-optimization requires an <id> argument');
+  }
+  const note = parsed.flags.note;
+  if (typeof note !== 'string' || note.trim().length === 0) {
+    throw new CliError('INVALID_ARGS', 'complete-optimization requires --note (what was changed and where)');
+  }
+  const opts: CompleteOptimizationOptions = { id, note };
+  applyRepoFlags(parsed, opts);
+  if (parsed.flags['pr-url'] !== undefined) {
+    if (typeof parsed.flags['pr-url'] !== 'string' || parsed.flags['pr-url'].length === 0) {
+      throw new CliError('INVALID_ARGS', '--pr-url requires a URL');
+    }
+    opts.prUrl = parsed.flags['pr-url'];
+  }
   if (typeof parsed.flags['client-id'] === 'string') {
     opts.clientId = parsed.flags['client-id'];
   }
@@ -1133,17 +1502,8 @@ function updateWorkloadOptions(parsed: ParsedArgs): UpdateWorkloadOptions {
     throw new CliError('INVALID_ARGS', 'update-workload requires --id <id>');
   }
   const opts: UpdateWorkloadOptions = { id };
-  if ('name' in parsed.flags) {
-    const name = parsed.flags['name'];
-    if (typeof name !== 'string') {
-      throw new CliError(
-        'INVALID_ARGS',
-        '--name requires a value (use --name=VALUE if the value starts with a dash)'
-      );
-    }
-    if (name.length === 0) {
-      throw new CliError('INVALID_ARGS', '--name requires a non-empty value');
-    }
+  const name = textFlag(parsed, 'name');
+  if (name !== undefined) {
     opts.name = name;
   }
   if ('description' in parsed.flags) {
@@ -1314,6 +1674,21 @@ function positiveIntFlag(parsed: ParsedArgs, name: string): number | undefined {
   return n;
 }
 
+/** A value flag that, when given, must have a non-empty value. */
+function textFlag(parsed: ParsedArgs, name: string): string | undefined {
+  if (!(name in parsed.flags)) {
+    return undefined;
+  }
+  const value = parsed.flags[name];
+  if (typeof value !== 'string') {
+    throw new CliError('INVALID_ARGS', `--${name} requires a value (use --${name}=VALUE if the value starts with a dash)`);
+  }
+  if (value.length === 0) {
+    throw new CliError('INVALID_ARGS', `--${name} requires a non-empty value`);
+  }
+  return value;
+}
+
 /** `--per-page`: strict integer between 1 and 100. */
 function perPageFlag(parsed: ParsedArgs): number | undefined {
   const raw = parsed.flags['per-page'];
@@ -1405,6 +1780,17 @@ function searchTemplatesOptions(parsed: ParsedArgs): SearchTemplatesOptions {
     }
     opts.perPage = n;
   }
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+function getRealizedSavingsOptions(parsed: ParsedArgs): GetRealizedSavingsOptions {
+  const opts: GetRealizedSavingsOptions = {};
   if (typeof parsed.flags['client-id'] === 'string') {
     opts.clientId = parsed.flags['client-id'];
   }
@@ -1515,6 +1901,249 @@ function getStepTemplateOptions(parsed: ParsedArgs): GetStepTemplateOptions {
   if (parsed.flags['no-metrics'] === true) {
     opts.noMetrics = true;
   }
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+type EndedExperimentStatus = NonNullable<UpdateExperimentParams['status']>;
+type RegisterableExperimentKind = NonNullable<RegisterExperimentParams['kind']>;
+
+const ENDED_EXPERIMENT_STATUSES = ['concluded', 'cancelled'] as const satisfies readonly EndedExperimentStatus[];
+const EXPERIMENT_STATUSES = ['running', ...ENDED_EXPERIMENT_STATUSES] as const;
+const EXPERIMENT_ORIGINS = ['detected', 'bakeoff', 'api', 'admin', 'squishling'] as const satisfies readonly ExperimentOrigin[];
+const REGISTERABLE_EXPERIMENT_KINDS = [
+  'model',
+  'temperature',
+  'provider',
+  'mixed',
+  'prompt',
+  'custom',
+] as const satisfies readonly RegisterableExperimentKind[];
+const EXPERIMENT_KINDS = [...REGISTERABLE_EXPERIMENT_KINDS, 'bakeoff'] as const;
+const EXPERIMENT_METRICS = [
+  'correctness_pass_rate',
+  'feedback',
+  'failures',
+  'correctness_score',
+  'cost',
+  'latency',
+] as const satisfies readonly ExperimentPrimaryMetric[];
+const ARM_ROLES = ['champion', 'challenger'] as const satisfies readonly ExperimentArmRole[];
+const ARM_FIELDS = ['key', 'role', 'name', 'template_id', 'template_external_key'] as const satisfies readonly (keyof RegisterExperimentArm)[];
+
+/** A flag limited to `allowed`, so an unknown value is refused before any request. */
+function enumFlag<T extends string>(parsed: ParsedArgs, name: string, allowed: readonly T[]): T | undefined {
+  const raw = parsed.flags[name];
+  if (raw === undefined) {
+    return undefined;
+  }
+  const value = allowed.find((v) => v === raw);
+  if (value === undefined) {
+    throw new CliError('INVALID_ARGS', `--${name} must be one of: ${allowed.join(', ')}`);
+  }
+  return value;
+}
+
+/** `--arm key=K,role=R[,name=N][,template_id=ID][,template_external_key=K]`. Values can't contain commas. */
+function parseArm(spec: string): RegisterExperimentArm {
+  const fields: Partial<Record<(typeof ARM_FIELDS)[number], string>> = {};
+  for (const part of spec.split(',')) {
+    const eq = part.indexOf('=');
+    const field = ARM_FIELDS.find((f) => eq > 0 && f === part.slice(0, eq).trim());
+    const value = part.slice(eq + 1).trim();
+    if (field === undefined || value.length === 0) {
+      throw new CliError('INVALID_ARGS', `--arm "${spec}": each part must be FIELD=VALUE, FIELD one of: ${ARM_FIELDS.join(', ')}`);
+    }
+    if (fields[field] !== undefined) {
+      throw new CliError('INVALID_ARGS', `--arm "${spec}": ${field} is given more than once`);
+    }
+    fields[field] = value;
+  }
+  const { key, role, ...rest } = fields;
+  const armRole = ARM_ROLES.find((r) => r === role);
+  if (key === undefined || armRole === undefined) {
+    throw new CliError('INVALID_ARGS', `--arm "${spec}" needs key=... and role=champion or role=challenger`);
+  }
+  return { key, role: armRole, ...rest };
+}
+
+function listExperimentsOptions(parsed: ParsedArgs): ListExperimentsOptions {
+  const opts: ListExperimentsOptions = {};
+  const status = enumFlag(parsed, 'status', EXPERIMENT_STATUSES);
+  if (status !== undefined) {
+    opts.status = status;
+  }
+  const origin = enumFlag(parsed, 'origin', EXPERIMENT_ORIGINS);
+  if (origin !== undefined) {
+    opts.origin = origin;
+  }
+  const kind = enumFlag(parsed, 'kind', EXPERIMENT_KINDS);
+  if (kind !== undefined) {
+    opts.kind = kind;
+  }
+  const workloadId = textFlag(parsed, 'workload-id');
+  if (workloadId !== undefined) {
+    opts.workloadId = workloadId;
+  }
+  const page = positiveIntFlag(parsed, 'page');
+  if (page !== undefined) {
+    opts.page = page;
+  }
+  const perPage = perPageFlag(parsed);
+  if (perPage !== undefined) {
+    opts.perPage = perPage;
+  }
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+/**
+ * These commands read one positional, and `parseArgs` makes everything after `--` positional, so
+ * a flag typed after `--` (or a stray second argument) would otherwise be dropped without a word.
+ */
+function rejectExtraPositionals(parsed: ParsedArgs, command: string, argName: string, example: string): void {
+  const extra = parsed.positional[1];
+  if (extra !== undefined) {
+    throw new CliError(
+      'INVALID_ARGS',
+      `${command} takes one ${argName} argument but also got "${extra}"; flags go before --, as in ${example}`
+    );
+  }
+}
+
+/**
+ * The `<experiment-id>` positional. coolhand-node refuses a blank, `.` or `..` id before sending
+ * (URL parsing would resolve the dot segments away), so it is reported as a usage error instead.
+ */
+function experimentIdArg(parsed: ParsedArgs, command: string): string {
+  const id = parsed.positional[0];
+  if (!id) {
+    throw new CliError('INVALID_ARGS', `${command} requires an <experiment-id> argument`);
+  }
+  if (id.trim() === '' || id === '.' || id === '..') {
+    throw new CliError(
+      'INVALID_ARGS',
+      `${command}: "${id}" is not an experiment ID; use the ID that coolhand list-experiments prints`
+    );
+  }
+  rejectExtraPositionals(parsed, command, '<experiment-id>', `coolhand ${command} --json -- ${id}`);
+  return id;
+}
+
+function getExperimentOptions(parsed: ParsedArgs): GetExperimentOptions {
+  const id = experimentIdArg(parsed, 'get-experiment');
+  const opts: GetExperimentOptions = { id };
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+function getExperimentByKeyOptions(parsed: ParsedArgs): GetExperimentByKeyOptions {
+  const key = parsed.positional[0];
+  if (!key) {
+    throw new CliError(
+      'INVALID_ARGS',
+      'get-experiment-by-key requires a <key> argument (for a key starting with "-", put -- before it and any flags before --: coolhand get-experiment-by-key --json -- -abc)'
+    );
+  }
+  rejectExtraPositionals(parsed, 'get-experiment-by-key', '<key>', 'coolhand get-experiment-by-key --json -- -abc');
+  const opts: GetExperimentByKeyOptions = { key };
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+function registerExperimentOptions(parsed: ParsedArgs): RegisterExperimentOptions {
+  const key = textFlag(parsed, 'key');
+  const name = textFlag(parsed, 'name');
+  const evaluateAt = timestampFlag(parsed, 'evaluate-at');
+  const armFlag = parsed.flags['arm'];
+  if (armFlag === true) {
+    throw new CliError('INVALID_ARGS', '--arm requires a value (key=K,role=champion|challenger[,...])');
+  }
+  const armSpecs = Array.isArray(armFlag) ? armFlag : typeof armFlag === 'string' ? [armFlag] : [];
+  if (key === undefined || name === undefined || evaluateAt === undefined || armSpecs.length === 0) {
+    throw new CliError('INVALID_ARGS', 'register-experiment requires --key, --name, --evaluate-at and an --arm for each arm');
+  }
+  const experiment: RegisterExperimentParams = { key, name, evaluate_at: evaluateAt, arms: armSpecs.map(parseArm) };
+  const hypothesis = textFlag(parsed, 'hypothesis');
+  if (hypothesis !== undefined) {
+    experiment.hypothesis = hypothesis;
+  }
+  const kind = enumFlag(parsed, 'kind', REGISTERABLE_EXPERIMENT_KINDS);
+  if (kind !== undefined) {
+    experiment.kind = kind;
+  }
+  const metric = enumFlag(parsed, 'primary-metric', EXPERIMENT_METRICS);
+  if (metric !== undefined) {
+    experiment.primary_metric = metric;
+  }
+  const startedAt = timestampFlag(parsed, 'started-at');
+  if (startedAt !== undefined) {
+    experiment.started_at = startedAt;
+  }
+  const workloadId = textFlag(parsed, 'workload-id');
+  if (workloadId !== undefined) {
+    experiment.workload_id = workloadId;
+  }
+  const opts: RegisterExperimentOptions = { experiment };
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
+function updateExperimentOptions(parsed: ParsedArgs): UpdateExperimentOptions {
+  const id = experimentIdArg(parsed, 'update-experiment');
+  const changes: UpdateExperimentParams = {};
+  const name = textFlag(parsed, 'name');
+  if (name !== undefined) {
+    changes.name = name;
+  }
+  const hypothesis = textFlag(parsed, 'hypothesis');
+  if (hypothesis !== undefined) {
+    changes.hypothesis = hypothesis;
+  }
+  const metric = enumFlag(parsed, 'primary-metric', EXPERIMENT_METRICS);
+  if (metric !== undefined) {
+    changes.primary_metric = metric;
+  }
+  const evaluateAt = timestampFlag(parsed, 'evaluate-at');
+  if (evaluateAt !== undefined) {
+    changes.evaluate_at = evaluateAt;
+  }
+  const status = enumFlag(parsed, 'status', ENDED_EXPERIMENT_STATUSES);
+  if (status !== undefined) {
+    changes.status = status;
+  }
+  if (Object.keys(changes).length === 0) {
+    throw new CliError(
+      'INVALID_ARGS',
+      'update-experiment requires at least one of --name, --hypothesis, --primary-metric, --evaluate-at or --status'
+    );
+  }
+  const opts: UpdateExperimentOptions = { id, changes };
   if (typeof parsed.flags['client-id'] === 'string') {
     opts.clientId = parsed.flags['client-id'];
   }
@@ -1952,11 +2581,11 @@ function captureTurnOptions(parsed: ParsedArgs): CaptureTurnOptions {
 
 // Commands that must never trigger the failed-flush reminder: the flush itself, and
 // login (which runs its own pending-flush prompt).
-const NO_FLUSH_REMINDER = new Set(['__flush-pending', '__auto-update', 'login', 'help', 'version', 'capture-turn']);
+const NO_FLUSH_REMINDER = new Set(['__flush-pending', '__auto-update', 'login', 'help', 'version', 'capture-turn', 'inbox', '__inbox-refresh']);
 
 // Commands that run unattended (agent hooks, background workers) and must stay silent, so they
 // never print the first-run skills note.
-const NO_FIRST_RUN_NOTICE = new Set(['__flush-pending', '__auto-update', 'capture-turn']);
+const NO_FIRST_RUN_NOTICE = new Set(['__flush-pending', '__auto-update', 'capture-turn', 'inbox', '__inbox-refresh']);
 
 /**
  * Option B retry: if a previous background flush failed, remind the user on their next
@@ -2069,7 +2698,9 @@ export async function run(argv: string[]): Promise<number> {
     }
 
     const resolvedCommand = findCommand(parsed.command)?.name ?? parsed.command;
-    if (!NO_FIRST_RUN_NOTICE.has(resolvedCommand)) {
+    // `paperclip heartbeat` runs unattended inside a Paperclip agent, like the hook commands.
+    const unattended = NO_FIRST_RUN_NOTICE.has(resolvedCommand) || (resolvedCommand === 'paperclip' && parsed.positional[0] === 'heartbeat');
+    if (!unattended) {
       await maybeShowFirstRunNotice();
     }
     await maybeRemindFailedFlush(resolvedCommand, parsed.flags.json === true);
@@ -2097,8 +2728,24 @@ export async function run(argv: string[]): Promise<number> {
         return await runGetOptimization(getOptimizationOptions(parsed));
       case 'close-optimization':
         return await runCloseOptimization(closeOptimizationOptions(parsed));
+      case 'triage-optimizations':
+        return await runTriageOptimizations(triageOptimizationsOptions(parsed));
+      case 'claim-optimization':
+        return await runClaimOptimization(claimOptimizationOptions(parsed));
+      case 'complete-optimization':
+        return await runCompleteOptimization(completeOptimizationOptions(parsed));
       case 'update-optimization':
         return await runUpdateOptimization(updateOptimizationOptions(parsed));
+      case 'paperclip': {
+        const sub = parsed.positional[0];
+        if (sub === 'install') {
+          return await runPaperclipInstall(paperclipInstallOptions(parsed));
+        }
+        if (sub === 'heartbeat') {
+          return await runPaperclipHeartbeat(paperclipHeartbeatOptions(parsed));
+        }
+        throw new CliError('INVALID_ARGS', `Usage: coolhand paperclip install|heartbeat [options]${sub ? ` (unknown subcommand "${sub}")` : ''}`);
+      }
       case 'wildcard':
         return await runWildcard(wildcardOptions(parsed));
       case 'capture-turn': {
@@ -2119,6 +2766,10 @@ export async function run(argv: string[]): Promise<number> {
         }
         return await runCaptureTurn(captureOpts);
       }
+      case 'inbox':
+        return await runInboxCommand(argv2.slice(argv2.indexOf('inbox') + 1), globalClientId);
+      case '__inbox-refresh':
+        return await runInboxRefreshCommand(argv2.slice(argv2.indexOf('__inbox-refresh') + 1), globalClientId);
       case 'search-feedback':
         return await runSearchFeedback(searchFeedbackOptions(parsed));
       case 'link-feedback':
@@ -2153,12 +2804,24 @@ export async function run(argv: string[]): Promise<number> {
         return await runSearchTemplates(searchTemplatesOptions(parsed));
       case 'search-workloads':
         return await runSearchWorkloads(searchWorkloadsOptions(parsed));
+      case 'get-realized-savings':
+        return await runGetRealizedSavings(getRealizedSavingsOptions(parsed));
       case 'get-template':
         return await runGetTemplate(getTemplateOptions(parsed));
       case 'list-step-templates':
         return await runListStepTemplates(listStepTemplatesOptions(parsed));
       case 'get-step-template':
         return await runGetStepTemplate(getStepTemplateOptions(parsed));
+      case 'list-experiments':
+        return await runListExperiments(listExperimentsOptions(parsed));
+      case 'get-experiment':
+        return await runGetExperiment(getExperimentOptions(parsed));
+      case 'get-experiment-by-key':
+        return await runGetExperimentByKey(getExperimentByKeyOptions(parsed));
+      case 'register-experiment':
+        return await runRegisterExperiment(registerExperimentOptions(parsed));
+      case 'update-experiment':
+        return await runUpdateExperiment(updateExperimentOptions(parsed));
       case 'search-help-articles':
         return await runSearchHelpArticles(searchHelpArticlesOptions(parsed));
       case 'get-help-article':

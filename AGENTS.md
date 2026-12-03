@@ -51,7 +51,9 @@ Commands where `resolveClient` is NOT appropriate (they use `getClient` or no cl
 
 `capture-turn` is exempt too: it runs unattended inside an agent hook, authenticated by a public API key passed with `--api-key` or `COOLHAND_API_KEY`, so it never reads stored clients (its spool replay doesn't either, because spooled turns carry their own key) and never prompts. It must stay silent and exit 0 whatever happens, including on bad flags when stdin is not a terminal. It cannot tell a public key from a private one, so the docs warn against passing a private key.
 
-The help center reads (`search-help-articles`, `get-help-article`, `list-help-categories`) are also exempt: the endpoints are public, so they must work with no stored client and never prompt. They accept `--client-id` and use `selectStoredClient` in `src/api/help-center-client.ts`, a non-prompting variant of the same priority chain.
+`inbox` is exempt from `resolveClient` for the same reason: it runs unattended in a `SessionStart` hook, so it uses `selectStoredClient` (in `src/config.ts`), which never prompts, and stays silent and exits 0 on every failure. It also runs from `bin.ts` before `cli.ts` is loaded, to keep session start fast, so `src/commands/inbox.ts` must not import the API clients or `coolhand-node`.
+
+The help center reads (`search-help-articles`, `get-help-article`, `list-help-categories`) are also exempt: the endpoints are public, so they must work with no stored client and never prompt. They accept `--client-id` and use `selectStoredClient` in `src/config.ts`, a non-prompting variant of the same priority chain.
 
 ## Docs
 

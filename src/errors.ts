@@ -25,14 +25,18 @@ export type ErrorCode =
   | 'LOG_ERROR'
   | 'TEMPLATE_ERROR'
   | 'STEP_TEMPLATE_ERROR'
+  | 'EXPERIMENT_ERROR'
   | 'WORKLOAD_ERROR'
+  | 'SAVINGS_ERROR'
   | 'LLM_REFERENCE_ERROR'
   | 'HELP_CENTER_ERROR'
   | 'CERT_FILE_INSECURE'
   | 'UPLOAD_ERROR'
   | 'CLIENT_FILE_ERROR'
   | 'OUTPUT_EXISTS'
-  | 'UPDATE_ERROR';
+  | 'UPDATE_ERROR'
+  | 'PAPERCLIP_ERROR'
+  | 'PAPERCLIP_UNSUPPORTED_VERSION';
 
 export class CliError extends Error {
   public readonly code: ErrorCode;

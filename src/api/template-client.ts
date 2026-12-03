@@ -2,6 +2,10 @@ import { Coolhand, HttpError } from 'coolhand-node';
 import { CliError } from '../errors.js';
 import { loadConfig, resolveClient } from '../config.js';
 
+/** The `401` message shared by the private-key error mappers. */
+export const PRIVATE_KEY_REJECTED =
+  "The stored private key was rejected. Run 'coolhand login --scope private' to re-authenticate.";
+
 /**
  * Resolves the CLI's stored client and returns a `Coolhand` instance authenticated with its
  * *private* key. `searchTemplates`/`getTemplate` require the private key — the public key used by
@@ -43,10 +47,7 @@ export function mapTemplateHttpError(
 ): CliError {
   if (err instanceof HttpError) {
     if (err.status === 401) {
-      return new CliError(
-        'TEMPLATE_ERROR',
-        "The stored private key was rejected. Run 'coolhand login --scope private' to re-authenticate."
-      );
+      return new CliError('TEMPLATE_ERROR', PRIVATE_KEY_REJECTED);
     }
     if (err.status === 404) {
       return new CliError('TEMPLATE_ERROR', notFoundMessage);
