@@ -502,6 +502,16 @@ describe('paperclip heartbeat', () => {
       expect(fake.writes().map((w) => `${w.method} ${w.path}`)).toEqual([`PATCH /api/issues/${runIssueId}`]);
     });
 
+    test('a marker line cut in two by the truncation does not claim the issue for an optimization whose id is a prefix', async () => {
+      coolhand.add({ id: 'aaa1', title: 'Short id', impact: 'high_impact', complexity: 'low_complexity', assignedDaysAgo: 3 });
+      coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
+      const tail = '\nCoolhand-Optimization: aaa111';
+      const issue = seedIssue('aaa111', 'in_progress', { description: `${'x'.repeat(1200 - tail.length + 2)}${tail}` });
+      fake.addComment(issue.id, `Opened ${PR}`, { agentId: randomUUID() });
+      await heartbeat();
+      expect(coolhand.writes()).toEqual([{ tool: 'claim_optimization', args: { id: 'aaa111', work_item_url: PR } }]);
+    });
+
     test('a done issue with a pull request completes the optimization when the marker is only in the whole description', async () => {
       coolhand.add({ ...HIGH_LOW, assignedDaysAgo: 3 });
       const issue = seedLegacyIssue('aaa111');

@@ -223,7 +223,13 @@ async function fullDescription(ctx: Context, issue: Issue): Promise<string> {
 /** Whether the hit's description has a marker line (for this optimization, or any when `id` is left out). */
 async function hasMarkerWhole(ctx: Context, issue: Issue, id?: string): Promise<boolean> {
   const test = (text: string): boolean => (id === undefined ? MARKER_LINE.test(text) : hasMarker(text, id));
-  return test(issue.description ?? '') || test(await fullDescription(ctx, issue));
+  const listed = issue.description ?? '';
+  const cut = listed.length === PAPERCLIP_LIST_DESCRIPTION_LIMIT;
+  // The last line of a cut text may be a marker line cut in two (`...: aaa1` from `...: aaa111`), so it does not count.
+  if (test(cut ? listed.slice(0, Math.max(0, listed.lastIndexOf('\n'))) : listed)) {
+    return true;
+  }
+  return cut && test(await fullDescription(ctx, issue));
 }
 
 function mentions(text: string, id: string): boolean {
@@ -539,7 +545,8 @@ function withOwnMarker(instructions: string, id: string): string {
   const endsWithOwn = hasMarker(instructions.trimEnd().split('\n').pop(), id);
   const anyMarker = new RegExp(`^\\s*${escapeRegExp(MARKER)}\\s*\\S+\\s*$`);
   const body = instructions.split('\n').filter((line) => !anyMarker.test(line)).join('\n').trim();
-  return `${MARKER} ${id}\n\n${body}${endsWithOwn ? `\n\n${MARKER} ${id}` : ''}`;
+  const top = `${MARKER} ${id}`;
+  return body === '' ? top : `${top}\n\n${body}${endsWithOwn ? `\n\n${top}` : ''}`;
 }
 
 /** False when there is nothing to open (the optimization has no brief any more), so the next one can take its place. */
