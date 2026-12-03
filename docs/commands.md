@@ -584,7 +584,8 @@ prompt you to log in. Authoring (create, update, archive) is not part of the CLI
 `--base-url URL` reads from another Coolhand server (for example `http://127.0.0.1:3000`; `http` is
 only accepted for localhost). The stored key is only sent to the server you logged in to, so with a
 different `--base-url` the call is anonymous: neither the stored key nor `COOLHAND_API_KEY` is sent
-(a warning says so when a stored key was withheld).
+(a warning says so when a stored key was withheld). `COOLHAND_API_KEY` is only ever sent to the default
+server (`https://coolhandlabs.com`), also when the stored client itself has a custom `base_url` and no key.
 
 Which stored client's key is used never involves a prompt: `--client-id` (an unknown id is an
 error), then `COOLHAND_CLIENT_ID` and the configured default, then the only stored client. With

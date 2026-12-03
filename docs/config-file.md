@@ -63,6 +63,10 @@ Running `coolhand login` against a different client adds a second entry to `clie
 
 `coolhand logout` without flags removes the default client. `coolhand logout --client-id <id>` removes a specific entry. `coolhand logout --all` deletes the file entirely, unless `auto_update` is set, in which case only that setting is kept (removing the last client behaves the same).
 
+## Environment keys and custom servers
+
+A client's own stored key always wins. `COOLHAND_API_KEY` and `COOLHAND_PRIVATE_KEY` are only a fallback for the default server (`https://coolhandlabs.com`): when the selected client's `base_url` is a different origin (a staging or self-hosted server) and that client has no key of its own, the commands that fall back to these variables send nothing and report their usual "not logged in" or "no key" outcome rather than sending a key issued for another server. Run `coolhand login` against that server to store a key for it.
+
 ## Files written by `capture-turn`
 
 Besides `config.json`, the [`capture-turn` hook](./hook-capture.md) keeps a few files under the same directory:
