@@ -164,7 +164,9 @@ coolhand list-workloads [--search TEXT] [--page N] [--per-page N]
                         [--include-templates] [--client-id ID] [--json]
 ```
 
-Lists workloads with optional filtering and pagination.
+Lists workloads over the REST API with optional filtering and pagination. Requires a **private** key
+(`coolhand login --scope private`). It is `search-workloads` without the metrics options; use that command for
+cost and performance rollups.
 
 | Flag | Description |
 |------|-------------|
@@ -197,7 +199,9 @@ When `--include-templates` is set, each workload entry includes a `templates` ar
 
 The `templates` key is absent entirely when `--include-templates` is not passed. Templates are active-only (deprecated and `failure`-status templates are excluded).
 
-Human-readable output includes a pagination hint: `Page N of M (X total) — use --page N to navigate`.
+Human-readable output is a pagination hint (`Page N of M (X total) — use --page N to navigate`) followed by the result as JSON.
+
+`--json` returns `{ workloads, pagination }` (wire field names) inside the usual `{ ok, result }` envelope, the same shape as `search-workloads`. This differs from the earlier MCP-based output in two ways: the `total`, `page`, `per_page` and `total_pages` fields are gone, replaced by `pagination` (`current_page`, `per_page`, `total_count`, `total_pages`, `has_next_page`, `has_prev_page`), and each workload carries more fields (`external_key`, `reporter`, `archived`, `system`, `merged`, `maturity`, `maturity_override`, `archive_suggested`, `template_count`, `draft_template_count`, `log_count`, `last_activity`).
 
 ### search-workloads
 
@@ -210,7 +214,7 @@ coolhand search-workloads [--search TEXT] [--include-archived] [--include-system
 Lists workloads over the REST API, optionally with a cost and performance `metrics` rollup per
 workload (the same numbers the dashboard shows). Requires a **private** key
 (`coolhand login --scope private`) and a backend that carries the cost-report API; an older server
-ignores the new parameters. `list-workloads` uses the MCP path and is unchanged.
+ignores the new parameters. `list-workloads` uses the same endpoint without the metrics options.
 
 Without `--include-metrics`, each workload prints as one line: hashid, name, and template/log counts
 (with `--include-templates`, each template follows as `id  name (status)`; routing patterns are in
@@ -281,7 +285,11 @@ coolhand get-realized-savings --json
 coolhand get-workload --id <id> [--client-id ID] [--json]
 ```
 
-Fetches a single workload by ID.
+Fetches a single workload by ID over the REST API. Requires a **private** key (`coolhand login --scope private`).
+Archived and system workloads are returned too. The result has no `metrics` or `templates`; use
+`search-workloads` for those. An unknown ID, or one that belongs to another client, fails with a
+`WORKLOAD_ERROR` ("Workload not found"). `--json` returns the workload row inside the usual `{ ok, result }`
+envelope; the earlier MCP-based output returned the MCP tool's own payload, so `result` is now the bare row.
 
 | Flag | Description |
 |------|-------------|

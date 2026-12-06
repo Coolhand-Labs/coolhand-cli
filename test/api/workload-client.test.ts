@@ -22,7 +22,7 @@ import { HttpError } from 'coolhand-node';
 
 describe('getWorkloadClient', () => {
   test('delegates to the private-key template client, forwarding clientId', async () => {
-    const fake = { searchWorkloads: jest.fn() };
+    const fake = { searchWorkloads: jest.fn(), getWorkload: jest.fn() };
     (getTemplateClient as jest.Mock).mockResolvedValue(fake);
     await expect(getWorkloadClient({ clientId: 'acme' })).resolves.toBe(fake);
     expect(getTemplateClient).toHaveBeenCalledWith({ clientId: 'acme' });
@@ -42,6 +42,13 @@ describe('mapWorkloadHttpError', () => {
     const err = mapWorkloadHttpError(new HttpError(body, 422));
     expect(err.code).toBe('WORKLOAD_ERROR');
     expect(err.message).toBe(body);
+  });
+
+  test('404 says the workload was not found for this client', () => {
+    const err = mapWorkloadHttpError(new HttpError('missing', 404));
+    expect(err.code).toBe('WORKLOAD_ERROR');
+    expect(err.message).toContain('Workload not found');
+    expect(err.message).toContain('coolhand list-workloads');
   });
 
   test('504 is reported as retryable with a narrowing hint', () => {

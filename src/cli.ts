@@ -516,7 +516,7 @@ const COMMANDS: CommandMeta[] = [
   },
   {
     name: 'list-workloads',
-    oneLiner: 'List workloads with optional name search and pagination',
+    oneLiner: 'List workloads with optional name search and pagination (requires a private key)',
     usage: 'coolhand list-workloads [options]',
     options: [
       { flag: '--search TEXT', description: 'Filter by name substring (case-insensitive)' },
@@ -531,7 +531,7 @@ const COMMANDS: CommandMeta[] = [
   },
   {
     name: 'get-workload',
-    oneLiner: 'Get a single workload by ID',
+    oneLiner: 'Get a single workload by ID (requires a private key)',
     usage: 'coolhand get-workload --id <id> [options]',
     options: [
       { flag: '--id ID', description: 'Workload ID (required)' },
