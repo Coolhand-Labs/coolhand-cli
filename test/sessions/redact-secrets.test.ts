@@ -321,3 +321,10 @@ describe('redactSecrets: JSON-stringified text and pathological input', () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 });
+
+describe('redactSecrets hex tokens', () => {
+  test('redacts a long hex blob that follows an underscore', () => {
+    const hex = 'e885b463541f1d1c6002268f32bbb7c82d9a350437bd587eb429504005831148';
+    expect(redactSecrets(`dop_v1_${hex}`)).not.toContain(hex);
+  });
+});

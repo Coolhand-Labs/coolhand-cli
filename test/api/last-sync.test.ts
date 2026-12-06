@@ -173,6 +173,67 @@ describe('fetchLastSync', () => {
     }
   });
 
+  describe('environment private key', () => {
+    let savedKey: string | undefined;
+    let fetchSpy: jest.SpyInstance | undefined;
+
+    beforeEach(() => {
+      savedKey = process.env.COOLHAND_PRIVATE_KEY;
+      process.env.COOLHAND_PRIVATE_KEY = 'env-priv-key';
+    });
+
+    afterEach(() => {
+      fetchSpy?.mockRestore();
+      fetchSpy = undefined;
+      if (savedKey === undefined) {
+        delete process.env.COOLHAND_PRIVATE_KEY;
+      } else {
+        process.env.COOLHAND_PRIVATE_KEY = savedKey;
+      }
+    });
+
+    async function configureKeylessClient(baseUrl: string): Promise<void> {
+      await upsertClient({ client_id: 'c2', client_name: 'Keyless', api_key: 'pub-key-123', base_url: baseUrl, saved_at: new Date().toISOString() });
+    }
+
+    test('is not sent to a stored client with a custom base_url and no private key', async () => {
+      const server = await startServer(() => ({ status: 200, body: '[]' }));
+      try {
+        await configureKeylessClient(server.url);
+        expect(await fetchLastSync()).toBeNull();
+        expect(server.requests).toHaveLength(0);
+      } finally {
+        await server.close();
+      }
+    });
+
+    test('does not replace the stored private key of a custom-host client', async () => {
+      const server = await startServer(() => ({ status: 200, body: '[]' }));
+      try {
+        await configureClient(server.url);
+        await fetchLastSync();
+        expect(server.requests.map((r) => r.apiKey)).toEqual(['priv-key-456']);
+      } finally {
+        await server.close();
+      }
+    });
+
+    test('is still the fallback for a default-host client without a private key', async () => {
+      fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('[]'));
+      await configureKeylessClient('https://coolhandlabs.com');
+      await fetchLastSync();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy.mock.calls[0][1].headers['X-API-Key']).toBe('env-priv-key');
+    });
+
+    test('is still used with no stored client', async () => {
+      fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('[]'));
+      await fetchLastSync();
+      expect(String(fetchSpy.mock.calls[0][0])).toContain('https://coolhandlabs.com/');
+      expect(fetchSpy.mock.calls[0][1].headers['X-API-Key']).toBe('env-priv-key');
+    });
+  });
+
   test('returns null for a non-http base url', async () => {
     await configureClient('file:///etc/passwd');
     expect(await fetchLastSync()).toBeNull();

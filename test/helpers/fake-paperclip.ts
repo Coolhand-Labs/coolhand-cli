@@ -4,6 +4,8 @@ import { randomUUID } from 'crypto';
 
 type Obj = Record<string, any>;
 
+const LIST_DESCRIPTION_LIMIT = 1200;
+
 export interface FakePaperclipOptions {
   version?: string;
   deploymentMode?: string;
@@ -20,6 +22,8 @@ export interface FakePaperclipOptions {
   companyName?: string;
   /** Cross-issue writes (comments, patches on an issue other than the run's own) allowed per run before a 429. Default 20. */
   writeCap?: number;
+  /** Deduplicated create replies leave out who made the issue and its project (the real reply shape is unprobed). */
+  bareDedupReplies?: boolean;
 }
 
 export interface FakePaperclip {
@@ -140,6 +144,14 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
     }
     return { ...a, adapterConfig: redactEnv(a.adapterConfig), lifecycleState: a.status === 'terminated' ? 'terminated' : a.stuck ? 'verifying' : 'ready', lifecycleError: a.stuck ? 'The lifecycle step failed. Retry the operation.' : null };
   };
+  const dedupReply = (issue: Obj, reason: string): Obj => {
+    const reply: Obj = { ...issue, deduplicated: true, deduplicationReason: reason };
+    if (options.bareDedupReplies) {
+      delete reply.createdByAgentId;
+      delete reply.projectId;
+    }
+    return reply;
+  };
   const secretView = ({ value: _value, ...rest }: Obj): Obj => rest;
   const routineView = (r: Obj): Obj => ({ ...r, triggers: r.triggers.map((t: Obj) => ({ ...t })) });
 
@@ -174,7 +186,8 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
         });
         list = [...list].sort((a, b) => b.updatedSeq - a.updatedSeq);
         const offset = Number(query.get('offset') ?? 0);
-        return [200, list.slice(offset, offset + Number(query.get('limit') ?? 1000))];
+        // As on the real server, a list (search included) cuts descriptions short; only GET /api/issues/:id returns them whole.
+        return [200, list.slice(offset, offset + Number(query.get('limit') ?? 1000)).map((i) => ({ ...i, description: typeof i.description === 'string' ? i.description.slice(0, LIST_DESCRIPTION_LIMIT) : i.description }))];
       }
       if (method === 'POST') {
         const assignee = state.agents.find((a) => a.id === body.assigneeAgentId);
@@ -183,14 +196,14 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
         }
         const replay = body.idempotencyKey ? state.issues.find((i) => i.idempotencyKey === body.idempotencyKey) : undefined;
         if (replay) {
-          return [200, { ...replay, deduplicated: true, deduplicationReason: 'idempotency_key' }];
+          return [200, dedupReply(replay, 'idempotency_key')];
         }
         // With a run issue and no parentId at all, Paperclip parents the new issue to the run issue; an explicit null does not.
         const parentId = 'parentId' in body ? body.parentId : runIssueId;
         const normalized = String(body.title).trim().toLowerCase();
         const sameTitle = body.allowDuplicate ? undefined : state.issues.find((i) => i.parentId === parentId && i.title.trim().toLowerCase() === normalized && !['done', 'cancelled'].includes(i.status) && nowMs() - Date.parse(i.createdAt) < 48 * 3600 * 1000);
         if (sameTitle) {
-          return [200, { ...sameTitle, deduplicated: true, deduplicationReason: 'recent_open_title' }];
+          return [200, dedupReply(sameTitle, 'recent_open_title')];
         }
         const issue: Obj = {
           id: randomUUID(),
@@ -354,6 +367,10 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
       }
       if (m[2]) {
         secret.value = body.value;
+        return [200, secretView(secret)];
+      }
+      if (method === 'PATCH') {
+        Object.assign(secret, body);
         return [200, secretView(secret)];
       }
       state.secrets.splice(state.secrets.indexOf(secret), 1);

@@ -18,6 +18,8 @@ const BOARD_KEY_ENV = 'COOLHAND_PAPERCLIP_BOARD_KEY';
 
 const AGENT_NAME = 'Coolhand';
 const MANAGED_BY = 'coolhand-cli';
+/** The line that marks a routine or secret as this command's. Agents carry `metadata.managed_by`; these two only have a description. */
+const MANAGED_LINE = `Managed-By: ${MANAGED_BY}`;
 const AGENT_TITLE = 'Coolhand optimization sync';
 const ROUTINE_TITLE = 'Coolhand optimization sync';
 const PROJECT_NAME = 'Coolhand optimizations';
@@ -62,6 +64,13 @@ interface AgentRecord extends Named {
   lifecycleError?: string | null;
 }
 
+interface SecretRecord {
+  id: string;
+  key: string;
+  status?: string;
+  description?: string | null;
+}
+
 interface TriggerRecord {
   id: string;
   kind: string;
@@ -73,6 +82,7 @@ interface TriggerRecord {
 interface RoutineRecord {
   id: string;
   title: string;
+  description?: string | null;
   status?: string;
   projectId?: string | null;
   assigneeAgentId?: string | null;
@@ -85,6 +95,59 @@ interface RoutineRecord {
 function isManaged(agent: AgentRecord): boolean {
   return agent.adapterType === 'process' && agent.metadata?.managed_by === MANAGED_BY;
 }
+
+/** The description with the mark added as its own line (kept as it was when it already has one). */
+const withMark = (description: string | null | undefined): string => (isMarked(description) ? (description ?? '') : `${(description ?? '').trimEnd()}${description ? '\n\n' : ''}${MANAGED_LINE}`);
+
+const isMarked = (description: string | null | undefined): boolean => (description ?? '').split('\n').some((line) => line.trim() === MANAGED_LINE);
+
+interface Owned<T> {
+  owned?: T;
+  /** Has no mark: made by a version that did not mark its routines and secrets (recognised by the id the install recorded), or taken over with --adopt. */
+  unmarked?: boolean;
+  /** Taken over because of --adopt, not because anything recorded it as this install's. */
+  adopted?: boolean;
+}
+
+/**
+ * Which of the same-named candidates this command created: one carrying the mark, else (an install from before
+ * the mark existed) the one the saved settings or the Coolhand agent point at by id. A name alone proves nothing.
+ */
+function ownedBy<T extends { id: string; description?: string | null }>(candidates: T[], recordedId: string | undefined, adopt = false): Owned<T> {
+  // The recorded id first: the mark is only a line of text, so a marked look-alike must not displace the object the install recorded.
+  const recorded = recordedId ? candidates.find((c) => c.id === recordedId) : undefined;
+  if (recorded) {
+    return { owned: recorded, unmarked: !isMarked(recorded.description) };
+  }
+  const marked = candidates.find((c) => isMarked(c.description));
+  if (marked) {
+    return { owned: marked };
+  }
+  // --adopt is the user saying the one unmarked object is theirs to hand over; with several there is no telling which.
+  return adopt && candidates.length === 1 ? { owned: candidates[0], unmarked: true, adopted: true } : {};
+}
+
+/** The secret the Coolhand agent's environment is bound to. */
+function boundSecretId(agent: AgentRecord | undefined): string | undefined {
+  const ref = (agent?.adapterConfig?.env as Record<string, { secretId?: string }> | undefined)?.[SECRET_ENV];
+  return typeof ref?.secretId === 'string' ? ref.secretId : undefined;
+}
+
+function liveSecrets(secrets: SecretRecord[]): SecretRecord[] {
+  return secrets.filter((s) => s.key === SECRET_KEY && s.status !== 'deleted');
+}
+
+function liveRoutines(routines: RoutineRecord[]): RoutineRecord[] {
+  return routines.filter((r) => r.title === ROUTINE_TITLE && r.status !== 'archived');
+}
+
+const refuse = (kind: 'secret' | 'routine', what: string, count: number, adopt: boolean): CliError =>
+  new CliError(
+    'PAPERCLIP_ERROR',
+    adopt && count > 1
+      ? `${count} ${kind}s (${what}) already exist that this command did not create, so --adopt cannot tell which one to take over. Rename or remove the others in Paperclip, then run install again.`
+      : `A ${what} already exists that this command did not create (it has no "${MANAGED_LINE}" mark and is not the one recorded by an earlier install). Rename or remove it in Paperclip, or run install again with --adopt to take it over (${kind === 'secret' ? 'its value is replaced with the Coolhand private key' : 'its project and assignee are set to this install'}).`
+  );
 
 interface SkillRecord {
   key: string;
@@ -251,20 +314,33 @@ async function ensureProject(
   return { id: created.id, name: PROJECT_NAME };
 }
 
-async function ensureSecret(client: PaperclipClient, companyId: string, key: string, report: Report): Promise<string> {
-  const secrets = await client.get<Array<{ id: string; key: string; status?: string }>>(`/api/companies/${companyId}/secrets`);
-  const existing = secrets.find((s) => s.key === SECRET_KEY && s.status !== 'deleted');
+/** Refuses, before anything is written, when the secret key is taken by a secret this command did not create. */
+async function findSecret(client: PaperclipClient, companyId: string, agent: AgentRecord | undefined, adopt: boolean): Promise<Owned<SecretRecord>> {
+  const candidates = liveSecrets(await client.get<SecretRecord[]>(`/api/companies/${companyId}/secrets`));
+  const found = ownedBy(candidates, boundSecretId(agent), adopt);
+  if (candidates.length > 0 && !found.owned) {
+    throw refuse('secret', `secret with the key "${SECRET_KEY}"`, candidates.length, adopt);
+  }
+  return found;
+}
+
+async function ensureSecret(client: PaperclipClient, companyId: string, key: string, found: Owned<SecretRecord>, report: Report): Promise<string> {
+  const existing = found.owned;
   if (existing) {
     // The stored value can't be read back, so re-running always refreshes it from the stored client.
     await client.post(`/api/secrets/${existing.id}/rotate`, { value: key });
-    addAction(report, { resource: 'secret', action: 'update', name: SECRET_KEY, id: existing.id });
+    if (found.unmarked) {
+      // Stamped so the next install and uninstall recognise it without --adopt.
+      await client.patch(`/api/secrets/${existing.id}`, { description: withMark(existing.description) });
+    }
+    addAction(report, { resource: 'secret', action: 'update', name: SECRET_KEY, id: existing.id, note: found.unmarked ? (found.adopted ? 'adopted with --adopt: value replaced with the Coolhand key, and marked as managed' : 'adopted: made by an older version without a mark, and the Coolhand agent uses it; now marked as managed') : undefined });
     return existing.id;
   }
   const created = await client.post<{ id: string }>(`/api/companies/${companyId}/secrets`, {
     name: 'Coolhand private key',
     key: SECRET_KEY,
     value: key,
-    description: 'Coolhand private key used by the Coolhand agent (managed by coolhand-cli).',
+    description: `Coolhand private key used by the Coolhand agent.\n\n${MANAGED_LINE}`,
   });
   addAction(report, { resource: 'secret', action: 'create', name: SECRET_KEY, id: created.id });
   return created.id;
@@ -527,15 +603,25 @@ interface RoutineState {
   triggers: TriggerRecord[];
 }
 
+/** Refuses, before anything is written, when a routine with the Coolhand title exists that this command did not create. */
+async function findRoutine(client: PaperclipClient, companyId: string, savedId: string | undefined, adopt: boolean): Promise<Owned<RoutineRecord>> {
+  const candidates = liveRoutines(await client.get<RoutineRecord[]>(`/api/companies/${companyId}/routines`));
+  const found = ownedBy(candidates, savedId, adopt);
+  if (candidates.length > 0 && !found.owned) {
+    throw refuse('routine', `routine named "${ROUTINE_TITLE}"`, candidates.length, adopt);
+  }
+  return found;
+}
+
 async function ensureRoutine(
   client: PaperclipClient,
   companyId: string,
   projectId: string,
   agentId: string,
+  found: Owned<RoutineRecord>,
   report: Report
 ): Promise<RoutineState> {
-  const routines = await client.get<RoutineRecord[]>(`/api/companies/${companyId}/routines`);
-  const existing = routines.find((r) => r.title === ROUTINE_TITLE && r.status !== 'archived');
+  const existing = found.owned;
   const desired = {
     projectId,
     assigneeAgentId: agentId,
@@ -545,7 +631,7 @@ async function ensureRoutine(
   if (!existing) {
     const created = await client.post<{ id: string }>(`/api/companies/${companyId}/routines`, {
       title: ROUTINE_TITLE,
-      description: 'Runs `coolhand paperclip heartbeat`, which turns Coolhand optimizations into issues for the lead agent.',
+      description: `Runs \`coolhand paperclip heartbeat\`, which turns Coolhand optimizations into issues for the lead agent.\n\n${MANAGED_LINE}`,
       priority: 'medium',
       status: 'active',
       ...desired,
@@ -556,11 +642,13 @@ async function ensureRoutine(
   if (existing.status === 'paused') {
     report.warnings.push(`The "${ROUTINE_TITLE}" routine is paused in Paperclip; resume it for the schedule to fire.`);
   }
-  if (routineMatches(existing, projectId, agentId)) {
-    addAction(report, { resource: 'routine', action: 'unchanged', name: ROUTINE_TITLE, id: existing.id });
+  const note = found.unmarked ? (found.adopted ? 'adopted with --adopt, and marked as managed' : 'adopted: made by an older version without a mark, and recorded in the saved settings; now marked as managed') : undefined;
+  const patch = { ...(routineMatches(existing, projectId, agentId) ? {} : desired), ...(found.unmarked ? { description: withMark(existing.description) } : {}) };
+  if (Object.keys(patch).length === 0) {
+    addAction(report, { resource: 'routine', action: 'unchanged', name: ROUTINE_TITLE, id: existing.id, note });
   } else {
-    await client.patch(`/api/routines/${existing.id}`, desired);
-    addAction(report, { resource: 'routine', action: 'update', name: ROUTINE_TITLE, id: existing.id });
+    await client.patch(`/api/routines/${existing.id}`, patch);
+    addAction(report, { resource: 'routine', action: 'update', name: ROUTINE_TITLE, id: existing.id, note });
   }
   return { id: existing.id, created: false, triggers: existing.triggers ?? [] };
 }
@@ -637,8 +725,11 @@ async function install(opts: PaperclipInstallOptions, deps: InstallDeps): Promis
   if (opts.bindKeyToLead && lead.status === 'pending_approval') {
     throw new CliError('PAPERCLIP_ERROR', `The lead agent "${lead.name}" is waiting for board approval, and Paperclip does not allow changing its configuration until then. Approve it in Paperclip, then run install again.`);
   }
+  // Both are looked up (and refused if foreign) before anything is written, so a name clash leaves no half install.
+  const foundSecret = await findSecret(client, company.id, existingAgent, opts.adopt === true);
+  const foundRoutine = await findRoutine(client, company.id, sameCompany ? saved?.routine_id : undefined, opts.adopt === true);
   const project = await ensureProject(client, company.id, opts.project, sameCompany ? saved?.project_id : undefined, report);
-  const secretId = await ensureSecret(client, company.id, key, report);
+  const secretId = await ensureSecret(client, company.id, key, foundSecret, report);
   const agent = await ensureAgent(client, company.id, existingAgent, command, secretId, lead.id, report);
   await ensureSkills(client, company.id, lead.id, opts.skills ?? DEFAULT_SKILLS, report);
   const leadBound = await ensureLeadKey(client, lead, secretId, opts.bindKeyToLead === true, report);
@@ -651,7 +742,7 @@ async function install(opts: PaperclipInstallOptions, deps: InstallDeps): Promis
       : '--bind-key-to-lead gives it this one (it can read everything for this client)';
     report.notes.push(`Install gave the lead agent "${lead.name}" no Coolhand key, so claim-optimization, complete-optimization and close-optimization only work if it has one of its own for this client; ${how}. See docs/paperclip.md.`);
   }
-  const routine = await ensureRoutine(client, company.id, project.id, agent.id, report);
+  const routine = await ensureRoutine(client, company.id, project.id, agent.id, foundRoutine, report);
   await ensureTriggers(client, routine, opts.webhook === true, report);
 
   if (opts.dryRun) {
@@ -715,21 +806,26 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
   const report: Report = { actions: [], warnings: [], notes: [] };
   const company = await resolveCompany(client, opts.company, saved?.company_id);
 
-  const routines = await client.get<RoutineRecord[]>(`/api/companies/${company.id}/routines`);
-  const routine = routines.find((r) => r.title === ROUTINE_TITLE && r.status !== 'archived');
+  const sameCompany = saved?.company_id === company.id;
+  const candidates = liveRoutines(await client.get<RoutineRecord[]>(`/api/companies/${company.id}/routines`));
+  const { owned: routine, unmarked: unmarkedRoutine } = ownedBy(candidates, sameCompany ? saved?.routine_id : undefined);
   if (routine) {
     for (const trigger of routine.triggers ?? []) {
       await client.delete(`/api/routine-triggers/${trigger.id}`);
     }
     // Paperclip has no routine delete: archiving (and unassigning, so the agent can be deleted) is the removal.
     await client.patch(`/api/routines/${routine.id}`, { status: 'archived', assigneeAgentId: null });
-    addAction(report, { resource: 'routine', action: 'remove', name: ROUTINE_TITLE, id: routine.id, note: 'archived' });
+    addAction(report, { resource: 'routine', action: 'remove', name: ROUTINE_TITLE, id: routine.id, note: unmarkedRoutine ? 'archived; made by an older version without a mark, and recorded in the saved settings' : 'archived' });
   } else {
     addAction(report, { resource: 'routine', action: 'absent', name: ROUTINE_TITLE });
+    if (candidates.length > 0) {
+      report.warnings.push(`A routine named "${ROUTINE_TITLE}" exists that this command did not create (no "${MANAGED_LINE}" mark); it was left alone.`);
+    }
   }
 
   const agents = await client.get<AgentRecord[]>(`/api/companies/${company.id}/agents`);
   const agent = liveManagedAgent(agents, saved?.agent_id);
+  const boundSecret = boundSecretId(agent);
   if (agent) {
     await terminateAndDelete(client, agent, report);
   } else {
@@ -739,14 +835,17 @@ async function uninstall(opts: PaperclipInstallOptions): Promise<Outcome> {
     }
   }
 
-  const secrets = await client.get<Array<{ id: string; key: string; status?: string }>>(`/api/companies/${company.id}/secrets`);
-  const secret = secrets.find((s) => s.key === SECRET_KEY && s.status !== 'deleted');
+  const secretCandidates = liveSecrets(await client.get<SecretRecord[]>(`/api/companies/${company.id}/secrets`));
+  const { owned: secret, unmarked: unmarkedSecret } = ownedBy(secretCandidates, boundSecret);
   if (secret) {
     await unbindLeads(client, agents, secret.id, undefined, report);
     await client.delete(`/api/secrets/${secret.id}`);
-    addAction(report, { resource: 'secret', action: 'remove', name: SECRET_KEY, id: secret.id });
+    addAction(report, { resource: 'secret', action: 'remove', name: SECRET_KEY, id: secret.id, note: unmarkedSecret ? 'made by an older version without a mark, and the Coolhand agent used it' : undefined });
   } else {
     addAction(report, { resource: 'secret', action: 'absent', name: SECRET_KEY });
+    if (secretCandidates.length > 0) {
+      report.warnings.push(`A secret with the key "${SECRET_KEY}" exists that this command did not create (no "${MANAGED_LINE}" mark, and the Coolhand agent does not use it); it was left alone.`);
+    }
   }
 
   // Only the install in the saved company is tracked; removing a different one leaves the saved settings alone.

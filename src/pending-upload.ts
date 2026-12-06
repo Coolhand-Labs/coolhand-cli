@@ -1,6 +1,7 @@
 import { Coolhand, type DeclaredContext, type LLMRequestLogFeedback } from 'coolhand-node';
 import { logTurn } from './hooks/log-turn.js';
 import { loadConfig, getClient } from './config.js';
+import { selectKey } from './env-key.js';
 import { DEFAULT_BASE_URL } from './types.js';
 import type { PendingRecord } from './pending-store.js';
 
@@ -15,11 +16,12 @@ export async function uploadRecord(record: PendingRecord, opts: { timeoutMs?: nu
   // A record that carries its own key (hook-spooled turns) never touches the stored config, so an
   // unreadable config.json can't stop it from being replayed.
   const client = record.apiKey ? undefined : getClient(await loadConfig(), record.clientId);
-  const apiKey = record.apiKey ?? client?.api_key ?? process.env.COOLHAND_API_KEY;
+  const baseUrl = record.baseUrl ?? client?.base_url ?? DEFAULT_BASE_URL;
+  // The environment key is only for the default server, never a stored client's custom host.
+  const apiKey = record.apiKey ?? selectKey(client?.api_key, 'COOLHAND_API_KEY', baseUrl);
   if (!apiKey) {
     return false;
   }
-  const baseUrl = record.baseUrl ?? client?.base_url ?? DEFAULT_BASE_URL;
 
   let coolhand: Coolhand;
   try {

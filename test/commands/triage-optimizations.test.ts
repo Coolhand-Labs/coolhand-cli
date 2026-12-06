@@ -8,6 +8,10 @@ jest.mock('../../src/commands/mcp-call.js', () => ({
 }));
 import { mcpCall } from '../../src/commands/mcp-call.js';
 
+jest.mock('../../src/hooks/identity.js', () => ({
+  findOnPath: jest.fn(async () => '/usr/bin/git'),
+}));
+
 jest.mock('child_process', () => ({
   execFile: jest.fn(),
 }));
@@ -69,7 +73,7 @@ describe('triage-optimizations command', () => {
   test('--repo-auto reads git remote get-url origin and sends it as repo', async () => {
     mockOrigin({ stdout: 'https://github.com/acme/app.git\n' });
     await run({ repoAuto: true });
-    expect((execFile as unknown as jest.Mock).mock.calls[0].slice(0, 2)).toEqual(['git', ['remote', 'get-url', 'origin']]);
+    expect((execFile as unknown as jest.Mock).mock.calls[0].slice(0, 2)).toEqual(['/usr/bin/git', ['remote', 'get-url', 'origin']]);
     expect(mcpCall).toHaveBeenCalledWith(
       'triage_optimizations',
       { repo: 'https://github.com/acme/app.git', include_unmapped: true },

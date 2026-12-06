@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { ExitCode } from './errors.js';
+import { exitAfterFlush } from './exit.js';
 import { logger, redact } from './logger.js';
 
 /**
@@ -24,13 +25,13 @@ async function main(argv: string[]): Promise<number | undefined> {
 }
 
 main(process.argv.slice(2))
-  .then((code) => {
+  .then(async (code) => {
     if (code !== undefined) {
-      process.exit(code);
+      await exitAfterFlush(code);
     }
   })
   .catch((err: unknown) => {
     const message = err instanceof Error ? err.message : String(err);
     logger.info(`Unexpected error: ${redact(message)}`);
-    process.exit(ExitCode.INTERNAL);
+    return exitAfterFlush(ExitCode.INTERNAL);
   });

@@ -3,7 +3,7 @@ import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
 import { getTemplateClient } from '../api/template-client.js';
 import { experimentIdNotFound, mapExperimentByKeyError, mapExperimentHttpError } from '../api/experiment-client.js';
-import { experimentLines } from '../format-experiment.js';
+import { experimentLines, redactionNote } from '../format-experiment.js';
 import type { GetExperimentByKeyOptions, GetExperimentOptions } from '../types.js';
 
 interface ShowOptions {
@@ -51,10 +51,16 @@ export async function showExperiment(opts: ShowOptions, request: ExperimentReque
     if (opts.json) {
       logger.json({ ok: true, result });
     } else {
-      if (request.heading) {
-        logger.info(`${request.heading(result)}\n`);
+      const heading = request.heading?.(result);
+      if (heading !== undefined) {
+        logger.info(`${heading}\n`);
       }
-      logger.info(experimentLines(result).join('\n'));
+      const text = experimentLines(result).join('\n');
+      logger.info(text);
+      const note = redactionNote(`${heading ?? ''}\n${text}`);
+      if (note !== undefined) {
+        logger.info(note);
+      }
     }
     return ExitCode.OK;
   } catch (err) {

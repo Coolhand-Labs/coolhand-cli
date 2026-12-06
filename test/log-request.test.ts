@@ -75,6 +75,39 @@ describe('logRequest (coolhand-node SDK transport)', () => {
     expect(mockLogRequest).not.toHaveBeenCalled();
   });
 
+  describe('environment API key', () => {
+    afterEach(() => {
+      delete process.env.COOLHAND_API_KEY;
+    });
+
+    test('is not sent to a stored client with a custom base_url and no key of its own', async () => {
+      process.env.COOLHAND_API_KEY = 'env_key';
+      (getClient as jest.Mock).mockReturnValue({ ...fakeClient, api_key: undefined, base_url: 'https://staging.example.com' });
+      await expect(logRequest(envelope)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+      expect(mockCoolhandCtor).not.toHaveBeenCalled();
+    });
+
+    test('does not replace the stored key of a custom-host client', async () => {
+      process.env.COOLHAND_API_KEY = 'env_key';
+      await logRequest(envelope);
+      expect(mockCoolhandCtor).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'pub_key', baseUrl: 'https://example.com' }));
+    });
+
+    test('is still the fallback for a default-host client without a key', async () => {
+      process.env.COOLHAND_API_KEY = 'env_key';
+      (getClient as jest.Mock).mockReturnValue({ ...fakeClient, api_key: undefined, base_url: 'https://coolhandlabs.com' });
+      await logRequest(envelope);
+      expect(mockCoolhandCtor).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'env_key', baseUrl: 'https://coolhandlabs.com' }));
+    });
+
+    test('is still used with no stored client', async () => {
+      process.env.COOLHAND_API_KEY = 'env_key';
+      (getClient as jest.Mock).mockReturnValue(undefined);
+      await logRequest(envelope);
+      expect(mockCoolhandCtor).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'env_key', baseUrl: 'https://coolhandlabs.com' }));
+    });
+  });
+
   test('throws CLIENT_NOT_FOUND when a named client is missing', async () => {
     (getClient as jest.Mock).mockReturnValue(undefined);
     await expect(logRequest(envelope, { clientId: 'nope' })).rejects.toMatchObject({

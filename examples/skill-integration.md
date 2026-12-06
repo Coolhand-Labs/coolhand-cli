@@ -52,8 +52,7 @@ Failure exits non-zero with:
 ```
 
 Common `error` codes:
-- `TIMEOUT` — user didn't complete the browser flow in time.
-- `STATE_MISMATCH` — possible CSRF / forged callback; safe to retry.
+- `TIMEOUT` — user didn't complete the browser flow in time. A callback with a wrong `state` is ignored (the listener keeps waiting for the real one), so a forged or stale callback surfaces only as this timeout if the genuine redirect never arrives.
 - `INVALID_CALLBACK` — server didn't return the expected params; the Coolhand server may be out of date.
 - `INVALID_BASE_URL` — the `--base-url` provided was rejected.
 - `WRITE_ENV_FAILED` — the env file couldn't be updated (permissions, etc.).

@@ -2,6 +2,96 @@
 
 All notable changes to `coolhand-cli` will be documented in this file.
 
+## [0.15.0] - 2026-12-03
+
+### Added
+- Experiments (A/B tests): `coolhand list-experiments`, `get-experiment <id>`,
+  `get-experiment-by-key <key>`, `register-experiment` and `update-experiment <id>`. All need a
+  private key and take `--client-id`. `register-experiment --arm` is repeatable
+  (`key=K,role=champion|challenger[,name=N][,template_id=ID|,template_external_key=K]`) and the
+  server's field errors are shown as returned; `update-experiment --status` accepts `concluded` or
+  `cancelled`. (#261)
+- `coolhand get-realized-savings` shows the savings this client has realized by switching templates
+  or models: total, baseline, percent and a per-workload breakdown. It needs a private key and takes
+  `--client-id` and `--json`. A 503 is a retryable error, never reported as zero savings. (#243)
+- Optimization triage from the command line: `coolhand triage-optimizations`,
+  `claim-optimization <id>` and `complete-optimization <id> --note TEXT`, plus a required
+  `--reason-code` on `close-optimization` (the positional text is now the optional note).
+  `--repo` and `--repo-auto` teach Coolhand which repository an optimization belongs to. Needs the
+  server's optimization hand-off API. (#255)
+- `coolhand inbox` prints one line, from a local cache, about the optimizations that apply to the
+  current repository, for a Claude Code `SessionStart` hook (`--hook-output claude`). It never
+  touches the network in the foreground, refreshes the cache in a detached process and stays silent
+  on every failure. See `docs/hook-capture.md`. (#258)
+- `coolhand paperclip install` sets up a Coolhand agent and a daily routine in a Paperclip company,
+  and `coolhand paperclip heartbeat`, which that routine runs, turns optimizations into Paperclip
+  issues for your coding agents and reports their progress back. See `docs/paperclip.md`. (#259, #260)
+- `coolhand paperclip install --adopt` takes over the one routine and secret that carry the Coolhand
+  names but were not created by this command (the secret's value is replaced with the Coolhand
+  private key), and marks them as managed. Without it, install refuses them. (#277)
+- `coolhand capture-turn --agent cursor` captures Cursor turns. It is unverified: nothing has been
+  run in a real Cursor, and the transcript reader follows Cursor's documentation. See the "Cursor
+  (unverified)" section of `docs/hook-capture.md`. (#239)
+
+### Changed
+- The project now uses pnpm: `pnpm-lock.yaml` replaces `package-lock.json`, and CI, publishing and the
+  contributor docs use pnpm. The published package is unchanged and still installs with npm. (#254)
+- `close-optimization` now requires `--reason-code`; `close-optimization <id> "<reason>"` fails with
+  the list of codes. (#255)
+- Dependency updates: `eslint` 10.15.0, `@typescript-eslint/eslint-plugin` and
+  `@typescript-eslint/parser` 8.72.2, `eslint-plugin-jest` 29.17.1. (#245, #246, #247)
+- `coolhand-node` is now `^0.20.0`, which the experiment and savings commands need. (#243, #261)
+
+- `paperclip heartbeat` and `paperclip install` only trust what Coolhand created. The heartbeat matches
+  an optimization's issue only when Coolhand's own agent created it (or, when no agent did, it is in
+  the Coolhand project), and sends only `https:` links to Coolhand. Install and uninstall act on the
+  routine and secret only when they carry a `Managed-By: coolhand-cli` line, or are the ones an earlier
+  install recorded; those are adopted and marked on the next install. An optimization that was
+  tracked in an issue another agent created now gets an issue of its own. See `docs/paperclip.md`. (#277)
+- Experiment commands check their input more strictly: text output shows a fingerprint's first 12
+  characters instead of `REDACTED`, an `--arm` that names both `template_id` and
+  `template_external_key` is refused, and stray arguments or unknown flags are rejected with a hint to
+  quote values that contain spaces. (#262)
+
+### Removed
+- `examples/hook-capture/cursor/hooks.json`. A `hooks.json` hook runs for every Cursor chat and
+  would upload unrelated conversations; the example skill declares the hook instead. (#239)
+
+### Fixed
+- Login: a callback request with the wrong `state` or `Host` header gets a 400 and the login keeps
+  waiting, instead of ending it. A re-login to a different `--base-url` no longer keeps the old
+  private key on the stored client. (#275)
+- An API key from the environment (`COOLHAND_API_KEY`, `COOLHAND_PRIVATE_KEY`) is sent only to the
+  default Coolhand host, never to a stored client's custom `base_url`; that client's own stored key is
+  used instead. This covers the last-sync lookup, `log-request`, `wildcard`, pending uploads and the
+  help center commands. (#276)
+- MCP results flagged `isError: true` now fail the command (non-zero exit, an error instead of
+  `ok: true`), so a rejected `--reason-code` is no longer reported as a success. (#281)
+- Large `--json` output is no longer cut off at 64 KB when piped (`coolhand ... --json | jq`): the CLI
+  waits for stdout and stderr to drain before exiting. (#283)
+- `paperclip heartbeat` finds the issue for an optimization when Paperclip cuts the description in
+  lists and search (it keeps only 1200 characters), so it no longer opens a duplicate every run. New
+  issues carry the marker line first. A 401 on the injected key now says it is the Paperclip secret to
+  replace. (#284)
+- Security hardening from the release review:
+  - The proxy behind `coolhand claude` and `monitor` no longer keeps every request and response body
+    in memory for the life of the process.
+  - The wrapped command no longer inherits `COOLHAND_PRIVATE_KEY` from your environment; it gets only
+    the public ingest key.
+  - Captured request headers `x-amz-security-token`, `ocp-apim-subscription-key`, `x-auth-token` and
+    `x-access-token` are redacted before upload.
+  - Long hex tokens that follow an underscore or a letter (`prefix_<hex>`) are now redacted in error
+    messages and in captured sessions.
+  - `--repo` and `--repo-auto` drop a `?query` or `#fragment` from the remote before sending it.
+  - `--repo-auto` and `inbox` find `git` on `PATH` instead of by bare name, so on Windows a `git.exe`
+    inside an untrusted repository is not run by the session-start hook.
+  - `coolhand wildcard` redacts secrets from the complaint and thinking text before uploading it.
+  - `paperclip heartbeat` ignores `\r`, U+2028 and U+2029 line breaks that could have hidden another
+    optimization's marker line in a brief.
+  - `sync-skills` skips a `SKILL.md` larger than the 20 MB upload limit before reading it, and the
+    Cursor transcript reader no longer takes quadratic time on text with many unclosed
+    `<user_query>` tags.
+
 ## [0.14.0] - 2026-11-08
 
 ### Added

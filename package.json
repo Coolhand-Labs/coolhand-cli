@@ -1,6 +1,6 @@
 {
   "name": "coolhand-cli",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "CLI for authenticating with Coolhand and retrieving API tokens from a local dev environment",
   "type": "module",
   "main": "dist/index.js",
@@ -63,7 +63,7 @@
     "live-smoke": "bash scripts/run-live-smoke.sh"
   },
   "dependencies": {
-    "coolhand-node": "git+https://github.com/Coolhand-Labs/coolhand-node.git#259367afb895519a0fdc4f1c3421d2a4f581fb31",
+    "coolhand-node": "^0.20.0",
     "mockttp": "^4.2.1"
   },
   "devDependencies": {

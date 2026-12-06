@@ -116,6 +116,34 @@ describe('config', () => {
     expect(cfg.clients.a.private_key).toBe('ch_priv_aaaaaaaaaaaaaaaa');
   });
 
+  test('upsertClient replaces the entry (dropping old keys) when base_url differs', async () => {
+    await upsertClient({ ...makeEntry('a'), private_key: 'ch_priv_aaaaaaaaaaaaaaaa' }, true);
+    const other = { ...makeEntry('a'), api_key: 'ch_pub_otherhost0000000', base_url: 'https://other.example.com' };
+    delete (other as { private_key?: string }).private_key;
+    await upsertClient(other, false);
+    const cfg = await loadConfig();
+    expect(cfg.clients.a.base_url).toBe('https://other.example.com');
+    expect(cfg.clients.a.api_key).toBe('ch_pub_otherhost0000000');
+    expect(cfg.clients.a.private_key).toBeUndefined();
+  });
+
+  test('upsertClient replaces a public-only entry with a private-only one when base_url differs', async () => {
+    await upsertClient(makeEntry('a'), true);
+    await upsertClient(
+      {
+        client_id: 'a',
+        client_name: 'Client a',
+        private_key: 'ch_priv_bbbbbbbbbbbbbbbb',
+        base_url: 'https://other.example.com',
+        saved_at: new Date().toISOString(),
+      },
+      false
+    );
+    const cfg = await loadConfig();
+    expect(cfg.clients.a.api_key).toBeUndefined();
+    expect(cfg.clients.a.private_key).toBe('ch_priv_bbbbbbbbbbbbbbbb');
+  });
+
   test('upsertClient explicit new value overwrites old value for the same field', async () => {
     await upsertClient({ ...makeEntry('a'), private_key: 'ch_priv_old0000000000000' }, true);
     await upsertClient({ ...makeEntry('a'), private_key: 'ch_priv_new0000000000000' }, false);

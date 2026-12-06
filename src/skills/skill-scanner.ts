@@ -2,6 +2,8 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
 
+const MAX_SKILL_FILE_BYTES = 20 * 1024 * 1024;
+
 /** Where a discovered SKILL.md was found, used both for display and for dedup priority
  *  (see `dedupeSkillFiles`) — an authored copy is preferred over an installed runtime copy of
  *  the same content. */
@@ -115,6 +117,11 @@ export async function findSkillFiles(
         // whatever it points at, e.g. ~/.ssh/id_rsa, unredacted.
         stat = await fs.lstat(filePath);
         if (!stat.isFile()) {
+          continue;
+        }
+        // The upload limit is 20 MB; check before reading so a huge SKILL.md is never loaded.
+        if (stat.size > MAX_SKILL_FILE_BYTES) {
+          onWarn?.(`Skipping skill file "${filePath}": larger than ${MAX_SKILL_FILE_BYTES / (1024 * 1024)} MB`);
           continue;
         }
         content = await fs.readFile(filePath);

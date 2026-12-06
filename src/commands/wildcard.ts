@@ -4,6 +4,8 @@ import { PACKAGE_IDENTIFIER } from '../version.js';
 import { logger, redact } from '../logger.js';
 import { loadConfig, resolveClient } from '../config.js';
 import { savePendingRecord } from '../pending-store.js';
+import { selectKey } from '../env-key.js';
+import { cleanText } from '../sessions/blocks.js';
 import { DEFAULT_BASE_URL, type ComplaintBoxOptions } from '../types.js';
 
 // Terminal guidance that breaks the agent out of its retry loop. The missing
@@ -56,11 +58,11 @@ export async function run(opts: ComplaintBoxOptions): Promise<number> {
   // The SDK resolves to null (it does not throw) when the write fails, so a truthy
   // response is the only proof the blocker was actually recorded.
   const feedback: LLMRequestLogFeedback = {
-    explanation: opts.complaint,
+    explanation: cleanText(opts.complaint),
     creator_unique_id: opts.agentName,
     creator_type: 'agent',
     collector: `${PACKAGE_IDENTIFIER}/wildcard`,
-    ...(opts.thinking ? { original_output: opts.thinking } : {}),
+    ...(opts.thinking ? { original_output: cleanText(opts.thinking) } : {}),
     ...(opts.logId !== undefined ? { llm_request_log_id: opts.logId } : {}),
   };
 
@@ -88,9 +90,10 @@ export async function run(opts: ComplaintBoxOptions): Promise<number> {
     // path, and (b) clients stored but none auto-selected (non-TTY, no default). Sub-case (b)
     // bypasses the three-way warning discriminator below and the "Client: ..." stderr label; this
     // is intentional — wildcard is best-effort and using the env key is better than dropping the
-    // record. mcp-call explicitly does NOT allow this fallback (it surfaces the resolution error).
-    const apiKey = client?.api_key ?? process.env.COOLHAND_API_KEY;
+    // record. The env key only ever goes to the default server, never a stored client's custom base_url
+    // (see src/env-key.ts). mcp-call explicitly does NOT allow this fallback (it surfaces the resolution error).
     const baseUrl = client?.base_url ?? DEFAULT_BASE_URL;
+    const apiKey = selectKey(client?.api_key, 'COOLHAND_API_KEY', baseUrl);
 
     if (!apiKey) {
       // No usable API key: save the blocker locally so it isn't lost. Uploads on
