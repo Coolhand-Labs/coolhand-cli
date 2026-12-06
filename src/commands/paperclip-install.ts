@@ -716,8 +716,8 @@ async function terminateAndDelete(client: PaperclipClient, agent: AgentRecord, r
     await client.delete(`/api/agents/${agent.id}`);
     addAction(report, { resource: 'agent', action: 'remove', name: AGENT_NAME, id: agent.id });
   } catch (err) {
-    // Paperclip answers 500 when issues still point at the agent; those issues are left alone on purpose.
-    addAction(report, { resource: 'agent', action: 'remove', name: AGENT_NAME, id: agent.id, note: 'terminated; Paperclip would not delete it (issues may still reference it)' });
+    // Paperclip 2026.1023.0 answers the delete of a terminated agent with 500. The agent stays terminated; that is a warning, not an error.
+    addAction(report, { resource: 'agent', action: 'remove', name: AGENT_NAME, id: agent.id, note: 'terminated; Paperclip would not delete it (see https://github.com/Coolhand-Labs/coolhand-cli/blob/main/docs/paperclip.md#uninstall)' });
     report.warnings.push(`Could not delete the terminated agent: ${(err as Error).message}`);
   }
 }

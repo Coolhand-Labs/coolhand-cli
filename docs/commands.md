@@ -1291,7 +1291,7 @@ Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret ho
 | `--daily-cap N` | Most implementation issues the heartbeat opens per day, saved for it. Default 3. |
 | `--webhook` | Also add a webhook trigger; its URL and secret are shown once. |
 | `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable; replaces the default, `coolhand-triage`). |
-| `--uninstall` | Remove the agent, routine and secret this command created. Issues, the project and skills are left alone. |
+| `--uninstall` | Remove the agent, routine and secret this command created. Issues, the project and skills are left alone. The terminated agent may remain if Paperclip's delete fails; see [paperclip.md](./paperclip.md#uninstall). |
 | `--dry-run` | Print the planned changes and API calls (secrets redacted) without changing anything. |
 | `--adopt` | Take over the one existing routine and secret with the Coolhand names that this command did not create (the secret value is replaced); both are then marked as managed. Without it, install refuses them. Not allowed with `--uninstall`. |
 | `--allow-untested-version` | Continue on a Paperclip version this CLI was not tested with. |

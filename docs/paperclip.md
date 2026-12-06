@@ -126,7 +126,11 @@ The agent runs with `PAPERCLIP_API_KEY` (the run token, valid for the run) and `
 coolhand paperclip install --uninstall [--company ID|NAME] [--dry-run]
 ```
 
-Removes the routine's triggers, archives the routine (Paperclip has no routine delete), terminates and deletes the Coolhand agent, deletes the secret, and removes `paperclip.json` (when it belongs to the install being removed). Only the routine and secret that install created are touched (see [Objects install did not create](#objects-install-did-not-create)); a same-named one it did not create is reported and left alone. Issues, the project and imported skills are left alone. If issues still reference the agent, Paperclip refuses to delete it: it stays terminated and inert, and a later install creates a fresh agent.
+Removes the routine's triggers, archives the routine (Paperclip has no routine delete), terminates the Coolhand agent and asks Paperclip to delete it, deletes the secret, and removes `paperclip.json` (when it belongs to the install being removed). Only the routine and secret that install created are touched (see [Objects install did not create](#objects-install-did-not-create)); a same-named one it did not create is reported and left alone. Issues, the project and imported skills are left alone.
+
+**The agent may stay in the company's agent list.** On Paperclip `2026.1023.0`, `DELETE /api/agents/<id>` on the terminated Coolhand agent fails with `500 Internal server error`. When the delete fails for any reason, uninstall does not treat it as a failure: it prints a warning with Paperclip's error, leaves the agent **terminated**, and exits 0. When install created the routine, uninstall has already removed its triggers and archived it, so nothing schedules the leftover agent. A later `install` ignores it and creates a fresh agent, so issues the old agent created stop matching (see [Which Paperclip issue belongs to which optimization](#which-paperclip-issue-belongs-to-which-optimization)). To clear the leftover entry, try removing it in Paperclip; that may hit the same error.
+
+Separately, if Paperclip is still stopping the agent when uninstall's wait ends, uninstall says so (`terminating; not deleted yet`) and the agent can be deleted in Paperclip once it has stopped (if that delete fails too, see above).
 
 ## Version support
 
