@@ -93,7 +93,12 @@ export async function startFakeCoolhand(key: string): Promise<FakeCoolhand> {
         return { optimizations: page.map((o) => view(o, true)), total_count: proposed.length, returned: page.length };
       }
       case 'search_optimizations':
-        return [...optimizations.values()].filter((o) => args.status === undefined || o.status === args.status).map((o) => view(o, false));
+        // Same envelope as the real tool: the rows sit under `optimizations`, beside `pagination` and `filters_applied`.
+        return {
+          optimizations: [...optimizations.values()].filter((o) => args.status === undefined || o.status === args.status).map((o) => view(o, false)),
+          pagination: { current_page: 1, per_page: 25, total_count: optimizations.size, total_pages: 1, has_next_page: false, has_prev_page: false },
+          filters_applied: {}
+        };
       case 'get_optimization':
         return target ? { optimization: view(target, true) } : { error: 'Optimization not found' };
       case 'claim_optimization':

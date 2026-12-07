@@ -34,7 +34,7 @@ describe('optimization read fields in --json output', () => {
   });
 
   type Row = Record<string, unknown>;
-  const rowsOf = (): Row[] => (printed[0] as { result: Row[] }).result;
+  const rowsOf = (): Row[] => (printed[0] as { result: { optimizations: Row[] } }).result.optimizations;
   const rowFor = (id: string): Row => rowsOf().find((r) => r.id === id) as Row;
   const optimizationOf = (): Row => (printed[0] as { result: { optimization: Row } }).result.optimization;
 
