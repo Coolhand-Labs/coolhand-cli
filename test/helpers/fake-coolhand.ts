@@ -16,6 +16,10 @@ export interface FakeOptimization {
   brief?: boolean;
   /** Replaces the generated brief. */
   instructions?: string;
+  /** Sent as `completion_source`, `completed_at` and `dismissed_at`; left out of the reply when not set, as the server leaves them out. */
+  completionSource?: string;
+  completedAt?: string;
+  dismissedAt?: string;
 }
 
 export interface FakeCoolhand {
@@ -55,6 +59,15 @@ export async function startFakeCoolhand(key: string): Promise<FakeCoolhand> {
         ...(o.workItemUrl ? { work_item_url: o.workItemUrl } : {}),
       };
     }
+    if (o.completionSource !== undefined) {
+      out.completion_source = o.completionSource;
+    }
+    if (o.completedAt !== undefined) {
+      out.completed_at = o.completedAt;
+    }
+    if (o.dismissedAt !== undefined) {
+      out.dismissed_at = o.dismissedAt;
+    }
     if (withBrief && o.brief !== false && o.status === 'proposed') {
       out.agent_instructions = o.instructions ?? `## Goal\n${o.title}\n\nOpen a pull request.\n\nCoolhand-Optimization: ${o.id}`;
     }
@@ -79,6 +92,8 @@ export async function startFakeCoolhand(key: string): Promise<FakeCoolhand> {
         const page = proposed.slice(0, Number(args.limit ?? 10));
         return { optimizations: page.map((o) => view(o, true)), total_count: proposed.length, returned: page.length };
       }
+      case 'search_optimizations':
+        return [...optimizations.values()].filter((o) => args.status === undefined || o.status === args.status).map((o) => view(o, false));
       case 'get_optimization':
         return target ? { optimization: view(target, true) } : { error: 'Optimization not found' };
       case 'claim_optimization':
