@@ -607,6 +607,8 @@ describe('paperclip install', () => {
       await install();
       expect(output.join('\n')).toMatch(/never attaches a repository to the project "Coolhand optimizations".*workspace/);
       expect(fake.writes().filter((c) => /workspace/i.test(c.path))).toEqual([]);
+      const created = fake.writes().filter((c) => c.method === 'POST' && /\/projects$/.test(c.path));
+      expect(created.map((c) => Object.keys(c.body).sort())).toEqual([['description', 'name', 'visibility']]);
     });
 
     test('after an install it plans no creates', async () => {
