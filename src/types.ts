@@ -1,4 +1,4 @@
-import type { ListExperimentsParams, RegisterExperimentParams, UpdateExperimentParams } from 'coolhand-node';
+import type { ApprenticeComparisonCategory, ListExperimentsParams, RegisterExperimentParams, UpdateExperimentParams } from 'coolhand-node';
 import type { HookAgent } from './hooks/types.js';
 
 export interface ClientEntry {
@@ -213,6 +213,18 @@ export interface ListExperimentsOptions {
   workloadId?: string;
   page?: number;
   perPage?: number;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface GetApprenticeComparisonOptions {
+  workloadId?: string;
+  since?: string;
+  until?: string;
+  category?: ApprenticeComparisonCategory;
+  answerKey?: string;
+  page?: number;
+  per?: number;
   json?: boolean;
   clientId?: string;
 }

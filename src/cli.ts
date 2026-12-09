@@ -1,4 +1,5 @@
 import type {
+  ApprenticeComparisonCategory,
   ExperimentArmRole,
   ExperimentOrigin,
   ExperimentPrimaryMetric,
@@ -55,6 +56,7 @@ import { run as runGetTemplate } from './commands/get-template.js';
 import { run as runListStepTemplates } from './commands/list-step-templates.js';
 import { run as runGetStepTemplate } from './commands/get-step-template.js';
 import { run as runListExperiments } from './commands/list-experiments.js';
+import { run as runGetApprenticeComparison } from './commands/get-apprentice-comparison.js';
 import { run as runGetExperiment, runByKey as runGetExperimentByKey } from './commands/get-experiment.js';
 import { run as runRegisterExperiment } from './commands/register-experiment.js';
 import { run as runUpdateExperiment } from './commands/update-experiment.js';
@@ -110,6 +112,7 @@ import type {
   ListStepTemplatesOptions,
   GetStepTemplateOptions,
   ListExperimentsOptions,
+  GetApprenticeComparisonOptions,
   GetExperimentOptions,
   GetExperimentByKeyOptions,
   RegisterExperimentOptions,
@@ -690,6 +693,26 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--workload-id ID', description: 'Filter to a single workload, by workload hashid' },
       { flag: '--page N', description: 'Page number (default: 1)' },
       { flag: '--per-page N', description: 'Results per page (default: 25, max: 100)' },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'get-apprentice-comparison',
+    oneLiner: "Compare a Squishling apprentice with its Ruby champion, judged by what people did with the champion's answers (requires a private key)",
+    usage: 'coolhand get-apprentice-comparison [options]',
+    options: [
+      { flag: '--workload-id ID', description: 'Only calls of one workload, by workload hashid' },
+      { flag: '--since TS', description: 'Start of the window, ISO8601 (default: 30 days before --until)' },
+      { flag: '--until TS', description: 'End of the window, ISO8601 (default: now; at most 180 days after --since)' },
+      {
+        flag: '--category VALUE',
+        description:
+          'Only list examples with this outcome: both_right, apprentice_right, champion_right, both_wrong, weak_negative, unresolved_disagreement or agreement_unlabelled',
+      },
+      { flag: '--answer-key KEY', description: 'The answer field to compare (default: the first field ending in _id)' },
+      { flag: '--page N', description: 'Page of examples (default: 1)' },
+      { flag: '--per N', description: 'Examples per page (default: 25, max: 100)' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
@@ -1691,15 +1714,15 @@ function textFlag(parsed: ParsedArgs, name: string): string | undefined {
   return value;
 }
 
-/** `--per-page`: strict integer between 1 and 100. */
-function perPageFlag(parsed: ParsedArgs): number | undefined {
-  const raw = parsed.flags['per-page'];
+/** `--per-page` (or the flag `name`): strict integer between 1 and 100. */
+function perPageFlag(parsed: ParsedArgs, name = 'per-page'): number | undefined {
+  const raw = parsed.flags[name];
   if (raw === undefined) {
     return undefined;
   }
   const n = typeof raw === 'string' ? parseInt(raw, 10) : NaN;
   if (typeof raw !== 'string' || !/^\d+$/.test(raw) || isNaN(n) || n < 1 || n > 100) {
-    throw new CliError('INVALID_ARGS', '--per-page must be an integer between 1 and 100');
+    throw new CliError('INVALID_ARGS', `--${name} must be an integer between 1 and 100`);
   }
   return n;
 }
@@ -1951,6 +1974,16 @@ function enumFlag<T extends string>(parsed: ParsedArgs, name: string, allowed: r
   return value;
 }
 
+const APPRENTICE_COMPARISON_CATEGORIES = [
+  'both_right',
+  'apprentice_right',
+  'champion_right',
+  'both_wrong',
+  'weak_negative',
+  'unresolved_disagreement',
+  'agreement_unlabelled',
+] as const satisfies readonly ApprenticeComparisonCategory[];
+
 const ARM_NEEDS_VALUE = '--arm requires a value (key=K,role=champion|challenger[,...])';
 
 /** `--arm key=K,role=R[,name=N][,template_id=ID|,template_external_key=K]`. Values can't contain commas. */
@@ -2006,6 +2039,47 @@ function rejectUnknownFlags(parsed: ParsedArgs, command: string): void {
   if (unknown !== undefined) {
     throw new CliError('INVALID_ARGS', `${command} has no --${unknown} flag; run coolhand help ${command}`);
   }
+}
+
+function getApprenticeComparisonOptions(parsed: ParsedArgs): GetApprenticeComparisonOptions {
+  rejectPositionals(parsed, 'get-apprentice-comparison');
+  rejectUnknownFlags(parsed, 'get-apprentice-comparison');
+  const opts: GetApprenticeComparisonOptions = {};
+  const workloadId = textFlag(parsed, 'workload-id');
+  if (workloadId !== undefined) {
+    opts.workloadId = workloadId;
+  }
+  const since = timestampFlag(parsed, 'since');
+  if (since !== undefined) {
+    opts.since = since;
+  }
+  const until = timestampFlag(parsed, 'until');
+  if (until !== undefined) {
+    opts.until = until;
+  }
+  const category = enumFlag(parsed, 'category', APPRENTICE_COMPARISON_CATEGORIES);
+  if (category !== undefined) {
+    opts.category = category;
+  }
+  const answerKey = textFlag(parsed, 'answer-key');
+  if (answerKey !== undefined) {
+    opts.answerKey = answerKey;
+  }
+  const page = positiveIntFlag(parsed, 'page');
+  if (page !== undefined) {
+    opts.page = page;
+  }
+  const per = perPageFlag(parsed, 'per');
+  if (per !== undefined) {
+    opts.per = per;
+  }
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
 }
 
 function listExperimentsOptions(parsed: ParsedArgs): ListExperimentsOptions {
@@ -2851,6 +2925,8 @@ export async function run(argv: string[]): Promise<number> {
         return await runGetStepTemplate(getStepTemplateOptions(parsed));
       case 'list-experiments':
         return await runListExperiments(listExperimentsOptions(parsed));
+      case 'get-apprentice-comparison':
+        return await runGetApprenticeComparison(getApprenticeComparisonOptions(parsed));
       case 'get-experiment':
         return await runGetExperiment(getExperimentOptions(parsed));
       case 'get-experiment-by-key':
