@@ -120,6 +120,10 @@ export interface SearchLogsOptions {
   sourceApplication?: string;
   /** Exact match on `metadata.project_path`. */
   projectPath?: string;
+  /** Exact match on `metadata.coolhand_declared.experiment_key`. */
+  experimentKey?: string;
+  /** Exact match on `metadata.coolhand_declared.arm`; without `experimentKey`, that arm in every experiment. */
+  experimentArm?: string;
   /** ISO8601, passed through untouched — the server validates it. */
   since?: string;
   until?: string;
@@ -211,6 +215,8 @@ export interface ListExperimentsOptions {
   origin?: ListExperimentsParams['origin'];
   kind?: ListExperimentsParams['kind'];
   workloadId?: string;
+  /** Case-insensitive substring of the experiment key or name. */
+  search?: string;
   page?: number;
   perPage?: number;
   json?: boolean;

@@ -1,4 +1,16 @@
-import type { ExperimentDetail } from 'coolhand-node';
+import type { ExperimentArmLive, ExperimentDetail } from 'coolhand-node';
+
+/** An arm's `live` object as the experiment detail returns it. */
+export const armLive: ExperimentArmLive = {
+  as_of: '2026-12-09T12:00:00Z',
+  exposures: null,
+  first_exposure_at: null,
+  latest_exposure_at: null,
+  calls: 120,
+  failures: 3,
+  cost: { n: 117, total: 1.17, mean: 0.01, coverage: 1 },
+  latency_ms: { n: 70, total: 58800, mean: 840, coverage: 0.5983 },
+};
 
 /** A registered experiment as `GET /api/v2/experiments/{id}` returns it. */
 export const experimentDetail: ExperimentDetail = {
@@ -25,6 +37,7 @@ export const experimentDetail: ExperimentDetail = {
       arm_type: 'template',
       template_id: 'tmpl_1',
       declared: null,
+      live: armLive,
     },
     {
       key: 'short',
@@ -33,6 +46,14 @@ export const experimentDetail: ExperimentDetail = {
       arm_type: 'metadata_tag',
       template_id: null,
       declared: { experiment: { key: 'checkout-copy', arm: 'short' } },
+      live: {
+        ...armLive,
+        exposures: 0,
+        calls: 0,
+        failures: 0,
+        cost: { n: 0, total: null, mean: null, coverage: null },
+        latency_ms: { n: 0, total: null, mean: null, coverage: null },
+      },
     },
   ],
   result: {},

@@ -456,11 +456,13 @@ Squishling's exposures has no CLI command: it belongs inside your app (see coolh
 
 ```bash
 coolhand list-experiments [--status running|concluded|cancelled] [--origin VALUE] [--kind VALUE]
-                          [--workload-id ID] [--page N] [--per-page N] [--client-id ID] [--json]
+                          [--workload-id ID] [--search TEXT] [--page N] [--per-page N] [--client-id ID] [--json]
 ```
 
 Lists the resolved client's experiments, newest first, one row each: id, key, status (plus the
-verdict once there is one) and name. The `--json` result is
+verdict once there is one) and name. `--search` keeps the experiments whose key or name contains
+the text (case-insensitive) and combines with the other filters. The list has no per-arm traffic;
+`get-experiment` does. The `--json` result is
 `{ experiments: [...], pagination: {...} }`. An unknown filter value, or a stray argument (such as
 the rest of an unquoted flag value), is rejected as `INVALID_ARGS` before any request. Text output
 says when it masks a value that looks like an API key as `REDACTED` (see
@@ -472,6 +474,7 @@ says when it masks a value that looks like an API key as `REDACTED` (see
 | `--origin VALUE` | `detected`, `bakeoff`, `api`, `admin` or `squishling` |
 | `--kind VALUE` | `model`, `temperature`, `provider`, `mixed`, `prompt`, `custom` or `bakeoff` |
 | `--workload-id ID` | Filter to a single workload, by workload hashid |
+| `--search TEXT` | Case-insensitive substring to match in the experiment key or name |
 | `--page N` | Page number (default: 1) |
 | `--per-page N` | Results per page (default: 25, max: 100) |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
@@ -488,7 +491,12 @@ Fetches one experiment, by the hashid `list-experiments` returns or by the key i
 with. Both print its fields, its arms, its Squishling revisions (one per fingerprint, with its share
 of traffic; a fingerprint longer than 12 characters is shortened, and `--json` has it in full) and
 its last evaluation (`result`, as JSON). An arm with no template is scored on the logs tagged with
-it, and the command prints the `declared` value to send on those logs. Quote a key that contains `#`
+it, and the command prints the `declared` value to send on those logs. Under each arm it prints the
+arm's `live` traffic so far, counted from its logs the way the next score will count them: calls and
+failures, Squishling's exposures (and their first and latest time) when it reported any, and the
+count, mean, total and coverage of cost and of latency. `n/a` means no successful call carried the
+value, so a gap in what was captured shows there; coverage is the share of the arm's successful calls
+that did. `--json` has the whole `live` object per arm. Quote a key that contains `#`
 or `?`. Each command takes one argument: a second one (such as a flag typed after `--`) is rejected
 as `INVALID_ARGS`, as it is for `update-experiment`. A key with an empty, `.` or `..` path part
 (`a//b`, `exp/`, `a/../b`) can't be looked up by key; use its id. A key no experiment can have
@@ -948,7 +956,7 @@ is not a captured agent session, and the key is absent from the result unless th
 ### search-logs
 
 ```bash
-coolhand search-logs [--template-id ID] [--workload-id ID] [--system-prompt-contains TEXT] [--user-prompt-contains TEXT] [--model VALUE] [--source-api VALUE] [--source-api-result VALUE] [--unmatched-only] [--source-application VALUE] [--project-path PATH] [--days-back N] [--since TS] [--until TS] [--min-cost USD] [--order cost_desc] [--include-prompts] [--include-total] [--sort VALUE] [--page N] [--per-page N] [--client-id ID] [--json]
+coolhand search-logs [--template-id ID] [--workload-id ID] [--system-prompt-contains TEXT] [--user-prompt-contains TEXT] [--model VALUE] [--source-api VALUE] [--source-api-result VALUE] [--unmatched-only] [--source-application VALUE] [--project-path PATH] [--experiment-key KEY] [--experiment-arm ARM] [--days-back N] [--since TS] [--until TS] [--min-cost USD] [--order cost_desc] [--include-prompts] [--include-total] [--sort VALUE] [--page N] [--per-page N] [--client-id ID] [--json]
 ```
 
 Searches LLM request logs for the resolved client with flexible filters — useful for
@@ -980,6 +988,8 @@ other values are not rejected locally, the server's `422` surfaces instead.
 | `--unmatched-only` | Only return logs with no assigned template |
 | `--source-application VALUE` | Filter by exact `source_application` |
 | `--project-path PATH` | Filter by exact `metadata.project_path` |
+| `--experiment-key KEY` | Only logs tagged into this experiment (`metadata.coolhand_declared.experiment_key`) |
+| `--experiment-arm ARM` | Only logs tagged into this experiment arm (`metadata.coolhand_declared.arm`); without `--experiment-key`, that arm in every experiment |
 | `--days-back N` | Limit to logs created in the last N days (unrestricted if omitted; ignored with `--since`/`--until`) |
 | `--since TS` | Only logs created at or after this ISO8601 timestamp (replaces `--days-back`) |
 | `--until TS` | Only logs created before this ISO8601 timestamp (exclusive; must be after `--since`) |

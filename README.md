@@ -95,7 +95,7 @@ coolhand close-optimization opt-123 --repo-auto --reason-code not_relevant "We n
 | `coolhand get-template` | Fetch a single template by ID, with its prompt patterns |
 | `coolhand list-step-templates` | List the skills and recurring steps detected in captured agent sessions |
 | `coolhand get-step-template` | Fetch a single step template by its integer ID, with metrics |
-| `coolhand list-experiments` | List A/B tests (experiments), filtered by status, origin, kind or workload |
+| `coolhand list-experiments` | List A/B tests (experiments), filtered by status, origin, kind, workload or key/name text |
 | `coolhand get-experiment` | Fetch one experiment by ID, with its arms and last evaluation |
 | `coolhand get-experiment-by-key` | Fetch one experiment by the key it was registered with |
 | `coolhand register-experiment` | Register an A/B test for Coolhand to score |

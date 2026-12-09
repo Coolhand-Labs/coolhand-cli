@@ -580,6 +580,8 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--unmatched-only', description: 'Only return logs with no assigned template' },
       { flag: '--source-application VALUE', description: 'Filter by exact source_application' },
       { flag: '--project-path PATH', description: 'Filter by exact metadata.project_path' },
+      { flag: '--experiment-key KEY', description: 'Only logs tagged into this experiment (metadata.coolhand_declared.experiment_key)' },
+      { flag: '--experiment-arm ARM', description: 'Only logs tagged into this experiment arm (metadata.coolhand_declared.arm); without --experiment-key, that arm in every experiment' },
       { flag: '--days-back N', description: 'Limit to logs created in the last N days (unrestricted if omitted; ignored with --since/--until)' },
       { flag: '--since TS', description: 'Only logs created at or after this ISO8601 timestamp (replaces --days-back)' },
       { flag: '--until TS', description: 'Only logs created before this ISO8601 timestamp (exclusive; must be after --since)' },
@@ -688,6 +690,7 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--origin VALUE', description: 'Filter by origin: detected, bakeoff, api, admin or squishling' },
       { flag: '--kind VALUE', description: 'Filter by kind: model, temperature, provider, mixed, prompt, custom or bakeoff' },
       { flag: '--workload-id ID', description: 'Filter to a single workload, by workload hashid' },
+      { flag: '--search TEXT', description: 'Case-insensitive substring to match in the experiment key or name' },
       { flag: '--page N', description: 'Page number (default: 1)' },
       { flag: '--per-page N', description: 'Results per page (default: 25, max: 100)' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
@@ -2027,6 +2030,10 @@ function listExperimentsOptions(parsed: ParsedArgs): ListExperimentsOptions {
   if (workloadId !== undefined) {
     opts.workloadId = workloadId;
   }
+  const search = textFlag(parsed, 'search');
+  if (search !== undefined) {
+    opts.search = search;
+  }
   const page = positiveIntFlag(parsed, 'page');
   if (page !== undefined) {
     opts.page = page;
@@ -2286,6 +2293,14 @@ function searchLogsOptions(parsed: ParsedArgs): SearchLogsOptions {
   }
   if (typeof parsed.flags['project-path'] === 'string') {
     opts.projectPath = parsed.flags['project-path'];
+  }
+  const experimentKey = textFlag(parsed, 'experiment-key');
+  if (experimentKey !== undefined) {
+    opts.experimentKey = experimentKey;
+  }
+  const experimentArm = textFlag(parsed, 'experiment-arm');
+  if (experimentArm !== undefined) {
+    opts.experimentArm = experimentArm;
   }
   const since = timestampFlag(parsed, 'since');
   if (since !== undefined) {
