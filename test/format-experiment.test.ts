@@ -388,4 +388,22 @@ describe('experimentLines statistical guide', () => {
     expect(header?.indexOf(' n ')).toBe(row?.indexOf(' 10 '));
     expect(lines.join('\n')).toContain('  arm       n   value');
   });
+
+  test('tabulates the scores of an evaluated experiment whose arms list holds a non-object item', () => {
+    const body = { ...evaluatedExperiment, arms: [evaluatedExperiment.arms[0], null] } as unknown as ExperimentDetail;
+    let lines: string[] = [];
+    expect(() => {
+      lines = experimentLines(body);
+    }).not.toThrow();
+    const out = lines.join('\n');
+    expect(out).toContain(
+      [
+        'correctness_pass_rate (primary metric)',
+        '  arm         n    value     delta      z      confidence  p_winner  conversions  note',
+        '  champion    400  0.88      -          -      -           0.7879    352          -',
+        '  challenger  380  0.860526  -0.019474  -0.81  -           0.2121    327          -',
+      ].join('\n')
+    );
+    expect(out).toContain(`Other fields\n------------\n${JSON.stringify({ arms: [null] }, null, 2)}`);
+  });
 });

@@ -91,7 +91,7 @@ export function experimentLines(e: ExperimentDetail): string[] {
   if (revisions.length > 0) {
     lines.push('', 'Revisions', '---------', ...revisions.map(revisionLine));
   }
-  lines.push('', 'Result', '------', ...resultLines(e));
+  lines.push('', 'Result', '------', ...resultLines(e, arms));
   lines.push(...otherFields('Other fields', other));
   return lines;
 }
@@ -125,7 +125,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const WINDOW_FIELDS: ReadonlySet<string> = new Set(['from', 'to']);
 
-function resultLines(e: ExperimentDetail): string[] {
+function resultLines(e: ExperimentDetail, arms: ExperimentArm[]): string[] {
   const result: unknown = e.result;
   if (result === undefined || result === null || (isRecord(result) && Object.keys(result).length === 0)) {
     // Concluding queues a final evaluation; only a cancelled test is never scored.
@@ -152,7 +152,7 @@ function resultLines(e: ExperimentDetail): string[] {
   }
   for (const metric of metricOrder([...tables.keys()], e.primary_metric)) {
     const label = `${printable(metric)}${metric === e.primary_metric ? ' (primary metric)' : ''}`;
-    lines.push('', label, ...scoreTable(tables.get(metric) ?? {}, e.arms));
+    lines.push('', label, ...scoreTable(tables.get(metric) ?? {}, arms));
   }
   if (untabled !== undefined) {
     unshown.metrics = untabled;
