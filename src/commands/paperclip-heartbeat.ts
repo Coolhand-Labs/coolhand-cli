@@ -52,7 +52,7 @@ const PARENT_TITLE = 'Coolhand optimizations';
 const TRIAGE_TITLE = 'Triage Coolhand optimizations';
 const STALE_PREFIX = 'Coolhand: stale assignment';
 const CREDENTIAL_NOTE =
-  'These commands act as the Coolhand client that this install uses, and need a credential for that client: `COOLHAND_PRIVATE_KEY` in your environment (the install\'s `--bind-key-to-lead` sets it) or a stored login for that client. If a command says it has no credential, or acts as a different client, say so in a comment on this issue instead of guessing.';
+  'These commands act as the Coolhand client that this install uses, and need a credential for that client: `COOLHAND_PRIVATE_KEY` in your environment (the install\'s `--bind-key-to-lead` sets it; the CLI uses it only when no login is stored on this machine) or a stored login for that client. If a command says it has no credential, asks which client to use, or acts as a different client, say so in a comment on this issue instead of guessing.';
 const STALE_CREDENTIAL_NOTE = 'These commands need a Coolhand credential for this client (see the triage issue).';
 const CANCELLED_REASON_CODE = 'other';
 /** Any http(s) link that looks like a pull request, so an insecure one is noticed (and skipped) rather than missed. Global: use it with `matchAll` only, never `.test` or `.exec`. */
