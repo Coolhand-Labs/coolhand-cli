@@ -232,6 +232,8 @@ describe('paperclip heartbeat', () => {
       expect(triage.description).toContain('coolhand claim-optimization <id>');
       expect(triage.description).toContain('--reason-code <code>');
       expect(triage.description).toContain('Items marked STALE');
+      expect(triage.description).toContain('need a credential for that client: `COOLHAND_PRIVATE_KEY` in your environment (the install\'s `--bind-key-to-lead` sets it) or a stored login for that client');
+      expect(triage.description).toContain('say so in a comment on this issue instead of guessing.');
       expect(triage.description).not.toContain('Coolhand-Optimization:');
       expect(implementationIssues()).toEqual([]);
     });
@@ -894,6 +896,7 @@ describe('paperclip heartbeat', () => {
       expect(comment).toContain('Coolhand: stale assignment');
       expect(comment).toContain('`aaa111`');
       expect(comment).toContain('coolhand claim-optimization aaa111');
+      expect(comment).toContain('These commands need a Coolhand credential for this client (see the triage issue).');
       expect(printed()).toContain('1 stale review requested');
 
       await heartbeat();

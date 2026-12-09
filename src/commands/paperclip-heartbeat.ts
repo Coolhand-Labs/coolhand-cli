@@ -51,6 +51,9 @@ const STALE_REMINDER_MS = 7 * DAY_MS;
 const PARENT_TITLE = 'Coolhand optimizations';
 const TRIAGE_TITLE = 'Triage Coolhand optimizations';
 const STALE_PREFIX = 'Coolhand: stale assignment';
+const CREDENTIAL_NOTE =
+  'These commands act as the Coolhand client that this install uses, and need a credential for that client: `COOLHAND_PRIVATE_KEY` in your environment (the install\'s `--bind-key-to-lead` sets it) or a stored login for that client. If a command says it has no credential, or acts as a different client, say so in a comment on this issue instead of guessing.';
+const STALE_CREDENTIAL_NOTE = 'These commands need a Coolhand credential for this client (see the triage issue).';
 const CANCELLED_REASON_CODE = 'other';
 /** Any http(s) link that looks like a pull request, so an insecure one is noticed (and skipped) rather than missed. Global: use it with `matchAll` only, never `.test` or `.exec`. */
 const PR_URL = /https?:\/\/[^\s<>()"'\]]+\/(?:pull|pulls|merge_requests|pull-requests)\/\d+/gi;
@@ -559,6 +562,8 @@ function triageBody(entries: Entry[], cap: number): string {
     `- assign it to be implemented: \`coolhand claim-optimization <id>\`. The next Coolhand heartbeat opens an implementation issue for it (at most ${cap} a day, highest impact and lowest complexity first);`,
     `- dismiss it: \`coolhand close-optimization <id> --reason-code <code>\` (codes: ${REASON_CODES.join(', ')});`,
     '- or leave it for now.',
+    '',
+    CREDENTIAL_NOTE,
     ...(anyStale
       ? ['', 'Items marked STALE were assigned 7 or more days ago and are still unresolved. Check whether the work is real (an open pull request or work item), then take it over with `coolhand claim-optimization`, finish it with `coolhand complete-optimization`, or dismiss it.']
       : []),
@@ -785,7 +790,7 @@ async function remindAboutStale(ctx: Context, entries: Entry[]): Promise<void> {
     ensureTime(ctx);
     const issueId = entry.issue.id;
     const assignment = assignmentOf(entry.item);
-    const body = `${STALE_PREFIX}: optimization \`${entry.id}\` is ${assignment ? oneLine(describeAssignment(assignment)) : 'assigned'} and still unresolved. Review it with the coolhand-triage skill: check whether the work is real (an open pull request or work item), then take it over with \`coolhand claim-optimization ${entry.id}\`, finish it with \`coolhand complete-optimization ${entry.id}\`, or dismiss it with \`coolhand close-optimization ${entry.id} --reason-code <code>\`.`;
+    const body = `${STALE_PREFIX}: optimization \`${entry.id}\` is ${assignment ? oneLine(describeAssignment(assignment)) : 'assigned'} and still unresolved. Review it with the coolhand-triage skill: check whether the work is real (an open pull request or work item), then take it over with \`coolhand claim-optimization ${entry.id}\`, finish it with \`coolhand complete-optimization ${entry.id}\`, or dismiss it with \`coolhand close-optimization ${entry.id} --reason-code <code>\`. ${STALE_CREDENTIAL_NOTE}`;
     try {
       await paperclipWrite(ctx, () => ctx.client.post(`/api/issues/${issueId}/comments`, { body }));
       ctx.summary.stale_reviews += 1;
