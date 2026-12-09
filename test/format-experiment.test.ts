@@ -83,6 +83,34 @@ describe('experimentLines', () => {
     expect(text).toContain('  aaaaaaaaaaaa  (concluded)');
   });
 
+  test('prints when a revision was registered and ended, and its fields the CLI does not know as JSON', () => {
+    const revision = {
+      fingerprint: '3f9a1c2b4d5e',
+      status: 'concluded',
+      traffic_percent: 10,
+      registered_at: '2026-12-01T00:00:00Z',
+      ended_at: '2026-12-08T00:00:00Z',
+      model: 'gemini',
+    } as unknown as ExperimentDetail['revisions'][number];
+    expect(experimentLines({ ...experimentDetail, revisions: [revision] })).toContain(
+      '  3f9a1c2b4d5e  (concluded, 10% of traffic, registered 2026-12-01T00:00:00Z, ended 2026-12-08T00:00:00Z)  {"model":"gemini"}'
+    );
+  });
+
+  test('omits the revisions block when the server sends no revisions array', () => {
+    const body = { ...experimentDetail, revisions: undefined } as unknown as ExperimentDetail;
+    const text = experimentLines(body).join('\n');
+    expect(text).not.toContain('Revisions');
+    expect(text).toContain('Result\n------\nNot evaluated yet.');
+  });
+
+  test('quotes an arm key, name or role holding a line break so the Arms block stays intact', () => {
+    const arm = { ...experimentDetail.arms[0], key: 'a\nb', name: 'x\ry', role: 'champion\t' } as unknown as ExperimentDetail['arms'][number];
+    const lines = experimentLines({ ...experimentDetail, arms: [arm] });
+    expect(lines.some((l) => l.startsWith('  "a\\nb" "x\\ry" ("champion\\t", '))).toBe(true);
+    expect(lines.some((l) => /[\r\n\t]/.test(l))).toBe(false);
+  });
+
   test('shortens a long fingerprint so redaction cannot swallow it', () => {
     const fingerprint = 'ab'.repeat(32);
     const lines = experimentLines({

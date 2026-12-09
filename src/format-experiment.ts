@@ -3,6 +3,7 @@ import type {
   ExperimentArmScore,
   ExperimentDetail,
   ExperimentPrimaryMetric,
+  ExperimentRevision,
   ExperimentSummary,
 } from 'coolhand-node';
 import { redact, stripAnsiEscapes } from './logger.js';
@@ -32,7 +33,7 @@ export function experimentRow(e: ExperimentSummary): string {
 }
 
 function armLine(a: ExperimentArm): string {
-  const name = a.name && a.name !== a.key ? ` "${a.name}"` : '';
+  const name = a.name && a.name !== a.key ? ` ${JSON.stringify(a.name)}` : '';
   // An arm with no template is scored on the logs tagged with this value, so the user needs it verbatim.
   const source = a.template_id
     ? `template ${a.template_id}`
@@ -41,7 +42,7 @@ function armLine(a: ExperimentArm): string {
       : '';
   const extra = unknownFields(a, KNOWN_ARM_FIELDS);
   const other = Object.keys(extra).length > 0 ? `  ${JSON.stringify(extra)}` : '';
-  return `  ${a.key}${name} (${a.role}, ${a.arm_type})${source ? `  ${source}` : ''}${other}`;
+  return `  ${printable(a.key)}${name} (${printable(a.role)}, ${printable(a.arm_type)})${source ? `  ${source}` : ''}${other}`;
 }
 
 const KNOWN_ARM_FIELDS: ReadonlySet<string> = new Set(['key', 'name', 'role', 'arm_type', 'template_id', 'declared']);
@@ -53,6 +54,23 @@ const FINGERPRINT_PREFIX = 12;
 function shortFingerprint(fingerprint: string): string {
   return fingerprint.length > FINGERPRINT_PREFIX ? `${fingerprint.slice(0, FINGERPRINT_PREFIX)}…` : fingerprint;
 }
+
+function revisionLine(r: ExperimentRevision): string {
+  const traffic = r.traffic_percent === null ? '' : `, ${r.traffic_percent}% of traffic`;
+  const registered = typeof r.registered_at === 'string' ? `, registered ${printable(r.registered_at)}` : '';
+  const ended = typeof r.ended_at === 'string' ? `, ended ${printable(r.ended_at)}` : '';
+  const extra = unknownFields(r, KNOWN_REVISION_FIELDS);
+  const other = Object.keys(extra).length > 0 ? `  ${JSON.stringify(extra)}` : '';
+  return `  ${printable(shortFingerprint(r.fingerprint))}  (${printable(r.status)}${traffic}${registered}${ended})${other}`;
+}
+
+const KNOWN_REVISION_FIELDS: ReadonlySet<string> = new Set([
+  'fingerprint',
+  'status',
+  'traffic_percent',
+  'registered_at',
+  'ended_at',
+]);
 
 /** The human-readable view of one experiment, shared by the get, register and update commands. */
 export function experimentLines(e: ExperimentDetail): string[] {
@@ -67,12 +85,8 @@ export function experimentLines(e: ExperimentDetail): string[] {
     }
   }
   lines.push('', 'Arms', '----', ...e.arms.map(armLine));
-  if (e.revisions.length > 0) {
-    lines.push('', 'Revisions', '---------');
-    for (const r of e.revisions) {
-      const traffic = r.traffic_percent === null ? '' : `, ${r.traffic_percent}% of traffic`;
-      lines.push(`  ${shortFingerprint(r.fingerprint)}  (${r.status}${traffic})`);
-    }
+  if (Array.isArray(e.revisions) && e.revisions.length > 0) {
+    lines.push('', 'Revisions', '---------', ...e.revisions.map(revisionLine));
   }
   lines.push('', 'Result', '------', ...resultLines(e));
   lines.push(...otherFields('Other fields', other));
