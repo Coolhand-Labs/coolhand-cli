@@ -13,6 +13,17 @@ describe('experimentRow', () => {
       '(concluded, winner)'
     );
   });
+
+  test('quotes a value whose carriage return would overwrite the row', () => {
+    expect(experimentRow({ ...experimentDetail, name: 'Shorter\rEVIL' })).toBe(
+      'exp_1  checkout-copy  (running)  "Shorter\\rEVIL"'
+    );
+  });
+
+  test('prints "?" for a field the server left out instead of "undefined"', () => {
+    const body = { ...experimentDetail, key: undefined, status: undefined } as unknown as ExperimentDetail;
+    expect(experimentRow(body)).toBe('exp_1  ?  (?)  Shorter checkout copy');
+  });
 });
 
 describe('experimentListLines', () => {
@@ -122,6 +133,22 @@ describe('experimentLines', () => {
     const lines = experimentLines({ ...experimentDetail, arms: [arm] });
     expect(lines.some((l) => l.startsWith('  "a\\nb" "x\\ry" ("champion\\t", '))).toBe(true);
     expect(lines.some((l) => /[\r\n\t]/.test(l))).toBe(false);
+  });
+
+  test('quotes a summary value holding a line break, but prints a multi-line hypothesis as written', () => {
+    const lines = experimentLines({ ...experimentDetail, key: 'a\rb', hypothesis: 'Shorter copy\nconverts better' });
+    expect(lines).toContain('Key: "a\\rb"');
+    expect(lines).toContain('Hypothesis: Shorter copy\nconverts better');
+  });
+
+  test('prints "?" for an arm or revision field the server left out', () => {
+    const arm = { ...experimentDetail.arms[0], role: undefined, arm_type: undefined } as unknown as ExperimentDetail['arms'][number];
+    const revision = { fingerprint: '3f9a1c2b4d5e' } as unknown as ExperimentDetail['revisions'][number];
+    const text = experimentLines({ ...experimentDetail, arms: [arm], revisions: [revision] }).join('\n');
+    expect(text).toContain(`  ${arm.key}`);
+    expect(text).toContain(' (?, ?)');
+    expect(text).toContain('  3f9a1c2b4d5e  (?)');
+    expect(text).not.toContain('undefined');
   });
 
   test('keeps arm and revision items that are not objects under "Other fields" instead of crashing', () => {
@@ -294,18 +321,22 @@ describe('experimentLines statistical guide', () => {
     );
   });
 
-  test.each([{ metrics: {} }, { metrics: { feedback: null } }])(
-    'says no metric scores were returned when %p yields no table',
-    (result) => {
-      const out = experimentLines(withResult(result)).join('\n');
-      expect(out).toContain('Result\n------\nNo metric scores were returned.');
-      expect(out).not.toContain('(primary metric)');
-    }
-  );
+  test('says no metric scores were returned when there are none', () => {
+    const out = experimentLines(withResult({ metrics: {} })).join('\n');
+    expect(out).toContain('Result\n------\nNo metric scores were returned.');
+    expect(out).not.toContain('(primary metric)');
+  });
 
   test('keeps a metric with no tables under "Other result fields"', () => {
-    expect(experimentLines(withResult({ metrics: { feedback: null } })).join('\n')).toContain(
-      'Other result fields\n-------------------\n{\n  "metrics": {\n    "feedback": null\n  }\n}'
+    const out = experimentLines(withResult({ metrics: { feedback: null } })).join('\n');
+    expect(out).toContain('Result\n------\nNo metric scores were returned.');
+    expect(out).not.toContain('(primary metric)');
+    expect(out).toContain('Other result fields\n-------------------\n{\n  "metrics": {\n    "feedback": null\n  }\n}');
+  });
+
+  test('keeps a null `metrics` under "Other result fields", as it does a null window', () => {
+    expect(experimentLines(withResult({ metrics: null })).join('\n')).toContain(
+      'Other result fields\n-------------------\n{\n  "metrics": null\n}'
     );
   });
 

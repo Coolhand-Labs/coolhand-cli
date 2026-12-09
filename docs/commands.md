@@ -506,7 +506,10 @@ cancelled). The verdict and recommended arm stay in the summary at the top. Anyt
 server returns that the CLI doesn't know yet still prints: an unknown arm or revision field as JSON at
 the end of its line, an unknown score field as an extra column, an unknown metric as its own table,
 unknown `result` and `window` keys under "Other result fields" and unknown experiment fields under
-"Other fields" (as JSON). `--json` prints the server's body unchanged as `result`. An arm with no
+"Other fields" (as JSON). In text output (here and in `list-experiments`), a value holding a line
+break, tab or carriage return is printed JSON-quoted so it can't break or overwrite a line, and a
+field the server leaves out of a list row, arm line or revision line prints as `?`. `--json` prints
+the server's body unchanged as `result`. An arm with no
 template is scored on the logs tagged with it, and the command prints the `declared` value to send
 on those logs. Quote a key that contains `#`
 or `?`. Each command takes one argument: a second one (such as a flag typed after `--`) is rejected

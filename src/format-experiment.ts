@@ -28,8 +28,8 @@ const SUMMARY_FIELDS: Array<{ key: keyof ExperimentSummary; label: string }> = [
 
 /** One row of `list-experiments`. */
 export function experimentRow(e: ExperimentSummary): string {
-  const verdict = e.verdict ? `, ${e.verdict}` : '';
-  return `${e.id}  ${e.key}  (${e.status}${verdict})  ${e.name}`;
+  const verdict = e.verdict ? `, ${field(e.verdict)}` : '';
+  return `${field(e.id)}  ${field(e.key)}  (${field(e.status)}${verdict})  ${field(e.name)}`;
 }
 
 /** The rows of `list-experiments`, with any item that isn't an experiment object under "Other fields". */
@@ -49,7 +49,7 @@ function armLine(a: ExperimentArm): string {
       : '';
   const extra = unknownFields(a, KNOWN_ARM_FIELDS);
   const other = Object.keys(extra).length > 0 ? `  ${JSON.stringify(extra)}` : '';
-  return `  ${printable(a.key)}${name} (${printable(a.role)}, ${printable(a.arm_type)})${source ? `  ${source}` : ''}${other}`;
+  return `  ${field(a.key)}${name} (${field(a.role)}, ${field(a.arm_type)})${source ? `  ${source}` : ''}${other}`;
 }
 
 const KNOWN_ARM_FIELDS: ReadonlySet<string> = new Set(['key', 'name', 'role', 'arm_type', 'template_id', 'declared']);
@@ -69,7 +69,7 @@ function revisionLine(r: ExperimentRevision): string {
   const extra = unknownFields(r, KNOWN_REVISION_FIELDS);
   const other = Object.keys(extra).length > 0 ? `  ${JSON.stringify(extra)}` : '';
   const fingerprint = typeof r.fingerprint === 'string' ? printable(shortFingerprint(r.fingerprint)) : '?';
-  return `  ${fingerprint}  (${printable(r.status)}${traffic}${registered}${ended})${other}`;
+  return `  ${fingerprint}  (${field(r.status)}${traffic}${registered}${ended})${other}`;
 }
 
 const KNOWN_REVISION_FIELDS: ReadonlySet<string> = new Set([
@@ -87,7 +87,8 @@ export function experimentLines(e: ExperimentDetail): string[] {
   for (const { key, label } of SUMMARY_FIELDS) {
     const v: unknown = e[key];
     if (typeof v === 'string' || typeof v === 'number') {
-      lines.push(`${label}: ${v}`);
+      // A hypothesis is prose and may span lines; every other field is a single value.
+      lines.push(`${label}: ${key === 'hypothesis' ? v : field(v)}`);
     } else if (v !== null && v !== undefined) {
       other[key] = v;
     }
@@ -174,7 +175,7 @@ function splitMetrics(metrics: unknown): {
 } {
   const tables = new Map<string, Record<string, ExperimentArmScore>>();
   if (!isRecord(metrics)) {
-    return { tables, untabled: metrics ?? undefined };
+    return { tables, untabled: metrics };
   }
   const untabled: Record<string, unknown> = {};
   for (const [metric, scores] of Object.entries(metrics)) {
@@ -236,6 +237,14 @@ function cell(value: unknown): string {
     return printable(value);
   }
   return typeof value === 'number' ? String(value) : JSON.stringify(value);
+}
+
+/** A server value printed inline: `?` when it is missing or not a string or number. */
+function field(value: unknown): string {
+  if (typeof value === 'string') {
+    return printable(value);
+  }
+  return typeof value === 'number' ? String(value) : '?';
 }
 
 /** Quotes a string whose control characters would break a table row or, with `\r`, overwrite it. */
