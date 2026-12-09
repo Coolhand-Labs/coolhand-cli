@@ -3,7 +3,6 @@ import type {
   ExperimentArmScore,
   ExperimentDetail,
   ExperimentPrimaryMetric,
-  ExperimentResult,
   ExperimentSummary,
 } from 'coolhand-node';
 import { redact, stripAnsiEscapes } from './logger.js';
@@ -40,8 +39,12 @@ function armLine(a: ExperimentArm): string {
     : a.declared
       ? `tag its logs with declared ${JSON.stringify(a.declared)}`
       : '';
-  return `  ${a.key}${name} (${a.role}, ${a.arm_type})${source ? `  ${source}` : ''}`;
+  const extra = unknownFields(a, KNOWN_ARM_FIELDS);
+  const other = Object.keys(extra).length > 0 ? `  ${JSON.stringify(extra)}` : '';
+  return `  ${a.key}${name} (${a.role}, ${a.arm_type})${source ? `  ${source}` : ''}${other}`;
 }
+
+const KNOWN_ARM_FIELDS: ReadonlySet<string> = new Set(['key', 'name', 'role', 'arm_type', 'template_id', 'declared']);
 
 // `logger.info` redacts any run of 40+ hex characters as a possible API key, which would hide a full-length
 // fingerprint, so text mode shows a git-style prefix and `--json` carries the whole value.
@@ -54,10 +57,13 @@ function shortFingerprint(fingerprint: string): string {
 /** The human-readable view of one experiment, shared by the get, register and update commands. */
 export function experimentLines(e: ExperimentDetail): string[] {
   const lines: string[] = [];
+  const other = unknownFields(e, KNOWN_EXPERIMENT_FIELDS);
   for (const { key, label } of SUMMARY_FIELDS) {
-    const v = e[key];
+    const v: unknown = e[key];
     if (typeof v === 'string' || typeof v === 'number') {
       lines.push(`${label}: ${v}`);
+    } else if (v !== null && v !== undefined) {
+      other[key] = v;
     }
   }
   lines.push('', 'Arms', '----', ...e.arms.map(armLine));
@@ -69,7 +75,7 @@ export function experimentLines(e: ExperimentDetail): string[] {
     }
   }
   lines.push('', 'Result', '------', ...resultLines(e));
-  lines.push(...otherFields('Other fields', e, KNOWN_EXPERIMENT_FIELDS));
+  lines.push(...otherFields('Other fields', other));
   return lines;
 }
 
@@ -79,7 +85,6 @@ const KNOWN_EXPERIMENT_FIELDS: ReadonlySet<string> = new Set([
   'revisions',
   'result',
 ]);
-const KNOWN_RESULT_FIELDS: ReadonlySet<string> = new Set(['window', 'metrics']);
 
 /** The definition's order; the experiment's primary metric is moved to the front. */
 const METRICS: readonly ExperimentPrimaryMetric[] = [
@@ -97,34 +102,76 @@ const BASE_SCORE_COLUMNS = ['n', 'value', 'delta', 'z', 'confidence', 'p_winner'
 const METRIC_SCORE_COLUMNS = ['conversions', 'mean', 'stddev'];
 const NOTE_COLUMN = 'note';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const WINDOW_FIELDS: ReadonlySet<string> = new Set(['from', 'to']);
+const TERMINAL_STATUSES: ReadonlySet<string> = new Set(['concluded', 'cancelled']);
+
 function resultLines(e: ExperimentDetail): string[] {
-  const { result } = e;
-  if (Object.keys(result).length === 0) {
-    return ['Not evaluated yet.'];
+  const result: unknown = e.result;
+  if (result === undefined || result === null || (isRecord(result) && Object.keys(result).length === 0)) {
+    return [TERMINAL_STATUSES.has(e.status) ? 'Not evaluated.' : 'Not evaluated yet.'];
   }
+  if (!isRecord(result)) {
+    return ['No metric scores were returned.', ...otherFields('Other result fields', { result })];
+  }
+  const { window: scoredWindow, metrics, ...rest } = result;
+  const unshown: Record<string, unknown> = { ...rest };
   const lines: string[] = [];
-  if (result.window) {
-    lines.push(`Window: ${result.window.from} → ${result.window.to}`);
-  }
-  if (result.metrics) {
-    for (const metric of metricOrder(result, e.primary_metric)) {
-      const scores = result.metrics[metric];
-      if (scores !== undefined) {
-        const label = metric === e.primary_metric ? `${metric} (primary metric)` : metric;
-        lines.push('', label, ...scoreTable(scores, e.arms));
-      }
+  if (isRecord(scoredWindow) && typeof scoredWindow.from === 'string' && typeof scoredWindow.to === 'string') {
+    lines.push(`Window: ${printable(scoredWindow.from)} → ${printable(scoredWindow.to)}`);
+    const windowExtra = unknownFields(scoredWindow, WINDOW_FIELDS);
+    if (Object.keys(windowExtra).length > 0) {
+      unshown.window = windowExtra;
     }
-  } else {
+  } else if (scoredWindow !== undefined) {
+    unshown.window = scoredWindow;
+  }
+  const { tables, untabled } = splitMetrics(metrics);
+  if (tables.size === 0) {
     lines.push('No metric scores were returned.');
   }
-  lines.push(...otherFields('Other result fields', result, KNOWN_RESULT_FIELDS));
+  for (const metric of metricOrder([...tables.keys()], e.primary_metric)) {
+    const label = `${printable(metric)}${metric === e.primary_metric ? ' (primary metric)' : ''}`;
+    lines.push('', label, ...scoreTable(tables.get(metric) ?? {}, e.arms));
+  }
+  if (untabled !== undefined) {
+    unshown.metrics = untabled;
+  }
+  lines.push(...otherFields('Other result fields', unshown));
   return lines;
 }
 
-function metricOrder(result: ExperimentResult, primary: string): string[] {
-  const present = Object.keys(result.metrics ?? {});
-  const known = [...METRICS, ...present.filter((m) => !(METRICS as readonly string[]).includes(m))];
-  return [primary, ...known.filter((m) => m !== primary)].filter((m) => present.includes(m));
+function splitMetrics(metrics: unknown): {
+  tables: Map<string, Record<string, ExperimentArmScore>>;
+  untabled: unknown;
+} {
+  const tables = new Map<string, Record<string, ExperimentArmScore>>();
+  if (!isRecord(metrics)) {
+    return { tables, untabled: metrics ?? undefined };
+  }
+  const untabled: Record<string, unknown> = {};
+  for (const [metric, scores] of Object.entries(metrics)) {
+    if (!isRecord(scores)) {
+      untabled[metric] = scores;
+      continue;
+    }
+    const entries = Object.entries(scores);
+    const scored = entries.filter((entry): entry is [string, ExperimentArmScore] => isRecord(entry[1]));
+    if (scored.length < entries.length) {
+      untabled[metric] = Object.fromEntries(entries.filter(([, score]) => !isRecord(score)));
+    }
+    if (scored.length > 0 || entries.length === 0) {
+      tables.set(metric, Object.fromEntries(scored));
+    }
+  }
+  return { tables, untabled: Object.keys(untabled).length > 0 ? untabled : undefined };
+}
+
+function metricOrder(present: string[], primary: string): string[] {
+  return [...new Set([primary, ...METRICS, ...present])].filter((m) => present.includes(m));
 }
 
 function scoreTable(scores: Record<string, ExperimentArmScore>, arms: ExperimentArm[]): string[] {
@@ -145,11 +192,13 @@ function scoreTable(scores: Record<string, ExperimentArmScore>, arms: Experiment
     NOTE_COLUMN,
   ];
   const rows = [
-    ['arm', ...columns],
-    ...ordered.map((k) => [k, ...columns.map((c) => cell((scores[k] ?? {})[c]))]),
+    ['arm', ...columns.map(printable)],
+    ...ordered.map((k) => [printable(k), ...columns.map((c) => cell((scores[k] ?? {})[c]))]),
   ];
-  const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
-  return rows.map((r) => `  ${r.map((v, i) => v.padEnd(widths[i])).join('  ')}`.trimEnd());
+  // Measured as `logger.info` will print them; the cells stay unredacted so `redactionNote` still sees them.
+  const width = (v: string): number => redact(v).length;
+  const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => width(r[i]))));
+  return rows.map((r) => `  ${r.map((v, i) => v + ' '.repeat(widths[i] - width(v))).join('  ')}`.trimEnd());
 }
 
 function cell(value: unknown): string {
@@ -159,12 +208,23 @@ function cell(value: unknown): string {
   if (value === null) {
     return '-';
   }
-  return typeof value === 'string' || typeof value === 'number' ? String(value) : JSON.stringify(value);
+  if (typeof value === 'string') {
+    return printable(value);
+  }
+  return typeof value === 'number' ? String(value) : JSON.stringify(value);
 }
 
-/** Fields the server returns that the CLI doesn't know yet, so text mode doesn't drop them. */
-function otherFields(heading: string, source: object, known: ReadonlySet<string>): string[] {
-  const extra = Object.fromEntries(Object.entries(source).filter(([k]) => !known.has(k)));
+/** Quotes a string whose control characters would break a table row or, with `\r`, overwrite it. */
+function printable(text: string): string {
+  return /[\r\n\t]/.test(text) ? JSON.stringify(text) : text;
+}
+
+function unknownFields(source: object, known: ReadonlySet<string>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(source).filter(([k]) => !known.has(k)));
+}
+
+/** Fields the server returns that the CLI doesn't show otherwise, so text mode doesn't drop them. */
+function otherFields(heading: string, extra: Record<string, unknown>): string[] {
   if (Object.keys(extra).length === 0) {
     return [];
   }

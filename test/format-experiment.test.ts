@@ -42,12 +42,33 @@ describe('experimentLines', () => {
     expect(lines).toContain('  control (champion, bakeoff_champion)');
   });
 
+  test('appends arm fields the CLI does not know to that arm\'s line as JSON', () => {
+    const arm = { ...experimentDetail.arms[0], weight: 3, notes: 'a\nb' } as unknown as ExperimentDetail['arms'][number];
+    const lines = experimentLines({ ...experimentDetail, arms: [arm, experimentDetail.arms[1]] });
+    expect(lines).toContain('  control (champion, template)  template tmpl_1  {"weight":3,"notes":"a\\nb"}');
+    expect(lines.some((l) => l.startsWith('  short "Short copy"') && l.endsWith('"arm":"short"}}'))).toBe(true);
+  });
+
   test('omits the revisions block when there are none, and says an unevaluated result is not evaluated yet', () => {
     const text = experimentLines(experimentDetail).join('\n');
     expect(text).not.toContain('Revisions');
     expect(text).toContain('Result\n------\nNot evaluated yet.');
     expect(text).not.toContain('Window');
     expect(text).not.toContain('Other');
+  });
+
+  test('shows a summary field of an unexpected type under "Other fields" instead of dropping it', () => {
+    const body = {
+      ...experimentDetail,
+      verdict: { label: 'winner' },
+      hypothesis: ['shorter', 'copy'],
+    } as unknown as ExperimentDetail;
+    const out = experimentLines(body).join('\n');
+    expect(out).not.toContain('Verdict:');
+    expect(out).not.toContain('Hypothesis:');
+    expect(out).toContain(
+      `Other fields\n------------\n${JSON.stringify({ verdict: { label: 'winner' }, hypothesis: ['shorter', 'copy'] }, null, 2)}`
+    );
   });
 
   test('prints each revision, with its traffic share when known', () => {
@@ -171,5 +192,155 @@ describe('experimentLines statistical guide', () => {
     );
     expect(out).toContain('Other result fields\n-------------------\n{\n  "checks": [');
     expect(out).toContain('Other fields\n------------\n{\n  "assessment": {\n    "opinion": "keep_running"\n  }\n}');
+  });
+
+  const score = { n: 10, value: 0.5, delta: null, z: null, confidence: null, p_winner: null, note: null };
+  // A raw server body, so a shape the SDK's types rule out can be tried.
+  const withResult = (result: unknown): ExperimentDetail => ({ ...experimentDetail, result }) as ExperimentDetail;
+
+  test('shows a metric value that is not a score map under "Other result fields" instead of crashing', () => {
+    const body = {
+      ...evaluatedExperiment,
+      result: { ...evaluatedExperiment.result, metrics: { ...evaluatedExperiment.result.metrics, feedback: null, cost: 'pending' } },
+    } as unknown as ExperimentDetail;
+    const out = experimentLines(body).join('\n');
+    expect(out).toContain('correctness_pass_rate (primary metric)');
+    expect(out).not.toContain('\nfeedback\n');
+    expect(out).not.toContain('\ncost\n');
+    expect(out).toContain(
+      'Other result fields\n-------------------\n{\n  "metrics": {\n    "cost": "pending",\n    "feedback": null\n  }\n}'
+    );
+  });
+
+  test.each([{ start: '2026-12-04T14:02:30Z' }, 'last 7 days', null])(
+    'shows a window of unexpected shape (%p) under "Other result fields" instead of a Window line',
+    (window) => {
+      const out = experimentLines(withResult({ window, metrics: { feedback: { control: score } } })).join('\n');
+      expect(out).not.toContain('Window:');
+      expect(out).toContain(`Other result fields\n-------------------\n${JSON.stringify({ window }, null, 2)}`);
+    }
+  );
+
+  test('says so when a metric has no arm scores', () => {
+    expect(experimentLines(withResult({ metrics: { feedback: {} } })).join('\n')).toContain(
+      'feedback (primary metric)\n  (no arm scores)'
+    );
+  });
+
+  test('appends scored arms the experiment does not list after its own arms, in the order received', () => {
+    const result = { metrics: { feedback: { zeta: score, short: score, alpha: score, control: score } } };
+    const lines = experimentLines(withResult(result));
+    const table = lines.slice(lines.indexOf('feedback (primary metric)') + 2);
+    expect(table.map((r) => r.trim().split(' ')[0])).toEqual(['control', 'short', 'zeta', 'alpha']);
+  });
+
+  test('leaves a cell blank for a field the server did not send, and prints "-" for null', () => {
+    const partial = { n: 10, value: 0.5, delta: null, confidence: null, p_winner: null };
+    expect(experimentLines(withResult({ metrics: { feedback: { control: partial } } })).join('\n')).toContain(
+      '  arm      n   value  delta  z  confidence  p_winner  note\n  control  10  0.5    -         -           -'
+    );
+  });
+
+  test.each([{ metrics: {} }, { metrics: { feedback: null } }])(
+    'says no metric scores were returned when %p yields no table',
+    (result) => {
+      const out = experimentLines(withResult(result)).join('\n');
+      expect(out).toContain('Result\n------\nNo metric scores were returned.');
+      expect(out).not.toContain('(primary metric)');
+    }
+  );
+
+  test('keeps a metric with no tables under "Other result fields"', () => {
+    expect(experimentLines(withResult({ metrics: { feedback: null } })).join('\n')).toContain(
+      'Other result fields\n-------------------\n{\n  "metrics": {\n    "feedback": null\n  }\n}'
+    );
+  });
+
+  test('tabulates only arms whose score is a record and shows the rest under "Other result fields"', () => {
+    const result = { metrics: { feedback: { control: score, short: 'pending', alpha: null, beta: [1] } } };
+    const lines = experimentLines(withResult(result));
+    const table = lines.slice(lines.indexOf('feedback (primary metric)') + 1, lines.indexOf('feedback (primary metric)') + 3);
+    expect(table).toEqual([
+      '  arm      n   value  delta  z  confidence  p_winner  note',
+      '  control  10  0.5    -      -  -           -         -',
+    ]);
+    expect(lines.join('\n')).toContain(
+      `Other result fields\n-------------------\n${JSON.stringify(
+        { metrics: { feedback: { short: 'pending', alpha: null, beta: [1] } } },
+        null,
+        2
+      )}`
+    );
+  });
+
+  test('a metric whose arm scores are all non-records is not tabled', () => {
+    const out = experimentLines(withResult({ metrics: { feedback: { champion: 'pending' } } })).join('\n');
+    expect(out).toContain('No metric scores were returned.');
+    expect(out).not.toContain('feedback (primary metric)');
+    expect(out).toContain('"feedback": {\n      "champion": "pending"\n    }');
+  });
+
+  test.each([undefined, null])('says a result of %p is not evaluated yet', (result) => {
+    expect(experimentLines(withResult(result)).join('\n')).toContain('Result\n------\nNot evaluated yet.');
+  });
+
+  test.each(['concluded', 'cancelled'] as const)('says a %s experiment with no result is not evaluated', (status) => {
+    const out = experimentLines({ ...experimentDetail, status }).join('\n');
+    expect(out).toContain('Result\n------\nNot evaluated.');
+    expect(out).not.toContain('Not evaluated yet.');
+  });
+
+  test('says a result is not evaluated yet for a status the CLI does not know', () => {
+    const body = { ...experimentDetail, status: 'paused' } as unknown as ExperimentDetail;
+    expect(experimentLines(body).join('\n')).toContain('Result\n------\nNot evaluated yet.');
+  });
+
+  test('shows window keys besides from and to under "Other result fields"', () => {
+    const window = { from: '2026-12-04T14:02:30Z', to: '2026-12-09T14:02:31Z', excluded_hours: 3 };
+    const out = experimentLines(withResult({ window, metrics: { feedback: { control: score } } })).join('\n');
+    expect(out).toContain('Window: 2026-12-04T14:02:30Z → 2026-12-09T14:02:31Z');
+    expect(out).toContain(`Other result fields\n-------------------\n${JSON.stringify({ window: { excluded_hours: 3 } }, null, 2)}`);
+  });
+
+  test('quotes a window bound, metric name or score field holding a line break', () => {
+    const result = {
+      window: { from: 'a\nb', to: '2026-12-09T14:02:31Z' },
+      metrics: { 'x\ty': { control: score }, feedback: { control: { ...score, 'a\nb': 1 } } },
+    };
+    const lines = experimentLines(withResult(result));
+    expect(lines).toContain('Window: "a\\nb" → 2026-12-09T14:02:31Z');
+    expect(lines).toContain('"x\\ty"');
+    expect(lines).toContain('  arm      n   value  delta  z  confidence  p_winner  "a\\nb"  note');
+    expect(lines).toContain('  control  10  0.5    -      -  -           -         1       -');
+    expect(lines.some((l) => /[\r\n\t]/.test(l))).toBe(false);
+  });
+
+  test('marks a quoted primary metric name as primary', () => {
+    const body = { ...experimentDetail, primary_metric: 'a\nb', result: { metrics: { 'a\nb': { control: score } } } };
+    expect(experimentLines(body as unknown as ExperimentDetail)).toContain('"a\\nb" (primary metric)');
+  });
+
+  test.each(['pending', [1, 2], 3])('shows a result that is not an object (%p) under "Other result fields"', (result) => {
+    const out = experimentLines(withResult(result)).join('\n');
+    expect(out).toContain('Result\n------\nNo metric scores were returned.');
+    expect(out).toContain(`Other result fields\n-------------------\n${JSON.stringify({ result }, null, 2)}`);
+  });
+
+  test('quotes an arm key or cell holding a line break, tab or carriage return so the table stays intact', () => {
+    const result = { metrics: { feedback: { 'a\rb': { ...score, note: 'line\nbreak' }, 'c\td': score } } };
+    const lines = experimentLines(withResult(result));
+    expect(lines.join('\n')).toContain('  "a\\rb"  10  0.5    -      -  -           -         "line\\nbreak"');
+    expect(lines.join('\n')).toContain('  "c\\td"  10  0.5');
+    expect(lines.some((l) => /[\r\t]/.test(l))).toBe(false);
+    expect(lines.filter((l) => l.includes('\n'))).toEqual([]);
+  });
+
+  test('aligns a table whose cell logger redaction will replace', () => {
+    const key = 'a'.repeat(40);
+    const lines = experimentLines(withResult({ metrics: { feedback: { [key]: score } } })).map(redact);
+    const header = lines.find((l) => l.startsWith('  arm '));
+    const row = lines.find((l) => l.startsWith('  REDACTED '));
+    expect(header?.indexOf(' n ')).toBe(row?.indexOf(' 10 '));
+    expect(lines.join('\n')).toContain('  arm       n   value');
   });
 });

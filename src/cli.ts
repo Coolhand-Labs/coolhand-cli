@@ -148,7 +148,7 @@ const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclud
 const STICKY_BARE_FLAGS = new Set(['arm']);
 
 const EXPERIMENT_GUIDE_HELP =
-  'The last evaluation prints as a statistical guide: the window of traffic it scored, then each metric (primary first) with one row per arm: n, value, delta vs the champion, z, confidence, p_winner (probability best), conversions for rate metrics or mean and stddev for average ones, and note (why a difference was not tested). "-" is null. Before the first evaluation it says "Not evaluated yet." Fields the CLI does not know yet print under "Other fields"; --json prints the server body unchanged.';
+  'The last evaluation prints as a statistical guide: the window of traffic it scored, then each metric (primary first) with one row per arm: n, value, delta vs the champion, z, confidence, p_winner (probability best), conversions for rate metrics or mean and stddev for average ones, and note (why a difference was not tested). "-" is null and an empty cell is a field the server did not send. Before the first evaluation it says "Not evaluated yet." ("Not evaluated." once concluded or cancelled). Fields the CLI does not know yet are still shown (an unknown arm field as JSON at the end of its arm line); --json prints the server body unchanged.';
 
 const COMMANDS: CommandMeta[] = [
   {
@@ -734,6 +734,7 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
+    notes: EXPERIMENT_GUIDE_HELP,
   },
   {
     name: 'update-experiment',
@@ -748,6 +749,7 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
+    notes: EXPERIMENT_GUIDE_HELP,
   },
   {
     name: 'search-referenced-files',

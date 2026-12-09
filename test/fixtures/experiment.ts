@@ -40,7 +40,7 @@ export const experimentDetail: ExperimentDetail = {
 };
 
 /**
- * An evaluated experiment: the definition's example `GET /api/v2/experiments/{id}` body
+ * An evaluated experiment: the definition's example `result` and arms, on top of `experimentDetail`
  * (produced by the server's evaluator in its rswag spec).
  */
 export const evaluatedExperiment: ExperimentDetail = {

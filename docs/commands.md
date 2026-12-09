@@ -495,13 +495,14 @@ its last evaluation as a statistical guide:
   the arm is best), then `conversions` for rate metrics (`correctness_pass_rate`, `feedback`,
   `failures`) or `mean` and `stddev` for average ones (`correctness_score`, `cost`, `latency`), and
   `note` (why a difference wasn't tested: `needs_participants`, `needs_conversions`, `no_variance`).
-  `-` is null.
+  `-` is null; an empty cell means the server didn't send that field.
 
-Before the first evaluation it prints `Not evaluated yet.` The verdict and recommended arm stay in
-the summary at the top. Anything the server returns that the CLI doesn't know yet still prints: an
-unknown score field as an extra column, an unknown metric as its own table, unknown `result` keys
-under "Other result fields" and unknown experiment fields under "Other fields" (as JSON). `--json`
-prints the server's body unchanged. An arm with no template is scored on the logs tagged with
+Before the first evaluation it prints `Not evaluated yet.` (`Not evaluated.` once the experiment is
+concluded or cancelled). The verdict and recommended arm stay in the summary at the top. Anything the
+server returns that the CLI doesn't know yet still prints: an unknown arm field as JSON at the end of
+its arm's line, an unknown score field as an extra column, an unknown metric as its own table,
+unknown `result` and `window` keys under "Other result fields" and unknown experiment fields under
+"Other fields" (as JSON). `--json` prints the server's body unchanged. An arm with no template is scored on the logs tagged with
 it, and the command prints the `declared` value to send on those logs. Quote a key that contains `#`
 or `?`. Each command takes one argument: a second one (such as a flag typed after `--`) is rejected
 as `INVALID_ARGS`, as it is for `update-experiment`. A key with an empty, `.` or `..` path part
@@ -527,10 +528,11 @@ coolhand register-experiment --key KEY --name NAME --evaluate-at TS \
   [--client-id ID] [--json]
 ```
 
-Registers an A/B test and prints it in the same view as `get-experiment`, including its note when a
-value is masked as `REDACTED`. Give one `--arm` per arm: 2 to 10 of them, no two on the same
-template, and exactly one with `role=champion` (your current behaviour); the server enforces these.
-Each `--arm` is comma-separated `FIELD=VALUE` pairs (values can't contain commas):
+Registers an A/B test and prints it in the same view as
+[get-experiment](#get-experiment-and-get-experiment-by-key), statistical guide included, with its
+note when a value is masked as `REDACTED`. Give one `--arm` per arm: 2 to 10 of them, no two on the
+same template, and exactly one with `role=champion` (your current behaviour); the server enforces
+these. Each `--arm` is comma-separated `FIELD=VALUE` pairs (values can't contain commas):
 
 | Arm field | Description |
 |-----------|-------------|
@@ -568,13 +570,14 @@ coolhand update-experiment <experiment-id> [--name NAME] [--hypothesis TEXT] [--
                            [--evaluate-at TS] [--status concluded|cancelled] [--client-id ID] [--json]
 ```
 
-Changes an experiment and prints it in the same view as `get-experiment`; only the flags given are
-sent, and at least one is required. `--primary-metric` and `--evaluate-at` apply only while the test
-is running (changing either re-scores it). `--status concluded` ends a running test and scores it
-one last time over its traffic so far; `--status cancelled` stops it. A test that hasn't started yet
-can only be cancelled (the server refuses `concluded` with a `422`). A concluded or cancelled test
-can't be reopened. Works on detected tests too. An unknown or mistyped flag is rejected as
-`INVALID_ARGS` rather than dropped.
+Changes an experiment and prints it in the same view as
+[get-experiment](#get-experiment-and-get-experiment-by-key), statistical guide included; only the
+flags given are sent, and at least one is required. `--primary-metric` and `--evaluate-at` apply
+only while the test is running (changing either re-scores it). `--status concluded` ends a running
+test and scores it one last time over its traffic so far; `--status cancelled` stops it. A test that
+hasn't started yet can only be cancelled (the server refuses `concluded` with a `422`). A concluded
+or cancelled test can't be reopened. Works on detected tests too. An unknown or mistyped flag is
+rejected as `INVALID_ARGS` rather than dropped.
 
 | Flag | Description |
 |------|-------------|
