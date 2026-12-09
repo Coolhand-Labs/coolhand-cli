@@ -36,6 +36,8 @@ the other.
    username. Cowork sessions never get a `project_path`; Cowork has no equivalent real, on-disk
    project concept, only an internal sandbox output path that must not be surfaced as one.
 
+Envelopes carry no `duration_ms`: a session is a whole conversation with no single request to time, so latency is left out rather than invented.
+
 Each envelope is Anthropic-shaped and wrapped in a session-level url:
 
 ```

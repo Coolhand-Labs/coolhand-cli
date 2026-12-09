@@ -14,6 +14,8 @@ export interface CapturedInteraction {
     body: string | undefined;
   };
   timestamp: string;
+  /** Wall-clock milliseconds from request start to response complete. Left out when it could not be measured. */
+  durationMs?: number;
 }
 
 interface SendOptions {
@@ -26,6 +28,10 @@ interface SendOptions {
 const DEFAULT_ENDPOINT = "https://coolhandlabs.com/api/v2/llm_request_logs";
 
 let _nextId = 0;
+
+function isMeasured(durationMs: number | undefined): durationMs is number {
+  return typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0;
+}
 
 /** @internal Reset the call ID counter. Exposed for test isolation only.
  *  Call in beforeEach in any test file that imports sendToCoolhand — Jest
@@ -60,6 +66,7 @@ export async function sendToCoolhand(
           response_headers: captured.response.headers,
           status_code: captured.response.statusCode,
           timestamp: captured.timestamp,
+          ...(isMeasured(captured.durationMs) ? { duration_ms: Math.round(captured.durationMs) } : {}),
           protocol: new URL(captured.request.url).protocol.replace(":", ""),
         },
         collector: options.collector ?? `${PACKAGE_IDENTIFIER}/claude`,
