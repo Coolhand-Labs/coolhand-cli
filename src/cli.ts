@@ -147,6 +147,9 @@ const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclud
  */
 const STICKY_BARE_FLAGS = new Set(['arm']);
 
+const EXPERIMENT_GUIDE_HELP =
+  'The last evaluation prints as a statistical guide: the window of traffic it scored, then each metric (primary first) with one row per arm: n, value, delta vs the champion, z, confidence, p_winner (probability best), conversions for rate metrics or mean and stddev for average ones, and note (why a difference was not tested). "-" is null. Before the first evaluation it says "Not evaluated yet." Fields the CLI does not know yet print under "Other fields"; --json prints the server body unchanged.';
+
 const COMMANDS: CommandMeta[] = [
   {
     name: 'login',
@@ -696,12 +699,13 @@ const COMMANDS: CommandMeta[] = [
   },
   {
     name: 'get-experiment',
-    oneLiner: 'Get one experiment by ID, with its arms and last evaluation (requires a private key)',
+    oneLiner: 'Get one experiment by ID, with its arms and statistical guide (requires a private key)',
     usage: 'coolhand get-experiment <experiment-id> [options]',
     options: [
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
+    notes: EXPERIMENT_GUIDE_HELP,
   },
   {
     name: 'get-experiment-by-key',
@@ -711,6 +715,7 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
+    notes: EXPERIMENT_GUIDE_HELP,
   },
   {
     name: 'register-experiment',

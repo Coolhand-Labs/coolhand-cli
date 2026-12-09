@@ -1,4 +1,11 @@
-import type { ExperimentArm, ExperimentDetail, ExperimentSummary } from 'coolhand-node';
+import type {
+  ExperimentArm,
+  ExperimentArmScore,
+  ExperimentDetail,
+  ExperimentPrimaryMetric,
+  ExperimentResult,
+  ExperimentSummary,
+} from 'coolhand-node';
 import { redact, stripAnsiEscapes } from './logger.js';
 
 const SUMMARY_FIELDS: Array<{ key: keyof ExperimentSummary; label: string }> = [
@@ -61,10 +68,107 @@ export function experimentLines(e: ExperimentDetail): string[] {
       lines.push(`  ${shortFingerprint(r.fingerprint)}  (${r.status}${traffic})`);
     }
   }
-  if (Object.keys(e.result).length > 0) {
-    lines.push('', 'Result', '------', JSON.stringify(e.result, null, 2));
-  }
+  lines.push('', 'Result', '------', ...resultLines(e));
+  lines.push(...otherFields('Other fields', e, KNOWN_EXPERIMENT_FIELDS));
   return lines;
+}
+
+const KNOWN_EXPERIMENT_FIELDS: ReadonlySet<string> = new Set([
+  ...SUMMARY_FIELDS.map(({ key }) => String(key)),
+  'arms',
+  'revisions',
+  'result',
+]);
+const KNOWN_RESULT_FIELDS: ReadonlySet<string> = new Set(['window', 'metrics']);
+
+/** The definition's order; the experiment's primary metric is moved to the front. */
+const METRICS: readonly ExperimentPrimaryMetric[] = [
+  'correctness_pass_rate',
+  'feedback',
+  'failures',
+  'correctness_score',
+  'cost',
+  'latency',
+];
+
+const BASE_SCORE_COLUMNS = ['n', 'value', 'delta', 'z', 'confidence', 'p_winner'];
+// Rate metrics add `conversions`, average ones `mean` and `stddev`. A field the CLI doesn't know gets a
+// column after these, so a server addition shows up without a release.
+const METRIC_SCORE_COLUMNS = ['conversions', 'mean', 'stddev'];
+const NOTE_COLUMN = 'note';
+
+function resultLines(e: ExperimentDetail): string[] {
+  const { result } = e;
+  if (Object.keys(result).length === 0) {
+    return ['Not evaluated yet.'];
+  }
+  const lines: string[] = [];
+  if (result.window) {
+    lines.push(`Window: ${result.window.from} → ${result.window.to}`);
+  }
+  if (result.metrics) {
+    for (const metric of metricOrder(result, e.primary_metric)) {
+      const scores = result.metrics[metric];
+      if (scores !== undefined) {
+        const label = metric === e.primary_metric ? `${metric} (primary metric)` : metric;
+        lines.push('', label, ...scoreTable(scores, e.arms));
+      }
+    }
+  } else {
+    lines.push('No metric scores were returned.');
+  }
+  lines.push(...otherFields('Other result fields', result, KNOWN_RESULT_FIELDS));
+  return lines;
+}
+
+function metricOrder(result: ExperimentResult, primary: string): string[] {
+  const present = Object.keys(result.metrics ?? {});
+  const known = [...METRICS, ...present.filter((m) => !(METRICS as readonly string[]).includes(m))];
+  return [primary, ...known.filter((m) => m !== primary)].filter((m) => present.includes(m));
+}
+
+function scoreTable(scores: Record<string, ExperimentArmScore>, arms: ExperimentArm[]): string[] {
+  const armKeys = Object.keys(scores);
+  if (armKeys.length === 0) {
+    return ['  (no arm scores)'];
+  }
+  const ordered = [
+    ...arms.map((a) => a.key).filter((k) => armKeys.includes(k)),
+    ...armKeys.filter((k) => !arms.some((a) => a.key === k)),
+  ];
+  const fields = new Set(ordered.flatMap((k) => Object.keys(scores[k] ?? {})));
+  const fixed = [...BASE_SCORE_COLUMNS, ...METRIC_SCORE_COLUMNS, NOTE_COLUMN];
+  const columns = [
+    ...BASE_SCORE_COLUMNS,
+    ...METRIC_SCORE_COLUMNS.filter((c) => fields.has(c)),
+    ...[...fields].filter((f) => !fixed.includes(f)),
+    NOTE_COLUMN,
+  ];
+  const rows = [
+    ['arm', ...columns],
+    ...ordered.map((k) => [k, ...columns.map((c) => cell((scores[k] ?? {})[c]))]),
+  ];
+  const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
+  return rows.map((r) => `  ${r.map((v, i) => v.padEnd(widths[i])).join('  ')}`.trimEnd());
+}
+
+function cell(value: unknown): string {
+  if (value === undefined) {
+    return '';
+  }
+  if (value === null) {
+    return '-';
+  }
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : JSON.stringify(value);
+}
+
+/** Fields the server returns that the CLI doesn't know yet, so text mode doesn't drop them. */
+function otherFields(heading: string, source: object, known: ReadonlySet<string>): string[] {
+  const extra = Object.fromEntries(Object.entries(source).filter(([k]) => !known.has(k)));
+  if (Object.keys(extra).length === 0) {
+    return [];
+  }
+  return ['', heading, '-'.repeat(heading.length), JSON.stringify(extra, null, 2)];
 }
 
 /**

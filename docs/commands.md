@@ -487,7 +487,21 @@ coolhand get-experiment-by-key <key> [--client-id ID] [--json]
 Fetches one experiment, by the hashid `list-experiments` returns or by the key it was registered
 with. Both print its fields, its arms, its Squishling revisions (one per fingerprint, with its share
 of traffic; a fingerprint longer than 12 characters is shortened, and `--json` has it in full) and
-its last evaluation (`result`, as JSON). An arm with no template is scored on the logs tagged with
+its last evaluation as a statistical guide:
+
+- the window of traffic the evaluation scored (`from → to`);
+- each metric, the experiment's primary metric first, as a table with one row per arm: `n`, `value`,
+  `delta` (vs the champion), `z`, `confidence` (`0.9`, `0.95` or `0.99`), `p_winner` (probability
+  the arm is best), then `conversions` for rate metrics (`correctness_pass_rate`, `feedback`,
+  `failures`) or `mean` and `stddev` for average ones (`correctness_score`, `cost`, `latency`), and
+  `note` (why a difference wasn't tested: `needs_participants`, `needs_conversions`, `no_variance`).
+  `-` is null.
+
+Before the first evaluation it prints `Not evaluated yet.` The verdict and recommended arm stay in
+the summary at the top. Anything the server returns that the CLI doesn't know yet still prints: an
+unknown score field as an extra column, an unknown metric as its own table, unknown `result` keys
+under "Other result fields" and unknown experiment fields under "Other fields" (as JSON). `--json`
+prints the server's body unchanged. An arm with no template is scored on the logs tagged with
 it, and the command prints the `declared` value to send on those logs. Quote a key that contains `#`
 or `?`. Each command takes one argument: a second one (such as a flag typed after `--`) is rejected
 as `INVALID_ARGS`, as it is for `update-experiment`. A key with an empty, `.` or `..` path part
