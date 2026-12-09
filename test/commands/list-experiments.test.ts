@@ -83,6 +83,48 @@ describe('list-experiments command', () => {
     spy.mockRestore();
   });
 
+  describe('items that are not experiment objects', () => {
+    async function textFor(experiments: unknown[]): Promise<string> {
+      mockListExperiments.mockResolvedValue({ experiments, pagination });
+      const spy = jest.spyOn(logger, 'info');
+      expect(await run({})).toBe(0);
+      const text = spy.mock.calls.map(([msg]) => msg).join('\n');
+      spy.mockRestore();
+      return text;
+    }
+
+    test('a null item is reported under "Other fields" instead of crashing', async () => {
+      const text = await textFor([null]);
+      expect(text).toContain(`Other fields\n------------\n${JSON.stringify({ experiments: [null] }, null, 2)}`);
+    });
+
+    test('a non-object item is reported under "Other fields", not printed as an undefined row', async () => {
+      const text = await textFor(['exp_1']);
+      expect(text).not.toContain('undefined');
+      expect(text).toContain(`Other fields\n------------\n${JSON.stringify({ experiments: ['exp_1'] }, null, 2)}`);
+    });
+
+    test('valid items still print as rows alongside the invalid ones', async () => {
+      const second = { ...experimentDetail, id: 'exp_2', key: 'pricing-copy', name: 'Pricing copy' };
+      const text = await textFor([experimentDetail, null, 42, second, ['nested']]);
+      expect(text).toContain('exp_1  checkout-copy  (running)  Shorter checkout copy');
+      expect(text).toContain('exp_2  pricing-copy  (running)  Pricing copy');
+      expect(text).not.toContain('undefined');
+      expect(text).toContain(
+        `Other fields\n------------\n${JSON.stringify({ experiments: [null, 42, ['nested']] }, null, 2)}`
+      );
+    });
+
+    test('--json passes the server body through unchanged', async () => {
+      const body = { experiments: [experimentDetail, null, 'exp_1'], pagination };
+      mockListExperiments.mockResolvedValue(body);
+      const spy = jest.spyOn(logger, 'json');
+      expect(await run({ json: true })).toBe(0);
+      expect(spy).toHaveBeenCalledWith({ ok: true, result: body });
+      spy.mockRestore();
+    });
+  });
+
   test('emits a JSON envelope with --json', async () => {
     const spy = jest.spyOn(logger, 'json');
     await run({ json: true });

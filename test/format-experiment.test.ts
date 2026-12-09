@@ -1,4 +1,4 @@
-import { experimentLines, experimentRow } from '../src/format-experiment.js';
+import { experimentLines, experimentListLines, experimentRow } from '../src/format-experiment.js';
 import type { ExperimentDetail } from 'coolhand-node';
 import { evaluatedExperiment, experimentDetail } from './fixtures/experiment.js';
 import { redact } from '../src/logger.js';
@@ -11,6 +11,19 @@ describe('experimentRow', () => {
   test('adds the verdict once there is one', () => {
     expect(experimentRow({ ...experimentDetail, status: 'concluded', verdict: 'winner' })).toContain(
       '(concluded, winner)'
+    );
+  });
+});
+
+describe('experimentListLines', () => {
+  test('one row per experiment and nothing else when every item is an object', () => {
+    expect(experimentListLines([experimentDetail])).toEqual(['exp_1  checkout-copy  (running)  Shorter checkout copy']);
+  });
+
+  test('keeps a non-list `experiments` under "Other fields" instead of crashing', () => {
+    const experiments = { exp_1: experimentDetail } as unknown as ExperimentDetail[];
+    expect(experimentListLines(experiments).join('\n')).toBe(
+      `\nOther fields\n------------\n${JSON.stringify({ experiments }, null, 2)}`
     );
   });
 });

@@ -32,6 +32,13 @@ export function experimentRow(e: ExperimentSummary): string {
   return `${e.id}  ${e.key}  (${e.status}${verdict})  ${e.name}`;
 }
 
+/** The rows of `list-experiments`, with any item that isn't an experiment object under "Other fields". */
+export function experimentListLines(experiments: readonly ExperimentSummary[] | undefined): string[] {
+  const other: Record<string, unknown> = {};
+  const rows = recordsOnly(experiments, 'experiments', other).map(experimentRow);
+  return [...rows, ...otherFields('Other fields', other)];
+}
+
 function armLine(a: ExperimentArm): string {
   const name = a.name && a.name !== a.key ? ` ${JSON.stringify(a.name)}` : '';
   // An arm with no template is scored on the logs tagged with this value, so the user needs it verbatim.
