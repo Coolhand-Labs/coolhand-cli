@@ -148,7 +148,7 @@ const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclud
 const STICKY_BARE_FLAGS = new Set(['arm']);
 
 const EXPERIMENT_GUIDE_HELP =
-  'The last evaluation prints as a statistical guide: the window of traffic it scored, then each metric (primary first) with one row per arm: n, value, delta vs the champion, z, confidence, p_winner (probability best), conversions for rate metrics or mean and stddev for average ones, and note (why a difference was not tested). "-" is null and an empty cell is a field the server did not send. Before the first evaluation it says "Not evaluated yet." ("Not evaluated." once concluded or cancelled). Fields the CLI does not know yet are still shown (an unknown arm or revision field as JSON at the end of its line); --json prints the server body unchanged as "result".';
+  'The last evaluation prints as a statistical guide: the window of traffic it scored, then each metric (primary first) with one row per arm: n, value, delta vs the champion, z, confidence, p_winner (probability best), conversions for rate metrics or mean and stddev for average ones, and note (why a difference was not tested). Lower is better for cost, latency and failures; higher for the rest. "-" is null and an empty cell is a field the server did not send. Before the first evaluation it says "Not evaluated yet." ("Not evaluated." once cancelled). Fields the CLI does not know yet are still shown (an unknown arm or revision field as JSON at the end of its line); --json prints the server body unchanged as "result".';
 
 const COMMANDS: CommandMeta[] = [
   {

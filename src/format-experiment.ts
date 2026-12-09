@@ -36,7 +36,7 @@ function armLine(a: ExperimentArm): string {
   const name = a.name && a.name !== a.key ? ` ${JSON.stringify(a.name)}` : '';
   // An arm with no template is scored on the logs tagged with this value, so the user needs it verbatim.
   const source = a.template_id
-    ? `template ${a.template_id}`
+    ? `template ${printable(a.template_id)}`
     : a.declared
       ? `tag its logs with declared ${JSON.stringify(a.declared)}`
       : '';
@@ -56,12 +56,13 @@ function shortFingerprint(fingerprint: string): string {
 }
 
 function revisionLine(r: ExperimentRevision): string {
-  const traffic = r.traffic_percent === null ? '' : `, ${r.traffic_percent}% of traffic`;
+  const traffic = typeof r.traffic_percent === 'number' ? `, ${r.traffic_percent}% of traffic` : '';
   const registered = typeof r.registered_at === 'string' ? `, registered ${printable(r.registered_at)}` : '';
   const ended = typeof r.ended_at === 'string' ? `, ended ${printable(r.ended_at)}` : '';
   const extra = unknownFields(r, KNOWN_REVISION_FIELDS);
   const other = Object.keys(extra).length > 0 ? `  ${JSON.stringify(extra)}` : '';
-  return `  ${printable(shortFingerprint(r.fingerprint))}  (${printable(r.status)}${traffic}${registered}${ended})${other}`;
+  const fingerprint = typeof r.fingerprint === 'string' ? printable(shortFingerprint(r.fingerprint)) : '?';
+  return `  ${fingerprint}  (${printable(r.status)}${traffic}${registered}${ended})${other}`;
 }
 
 const KNOWN_REVISION_FIELDS: ReadonlySet<string> = new Set([
@@ -84,9 +85,11 @@ export function experimentLines(e: ExperimentDetail): string[] {
       other[key] = v;
     }
   }
-  lines.push('', 'Arms', '----', ...e.arms.map(armLine));
-  if (Array.isArray(e.revisions) && e.revisions.length > 0) {
-    lines.push('', 'Revisions', '---------', ...e.revisions.map(revisionLine));
+  const arms = recordsOnly(e.arms, 'arms', other);
+  lines.push('', 'Arms', '----', ...arms.map(armLine));
+  const revisions = recordsOnly(e.revisions, 'revisions', other);
+  if (revisions.length > 0) {
+    lines.push('', 'Revisions', '---------', ...revisions.map(revisionLine));
   }
   lines.push('', 'Result', '------', ...resultLines(e));
   lines.push(...otherFields('Other fields', other));
@@ -121,12 +124,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const WINDOW_FIELDS: ReadonlySet<string> = new Set(['from', 'to']);
-const TERMINAL_STATUSES: ReadonlySet<string> = new Set(['concluded', 'cancelled']);
 
 function resultLines(e: ExperimentDetail): string[] {
   const result: unknown = e.result;
   if (result === undefined || result === null || (isRecord(result) && Object.keys(result).length === 0)) {
-    return [TERMINAL_STATUSES.has(e.status) ? 'Not evaluated.' : 'Not evaluated yet.'];
+    // Concluding queues a final evaluation; only a cancelled test is never scored.
+    return [e.status === 'cancelled' ? 'Not evaluated.' : 'Not evaluated yet.'];
   }
   if (!isRecord(result)) {
     return ['No metric scores were returned.', ...otherFields('Other result fields', { result })];
@@ -231,6 +234,21 @@ function cell(value: unknown): string {
 /** Quotes a string whose control characters would break a table row or, with `\r`, overwrite it. */
 function printable(text: string): string {
   return /[\r\n\t]/.test(text) ? JSON.stringify(text) : text;
+}
+
+/** The list's object items; anything else in it (or a non-list) is kept in `other` so text mode doesn't drop it. */
+function recordsOnly<T extends object>(list: readonly T[] | undefined, key: string, other: Record<string, unknown>): T[] {
+  if (!Array.isArray(list)) {
+    if (list !== undefined && list !== null) {
+      other[key] = list;
+    }
+    return [];
+  }
+  const rest = list.filter((item: unknown) => !isRecord(item));
+  if (rest.length > 0) {
+    other[key] = rest;
+  }
+  return list.filter((item): boolean => isRecord(item));
 }
 
 function unknownFields(source: object, known: ReadonlySet<string>): Record<string, unknown> {

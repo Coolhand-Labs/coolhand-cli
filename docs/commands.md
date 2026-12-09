@@ -495,10 +495,12 @@ shortened, and `--json` has it in full) and its last evaluation as a statistical
   the arm is best), then `conversions` for rate metrics (`correctness_pass_rate`, `feedback`,
   `failures`) or `mean` and `stddev` for average ones (`correctness_score`, `cost`, `latency`), and
   `note` (why a difference wasn't tested: `needs_participants`, `needs_conversions`, `no_variance`).
-  `-` is null; an empty cell means the server didn't send that field.
+  `-` is null; an empty cell means the server didn't send that field. Lower is better for `cost`,
+  `latency` and `failures`, higher for the other metrics, so a negative `delta` on `cost` is a
+  saving.
 
 Before the first evaluation it prints `Not evaluated yet.` (`Not evaluated.` once the experiment is
-concluded or cancelled). The verdict and recommended arm stay in the summary at the top. Anything the
+cancelled). The verdict and recommended arm stay in the summary at the top. Anything the
 server returns that the CLI doesn't know yet still prints: an unknown arm or revision field as JSON at
 the end of its line, an unknown score field as an extra column, an unknown metric as its own table,
 unknown `result` and `window` keys under "Other result fields" and unknown experiment fields under
@@ -578,7 +580,9 @@ only while the test is running (changing either re-scores it). `--status conclud
 test and scores it one last time over its traffic so far; `--status cancelled` stops it. A test that
 hasn't started yet can only be cancelled (the server refuses `concluded` with a `422`). A concluded
 or cancelled test can't be reopened. Works on detected tests too. An unknown or mistyped flag is
-rejected as `INVALID_ARGS` rather than dropped.
+rejected as `INVALID_ARGS` rather than dropped. The re-scoring runs in the background, so the
+statistical guide printed right after a change is still the last evaluation (see `Last evaluated`),
+scored before it.
 
 | Flag | Description |
 |------|-------------|

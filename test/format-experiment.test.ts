@@ -111,6 +111,18 @@ describe('experimentLines', () => {
     expect(lines.some((l) => /[\r\n\t]/.test(l))).toBe(false);
   });
 
+  test('keeps arm and revision items that are not objects under "Other fields" instead of crashing', () => {
+    const body = {
+      ...experimentDetail,
+      arms: [experimentDetail.arms[0], null],
+      revisions: [{ status: 'running' }, 'oops'],
+    } as unknown as ExperimentDetail;
+    const out = experimentLines(body).join('\n');
+    expect(out).toContain('  ?  (running)');
+    expect(out).not.toContain('undefined');
+    expect(out).toContain(`Other fields\n------------\n${JSON.stringify({ arms: [null], revisions: ['oops'] }, null, 2)}`);
+  });
+
   test('shortens a long fingerprint so redaction cannot swallow it', () => {
     const fingerprint = 'ab'.repeat(32);
     const lines = experimentLines({
@@ -312,10 +324,15 @@ describe('experimentLines statistical guide', () => {
     expect(experimentLines(withResult(result)).join('\n')).toContain('Result\n------\nNot evaluated yet.');
   });
 
-  test.each(['concluded', 'cancelled'] as const)('says a %s experiment with no result is not evaluated', (status) => {
-    const out = experimentLines({ ...experimentDetail, status }).join('\n');
+  test('says a cancelled experiment with no result is not evaluated', () => {
+    const out = experimentLines({ ...experimentDetail, status: 'cancelled' }).join('\n');
     expect(out).toContain('Result\n------\nNot evaluated.');
     expect(out).not.toContain('Not evaluated yet.');
+  });
+
+  test('says a concluded experiment with no result is not evaluated yet, since concluding queues a final evaluation', () => {
+    const out = experimentLines({ ...experimentDetail, status: 'concluded' }).join('\n');
+    expect(out).toContain('Result\n------\nNot evaluated yet.');
   });
 
   test('says a result is not evaluated yet for a status the CLI does not know', () => {
