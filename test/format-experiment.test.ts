@@ -47,7 +47,7 @@ describe('experimentLines', () => {
     expect(lines.slice(control + 1, control + 4)).toEqual([
       '    Live as of 2026-12-09T12:00:00Z: 120 calls, 3 failed',
       '    Cost: 117 counted, mean $0.0100, total $1.1700, coverage 100%',
-      '    Latency: 70 counted, mean 840 ms, total 58800 ms, coverage 60%',
+      '    Latency: 70 counted, mean 840 ms, total 58800 ms, coverage 59%',
     ]);
     const short = lines.findIndex((l) => l.startsWith('  short'));
     expect(lines.slice(short + 1, short + 4)).toEqual([
@@ -55,6 +55,17 @@ describe('experimentLines', () => {
       '    Cost: 0 counted, mean n/a, total n/a, coverage n/a',
       '    Latency: 0 counted, mean n/a, total n/a, coverage n/a',
     ]);
+  });
+
+  test('never rounds a coverage gap up to 100% or down to 0%', () => {
+    const live = {
+      ...armLive,
+      cost: { ...armLive.cost, coverage: 0.996 },
+      latency_ms: { ...armLive.latency_ms, coverage: 0.004 },
+    };
+    const text = experimentLines({ ...experimentDetail, arms: [{ ...experimentDetail.arms[0], live }] }).join('\n');
+    expect(text).toMatch(/Cost: .*coverage 99%/);
+    expect(text).toMatch(/Latency: .*coverage 0%/);
   });
 
   test('shows the exposure window when Squishling reported one', () => {

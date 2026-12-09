@@ -40,7 +40,9 @@ function armLine(a: ExperimentDetailArm): string {
 const NOT_AVAILABLE = 'n/a';
 
 function coverage(stat: ExperimentLiveStat): string {
-  return stat.coverage === null ? NOT_AVAILABLE : `${Math.round(stat.coverage * 100)}%`;
+  if (stat.coverage === null) { return NOT_AVAILABLE; }
+  // Rounded down below 1, so 99.6% never reads as 100% and hides a gap in what was captured.
+  return `${stat.coverage >= 1 ? 100 : Math.floor(stat.coverage * 100)}%`;
 }
 
 function statLine(label: string, stat: ExperimentLiveStat, money: (n: number | null) => string): string {
