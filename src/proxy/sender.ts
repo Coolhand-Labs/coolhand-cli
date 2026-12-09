@@ -14,7 +14,7 @@ export interface CapturedInteraction {
     body: string | undefined;
   };
   timestamp: string;
-  /** Wall-clock milliseconds from request start to response complete. Left out when it could not be measured. */
+  /** Monotonic-clock milliseconds from the request arriving at the proxy to the response being fully sent. Left out when it could not be measured. */
   durationMs?: number;
 }
 
