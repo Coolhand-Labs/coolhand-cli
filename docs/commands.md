@@ -99,7 +99,7 @@ The same logic runs automatically in the background at most once a day; see [aut
 coolhand whoami [--client-id ID]
 ```
 
-Prints the currently configured client name, ID, masked public token, masked private key (or `(no private key)`), and base URL.
+Prints the currently configured client name, ID, masked public token, masked private key (or `(no private key)`), and base URL. It reads stored clients only: it does not show a `COOLHAND_PRIVATE_KEY` from the environment, and with no stored client it reports not logged in even when that key works.
 
 ### clients
 
@@ -1310,10 +1310,10 @@ Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret ho
 | `--lead-agent AGENT` | Agent (id or name) that implements optimizations; it gets the imported skills and the Coolhand agent reports to it. Required to install. |
 | `--paperclip-url URL` | Paperclip server (default `http://127.0.0.1:3100`, or the URL of the last install). `http` only for localhost. |
 | `--company ID\|NAME` | Paperclip company. Optional when there is only one. |
-| `--project ID\|NAME` | Project for the routine and its issues. Default: an open project named "Coolhand optimizations", created if missing. |
+| `--project ID\|NAME` | Project for the routine and its issues. Default: an open project named "Coolhand optimizations", created if missing. Install never attaches a workspace: attach the repository to the project in Paperclip before the lead can triage or implement. |
 | `--daily-cap N` | Most implementation issues the heartbeat opens per day, saved for it. Default 3. |
 | `--webhook` | Also add a webhook trigger; its URL and secret are shown once. |
-| `--bind-key-to-lead` | Also bind the same secret to the lead agent's environment as `COOLHAND_PRIVATE_KEY`, so the lead's `claim-optimization`, `complete-optimization` and `close-optimization` calls act as this client. Off by default, because the lead is an LLM agent and the private key can read everything for the client; a notice is printed when it is on, and a reminder when it is off. A re-run without the flag removes the binding. See [paperclip.md](./paperclip.md#the-lead-agents-credential). |
+| `--bind-key-to-lead` | Also bind the same secret to the lead agent's environment as `COOLHAND_PRIVATE_KEY`, so the lead's `claim-optimization`, `complete-optimization` and `close-optimization` calls act as this client. Off by default, because the lead is an LLM agent and the private key can read everything for the client; a notice is printed when it is on, and a reminder when it is off. A re-run without the flag removes the binding. A stored login on the machine, or a `COOLHAND_PRIVATE_KEY` exported by the host's shell startup files, can still win over the bound key; see [paperclip.md](./paperclip.md#which-key-the-lead-really-uses). |
 | `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable; replaces the default, `coolhand-triage`). |
 | `--uninstall` | Remove the agent, routine and secret this command created, and the lead agent's key binding. Issues, the project and skills are left alone. The terminated agent may remain if Paperclip's delete fails; see [paperclip.md](./paperclip.md#uninstall). |
 | `--dry-run` | Print the planned changes and API calls (secrets redacted), including the write to `~/.coolhand/paperclip.json`, without changing anything. |

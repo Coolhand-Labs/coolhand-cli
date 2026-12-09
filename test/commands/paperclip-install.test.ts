@@ -603,6 +603,12 @@ describe('paperclip install', () => {
       expect(payload.actions.map((a: { action: string }) => a.action)).toContain('create');
     });
 
+    test('says that the project has no workspace to attach the repository to', async () => {
+      await install();
+      expect(output.join('\n')).toMatch(/attaches no repository to the project "Coolhand optimizations".*workspace/);
+      expect(JSON.stringify(fake.writes())).not.toMatch(/workspace/i);
+    });
+
     test('after an install it plans no creates', async () => {
       await install();
       output.length = 0;
