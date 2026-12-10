@@ -19,7 +19,7 @@ jobs:
 
       # pnpm itself needs Node >= 22.13, so dependencies are always installed (and built) on Node 24.
       - name: Setup Node.js 24
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -53,7 +53,7 @@ jobs:
       # Tests and the smoke test run on Node 20, the oldest version package.json's engines allows.
       # pnpm cannot run on Node 20, so jest is called directly and no later step may call pnpm.
       - name: Setup Node.js 20
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
 
@@ -102,7 +102,7 @@ jobs:
       # Node 24 here (unlike the build job's Node 20, matching package.json's
       # engines minimum) because current npm requires a newer Node to run at all.
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: "https://registry.npmjs.org"
