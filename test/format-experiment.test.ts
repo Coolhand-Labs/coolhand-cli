@@ -66,6 +66,18 @@ describe('experimentLines', () => {
     expect(lines).toContain('  control (champion, bakeoff_champion)');
   });
 
+  test('prints "?" for a template id that is not a string or number, and keeps its value as JSON', () => {
+    const arm = { ...experimentDetail.arms[0], template_id: { id: 'tmpl_1' } } as unknown as ExperimentDetail['arms'][number];
+    expect(experimentLines({ ...experimentDetail, arms: [arm] })).toContain(
+      '  control (champion, template)  template ?  {"template_id":{"id":"tmpl_1"}}'
+    );
+  });
+
+  test('keeps a revision field of a type the line cannot show as JSON at the end of the line', () => {
+    const revision = { fingerprint: 'abc', status: 'running', traffic_percent: '50', ended_at: null } as unknown as ExperimentDetail['revisions'][number];
+    expect(experimentLines({ ...experimentDetail, revisions: [revision] })).toContain('  abc  (running)  {"traffic_percent":"50"}');
+  });
+
   test('appends arm fields the CLI does not know to that arm\'s line as JSON', () => {
     const arm = { ...experimentDetail.arms[0], weight: 3, notes: 'a\nb' } as unknown as ExperimentDetail['arms'][number];
     const lines = experimentLines({ ...experimentDetail, arms: [arm, experimentDetail.arms[1]] });
@@ -141,6 +153,11 @@ describe('experimentLines', () => {
     expect(lines).toContain('Hypothesis: Shorter copy\nconverts better');
   });
 
+  test('prints a CRLF hypothesis with plain line breaks, and quotes one holding a lone carriage return', () => {
+    expect(experimentLines({ ...experimentDetail, hypothesis: 'a\r\nb' })).toContain('Hypothesis: a\nb');
+    expect(experimentLines({ ...experimentDetail, hypothesis: 'a\rb\nc' })).toContain('Hypothesis: "a\\rb\\nc"');
+  });
+
   test('prints "?" for an arm or revision field the server left out', () => {
     const arm = { ...experimentDetail.arms[0], role: undefined, arm_type: undefined } as unknown as ExperimentDetail['arms'][number];
     const revision = { fingerprint: '3f9a1c2b4d5e' } as unknown as ExperimentDetail['revisions'][number];
@@ -179,9 +196,14 @@ describe('experimentLines statistical guide', () => {
 
   test('shows the window, then every metric with the primary one first', () => {
     expect(text).toContain('Result\n------\nWindow: 2026-12-04T14:02:30Z → 2026-12-09T14:02:31Z');
-    const order = ['correctness_pass_rate (primary metric)', '\nfeedback\n', '\nfailures\n', '\ncorrectness_score\n', '\ncost\n', '\nlatency\n'].map(
-      (label) => text.indexOf(label)
-    );
+    const order = [
+      'correctness_pass_rate (primary metric, higher is better)',
+      '\nfeedback (higher is better)\n',
+      '\nfailures (lower is better)\n',
+      '\ncorrectness_score (higher is better)\n',
+      '\ncost (lower is better)\n',
+      '\nlatency (lower is better)\n',
+    ].map((label) => text.indexOf(label));
     expect(order.every((i) => i > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(text).not.toContain('Other');
@@ -195,7 +217,7 @@ describe('experimentLines statistical guide', () => {
   test('a rate metric shows conversions, one row per arm, with null as "-"', () => {
     expect(text).toContain(
       [
-        'correctness_pass_rate (primary metric)',
+        'correctness_pass_rate (primary metric, higher is better)',
         '  arm         n    value     delta      z      confidence  p_winner  conversions  note',
         '  champion    400  0.88      -          -      -           0.7879    352          -',
         '  challenger  380  0.860526  -0.019474  -0.81  -           0.2121    327          -',
@@ -206,7 +228,7 @@ describe('experimentLines statistical guide', () => {
   test('an average metric shows mean and stddev instead of conversions', () => {
     expect(text).toContain(
       [
-        'cost',
+        'cost (lower is better)',
         '  arm         n    value   delta    z       confidence  p_winner  mean    stddev  note',
         '  champion    394  0.0042  -        -       -           0         0.0042  0.0011  -',
         '  challenger  375  0.0009  -0.0033  -57.35  0.99        1         0.0009  0.0003  -',
@@ -265,7 +287,7 @@ describe('experimentLines statistical guide', () => {
         '  arm         n   value  delta  z  confidence  p_winner  note\n' +
         '  challenger  12  0.75   -      -  -           -         -'
     );
-    expect(out).toContain('\ncorrectness_pass_rate\n');
+    expect(out).toContain('\ncorrectness_pass_rate (higher is better)\n');
     expect(out).toContain(
       '  arm       n    value  delta  z  confidence  p_winner  conversions  interval     note\n' +
         '  champion  120  0.8    -      -  -           0.6935    96           [0.72,0.87]  -'
@@ -284,9 +306,9 @@ describe('experimentLines statistical guide', () => {
       result: { ...evaluatedExperiment.result, metrics: { ...evaluatedExperiment.result.metrics, feedback: null, cost: 'pending' } },
     } as unknown as ExperimentDetail;
     const out = experimentLines(body).join('\n');
-    expect(out).toContain('correctness_pass_rate (primary metric)');
-    expect(out).not.toContain('\nfeedback\n');
-    expect(out).not.toContain('\ncost\n');
+    expect(out).toContain('correctness_pass_rate (primary metric, higher is better)');
+    expect(out).not.toContain('\nfeedback (');
+    expect(out).not.toContain('\ncost (');
     expect(out).toContain(
       'Other result fields\n-------------------\n{\n  "metrics": {\n    "cost": "pending",\n    "feedback": null\n  }\n}'
     );
@@ -303,15 +325,22 @@ describe('experimentLines statistical guide', () => {
 
   test('says so when a metric has no arm scores', () => {
     expect(experimentLines(withResult({ metrics: { feedback: {} } })).join('\n')).toContain(
-      'feedback (primary metric)\n  (no arm scores)'
+      'feedback (primary metric, higher is better)\n  (no arm scores)'
     );
   });
 
   test('appends scored arms the experiment does not list after its own arms, in the order received', () => {
     const result = { metrics: { feedback: { zeta: score, short: score, alpha: score, control: score } } };
     const lines = experimentLines(withResult(result));
-    const table = lines.slice(lines.indexOf('feedback (primary metric)') + 2);
+    const table = lines.slice(lines.indexOf('feedback (primary metric, higher is better)') + 2);
     expect(table.map((r) => r.trim().split(' ')[0])).toEqual(['control', 'short', 'zeta', 'alpha']);
+  });
+
+  test('prints one score row for an arm key the arms list repeats', () => {
+    const arms = [experimentDetail.arms[0], experimentDetail.arms[0]];
+    const lines = experimentLines({ ...withResult({ metrics: { feedback: { control: score } } }), arms });
+    const table = lines.slice(lines.indexOf('feedback (primary metric, higher is better)') + 2);
+    expect(table.map((r) => r.trim().split(' ')[0])).toEqual(['control']);
   });
 
   test('leaves a cell blank for a field the server did not send, and prints "-" for null', () => {
@@ -321,17 +350,37 @@ describe('experimentLines statistical guide', () => {
     );
   });
 
+  test('quotes an empty-string score value so it does not read as a field the server left out', () => {
+    const lines = experimentLines(withResult({ metrics: { feedback: { control: { ...score, note: '' } } } }));
+    expect(lines).toContain('  control  10  0.5    -      -  -           -         ""');
+  });
+
+  test('an unknown score field named like an Object method is a column, blank for the arms without it', () => {
+    const lines = experimentLines(withResult({ metrics: { feedback: { control: { ...score, constructor: 2 }, short: score } } }));
+    const heading = lines.indexOf('feedback (primary metric, higher is better)');
+    expect(lines.slice(heading + 1, heading + 4)).toEqual([
+      '  arm      n   value  delta  z  confidence  p_winner  constructor  note',
+      '  control  10  0.5    -      -  -           -         2            -',
+      '  short    10  0.5    -      -  -           -                      -',
+    ]);
+  });
+
   test('says no metric scores were returned when there are none', () => {
     const out = experimentLines(withResult({ metrics: {} })).join('\n');
     expect(out).toContain('Result\n------\nNo metric scores were returned.');
-    expect(out).not.toContain('(primary metric)');
+    expect(out).not.toContain('(primary metric');
   });
 
   test('keeps a metric with no tables under "Other result fields"', () => {
     const out = experimentLines(withResult({ metrics: { feedback: null } })).join('\n');
     expect(out).toContain('Result\n------\nNo metric scores were returned.');
-    expect(out).not.toContain('(primary metric)');
+    expect(out).not.toContain('(primary metric');
     expect(out).toContain('Other result fields\n-------------------\n{\n  "metrics": {\n    "feedback": null\n  }\n}');
+  });
+
+  test('keeps a metric named __proto__ under "Other result fields" instead of dropping it', () => {
+    const out = experimentLines(withResult(JSON.parse('{"metrics":{"__proto__":[1,2],"feedback":{"control":{"n":1}}}}'))).join('\n');
+    expect(out).toContain('Other result fields\n-------------------\n{\n  "metrics": {\n    "__proto__": [');
   });
 
   test('keeps a null `metrics` under "Other result fields", as it does a null window', () => {
@@ -343,7 +392,8 @@ describe('experimentLines statistical guide', () => {
   test('tabulates only arms whose score is a record and shows the rest under "Other result fields"', () => {
     const result = { metrics: { feedback: { control: score, short: 'pending', alpha: null, beta: [1] } } };
     const lines = experimentLines(withResult(result));
-    const table = lines.slice(lines.indexOf('feedback (primary metric)') + 1, lines.indexOf('feedback (primary metric)') + 3);
+    const heading = lines.indexOf('feedback (primary metric, higher is better)');
+    const table = lines.slice(heading + 1, heading + 3);
     expect(table).toEqual([
       '  arm      n   value  delta  z  confidence  p_winner  note',
       '  control  10  0.5    -      -  -           -         -',
@@ -360,7 +410,7 @@ describe('experimentLines statistical guide', () => {
   test('a metric whose arm scores are all non-records is not tabled', () => {
     const out = experimentLines(withResult({ metrics: { feedback: { champion: 'pending' } } })).join('\n');
     expect(out).toContain('No metric scores were returned.');
-    expect(out).not.toContain('feedback (primary metric)');
+    expect(out).not.toContain('feedback (primary metric, higher is better)');
     expect(out).toContain('"feedback": {\n      "champion": "pending"\n    }');
   });
 
@@ -442,7 +492,7 @@ describe('experimentLines statistical guide', () => {
     const out = lines.join('\n');
     expect(out).toContain(
       [
-        'correctness_pass_rate (primary metric)',
+        'correctness_pass_rate (primary metric, higher is better)',
         '  arm         n    value     delta      z      confidence  p_winner  conversions  note',
         '  champion    400  0.88      -          -      -           0.7879    352          -',
         '  challenger  380  0.860526  -0.019474  -0.81  -           0.2121    327          -',

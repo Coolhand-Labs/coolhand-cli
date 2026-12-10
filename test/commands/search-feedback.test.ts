@@ -86,7 +86,7 @@ describe('search-feedback command', () => {
     const spy = jest.spyOn(logger, 'info');
     expect(await run({})).toBe(0);
     const output = spy.mock.calls.map(([msg]) => msg).join('\n');
-    expect(output).toContain('Pagination unknown (the server did not send it)');
+    expect(output).toContain('Pagination unknown (the server sent none the CLI can read)');
     expect(output).toContain('"id": "f1"');
     spy.mockRestore();
   });

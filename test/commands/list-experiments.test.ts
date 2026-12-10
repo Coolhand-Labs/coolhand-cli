@@ -90,7 +90,7 @@ describe('list-experiments command', () => {
       expect(await run({})).toBe(0);
       const text = spy.mock.calls.map(([msg]) => msg).join('\n');
       spy.mockRestore();
-      expect(text).toContain('Pagination unknown (the server did not send it)');
+      expect(text).toContain('Pagination unknown (the server sent none the CLI can read)');
       expect(text).toContain('exp_1  checkout-copy  (running)  Shorter checkout copy');
     });
 

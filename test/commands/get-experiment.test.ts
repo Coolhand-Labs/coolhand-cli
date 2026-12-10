@@ -71,7 +71,7 @@ describe('get-experiment command', () => {
     mockGetExperiment.mockResolvedValue(evaluatedExperiment);
     const text = await output(() => run({ id: 'yepkmpms9kgv' }));
     expect(text).toContain('Window: 2026-12-04T14:02:30Z → 2026-12-09T14:02:31Z');
-    expect(text).toContain('correctness_pass_rate (primary metric)');
+    expect(text).toContain('correctness_pass_rate (primary metric, higher is better)');
     expect(text).not.toContain('"metrics"');
     expect(text).not.toContain('REDACTED');
   });

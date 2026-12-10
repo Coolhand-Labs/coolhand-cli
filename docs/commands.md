@@ -463,9 +463,10 @@ Lists the resolved client's experiments, newest first, one row each: id, key, st
 verdict once there is one) and name. The `--json` result is
 `{ experiments: [...], pagination: {...} }`, the server's body unchanged. In text output, an item
 in `experiments` that isn't an experiment object (such as `null`) is listed as JSON under "Other
-fields" after the rows instead of stopping the command, and a missing or `null` `pagination` prints
-`Pagination unknown (the server did not send it)` in place of the page line (`?` for a page field that
-isn't a number); every paginated list command does the same. An unknown filter value, or a stray argument (such as
+fields" after the rows instead of stopping the command. A `pagination` that is missing, `null` or not
+an object prints `Pagination unknown (the server sent none the CLI can read)` in place of the page
+line, and a page field that isn't a number prints as `?`; the rows still print. Every paginated list
+command handles `pagination` this way. An unknown filter value, or a stray argument (such as
 the rest of an unquoted flag value), is rejected as `INVALID_ARGS` before any request. Text output
 says when it masks a value that looks like an API key as `REDACTED` (see
 [get-experiment](#get-experiment-and-get-experiment-by-key)).
@@ -495,26 +496,33 @@ shortened, and `--json` has it in full) and its last evaluation as a statistical
 
 - the window of traffic the evaluation scored (`from → to`);
 - each metric, the experiment's primary metric first, as a table with one row per arm: `n`, `value`,
-  `delta` (vs the champion), `z`, `confidence` (`0.9`, `0.95` or `0.99`), `p_winner` (probability
-  the arm is best), then `conversions` for rate metrics (`correctness_pass_rate`, `feedback`,
-  `failures`) or `mean` and `stddev` for average ones (`correctness_score`, `cost`, `latency`), and
-  `note` (why a difference wasn't tested: `needs_participants`, `needs_conversions`, `no_variance`).
-  `-` is null; an empty cell means the server didn't send that field. Lower is better for `cost`,
-  `latency` and `failures`, higher for the other metrics, so a negative `delta` on `cost` is a
-  saving.
+  `delta` (vs the champion), `z`, `confidence` (`0.9`, `0.95` or `0.99`: how sure the server is that
+  the difference from the champion is real, in either direction, so read it with `delta`),
+  `p_winner` (probability the arm is best), then `conversions` for rate metrics
+  (`correctness_pass_rate`, `feedback`, `failures`) or `mean` and `stddev` for average ones
+  (`correctness_score`, `cost`, `latency`), and `note` (why a difference wasn't tested:
+  `needs_participants`, `needs_conversions`, `no_variance`). `-` is null; an empty cell means the
+  server didn't send that field (an empty string prints as `""`). `n` is the requests (or feedback
+  votes, or correctness evals) scored. Rates are fractions from 0 to 1; `cost` (US dollars) and
+  `latency` (milliseconds) are averages per successful request. Lower is better for `cost`,
+  `latency` and `failures`, higher for `correctness_pass_rate`, `feedback` and `correctness_score`,
+  so a negative `delta` on `cost` is a saving; each table's heading says which (`cost (lower is
+  better)`), except for a metric the CLI doesn't know yet.
 
 Before the first evaluation it prints `Not evaluated yet.` (`Not evaluated.` once the experiment is
 cancelled). The verdict and recommended arm stay in the summary at the top. Anything the
-server returns that the CLI doesn't know yet still prints: an unknown arm or revision field as JSON at
-the end of its line, an unknown score field as an extra column, an unknown metric as its own table,
+server returns that the CLI doesn't know yet still prints: an unknown arm or revision field (or a known one
+of a type the line can't show) as JSON at the end of its line, an unknown score field as an extra column, an unknown metric as its own table,
 unknown `result` and `window` keys under "Other result fields" and unknown experiment fields under
 "Other fields" (as JSON). In text output (here and in `list-experiments`), a value holding a line
-break, tab or carriage return is printed JSON-quoted so it can't break or overwrite a line, and a
-field the server leaves out of a list row, arm line or revision line prints as `?`. `--json` prints
-the server's body unchanged as `result`. An arm with no
-template is scored on the logs tagged with it, and the command prints the `declared` value to send
-on those logs. Quote a key that contains `#`
-or `?`. Each command takes one argument: a second one (such as a flag typed after `--`) is rejected
+break, tab or carriage return is printed JSON-quoted so it can't break or overwrite a line, except
+the hypothesis, which is prose and keeps its line breaks (it is quoted only if it holds a carriage
+return that isn't part of a `\r\n` line break), and a required field the server leaves out of a list
+row, arm line or revision line (an id, key, name, status, role, arm type or fingerprint) prints as
+`?`, and a missing optional one (a verdict, arm name, template, traffic share or date) is left out.
+`--json` prints the server's body unchanged as `result`. An arm with no template is scored on the
+logs tagged with it, and the command prints the `declared` value to send on those logs. Quote a
+key that contains `#` or `?`. Each command takes one argument: a second one (such as a flag typed after `--`) is rejected
 as `INVALID_ARGS`, as it is for `update-experiment`. A key with an empty, `.` or `..` path part
 (`a//b`, `exp/`, `a/../b`) can't be looked up by key; use its id. A key no experiment can have
 (blank, over 255 characters, leading or trailing whitespace, control or invisible characters) is
@@ -589,7 +597,8 @@ hasn't started yet can only be cancelled (the server refuses `concluded` with a 
 or cancelled test can't be reopened. Works on detected tests too. An unknown or mistyped flag is
 rejected as `INVALID_ARGS` rather than dropped. The re-scoring runs in the background, so the
 statistical guide printed right after a change is still the last evaluation (see `Last evaluated`),
-scored before it.
+scored before it: after a `--primary-metric` change, the new metric is marked primary, but the
+verdict and recommended arm were still chosen on the old one (every metric is scored either way).
 
 | Flag | Description |
 |------|-------------|

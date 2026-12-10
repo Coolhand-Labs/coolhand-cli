@@ -108,7 +108,7 @@ describe('list-step-templates command', () => {
     const spy = jest.spyOn(logger, 'info');
     expect(await run({ includeMetrics: true, perPage: 100 })).toBe(0);
     const output = spy.mock.calls.map(([msg]) => msg).join('\n');
-    expect(output).toContain('Pagination unknown (the server did not send it)');
+    expect(output).toContain('Pagination unknown (the server sent none the CLI can read)');
     expect(output).toContain('"name": "commit"');
     expect(output).not.toContain('caps the page size');
     spy.mockRestore();

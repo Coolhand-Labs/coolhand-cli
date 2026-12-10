@@ -9,7 +9,7 @@ describe('paginationLine', () => {
 
   test.each([null, undefined, 'page 1', 42, ['x']])('%p says the pagination is unknown', (pagination) => {
     expect(paginationLine(pagination)).toBe(
-      'Pagination unknown (the server did not send it) — use --page N to navigate'
+      'Pagination unknown (the server sent none the CLI can read) — use --page N to navigate'
     );
   });
 
