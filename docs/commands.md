@@ -463,7 +463,9 @@ Lists the resolved client's experiments, newest first, one row each: id, key, st
 verdict once there is one) and name. The `--json` result is
 `{ experiments: [...], pagination: {...} }`, the server's body unchanged. In text output, an item
 in `experiments` that isn't an experiment object (such as `null`) is listed as JSON under "Other
-fields" after the rows instead of stopping the command. An unknown filter value, or a stray argument (such as
+fields" after the rows instead of stopping the command, and a missing or `null` `pagination` prints
+`Pagination unknown (the server did not send it)` in place of the page line (`?` for a page field that
+isn't a number); every paginated list command does the same. An unknown filter value, or a stray argument (such as
 the rest of an unquoted flag value), is rejected as `INVALID_ARGS` before any request. Text output
 says when it masks a value that looks like an API key as `REDACTED` (see
 [get-experiment](#get-experiment-and-get-experiment-by-key)).
