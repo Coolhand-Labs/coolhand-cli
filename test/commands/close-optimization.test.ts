@@ -123,3 +123,66 @@ describe('close-optimization repo flags', () => {
     spy.mockRestore();
   });
 });
+
+describe('close-optimization outcome', () => {
+  const repo = 'git@github.com:acme/app.git';
+  const rejected = {
+    success: true,
+    optimization: { id: 'opt-1', title: 'T', status: 'proposed', optimization_thesis: 'x', rejected_for_repo: 'github.com/acme/app' },
+  };
+  const dismissed = {
+    success: true,
+    optimization: { id: 'opt-1', status: 'dismissed', reason_code: 'not_relevant', dismissed_by: 'a@b.c', dismissed_at: '2026-12-10T00:00:00Z' },
+  };
+  let info: jest.SpyInstance;
+  let json: jest.SpyInstance;
+  const printed = () => info.mock.calls.map(([m]) => m as string).join('\n');
+
+  beforeEach(() => {
+    (mcpCall as jest.Mock).mockReset();
+    info = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+    json = jest.spyOn(logger, 'json').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    info.mockRestore();
+    json.mockRestore();
+  });
+
+  test('a repo-scoped rejection says it is rejected for the repo, still proposed, and how to close client-wide', async () => {
+    (mcpCall as jest.Mock).mockResolvedValue(rejected);
+    const code = await run({ id: 'opt-1', reasonCode: 'not_relevant', repo });
+    expect(code).toBe(0);
+    const out = printed();
+    expect(out).toContain('Rejected for github.com/acme/app; still proposed for your other repositories.');
+    expect(out).toContain('close-optimization opt-1 --reason-code <code> (without --repo/--repo-auto)');
+    expect(out).not.toMatch(/dismissed|reason_code"|dismissed_by|dismissed_at/i);
+  });
+
+  test('--json adds rejected_for_repo and passes the server result through', async () => {
+    (mcpCall as jest.Mock).mockResolvedValue(rejected);
+    await run({ id: 'opt-1', reasonCode: 'not_relevant', repo, json: true });
+    expect(json).toHaveBeenCalledWith({ ok: true, result: rejected, repo, rejected_for_repo: 'github.com/acme/app' });
+  });
+
+  test('an older server that dismisses client-wide keeps the plain result in text', async () => {
+    (mcpCall as jest.Mock).mockResolvedValue(dismissed);
+    await run({ id: 'opt-1', reasonCode: 'not_relevant', repo });
+    expect(printed()).toContain(JSON.stringify(dismissed, null, 2));
+    expect(printed()).toContain(`Repo sent: ${repo}`);
+    expect(printed()).not.toContain('Rejected for');
+  });
+
+  test('an older server keeps the plain --json envelope without rejected_for_repo', async () => {
+    (mcpCall as jest.Mock).mockResolvedValue(dismissed);
+    await run({ id: 'opt-1', reasonCode: 'not_relevant', repo, json: true });
+    expect(json).toHaveBeenCalledWith({ ok: true, result: dismissed, repo });
+    expect(json.mock.calls[0][0]).not.toHaveProperty('rejected_for_repo');
+  });
+
+  test('a dismissal without a repo is unchanged', async () => {
+    (mcpCall as jest.Mock).mockResolvedValue(dismissed);
+    await run({ id: 'opt-1', reasonCode: 'other' });
+    expect(printed()).toBe(JSON.stringify(dismissed, null, 2));
+  });
+});

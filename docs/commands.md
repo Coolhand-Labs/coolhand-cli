@@ -806,19 +806,27 @@ description so the pull request can be traced back to the optimization.
 coolhand close-optimization <id> --reason-code CODE [note] [--repo REMOTE | --repo-auto] [--client-id ID] [--json]
 ```
 
-Dismisses an optimization. `--reason-code` is required: `not_relevant`, `already_done`, `wrong_analysis`,
-`insufficient_context`, `too_risky`, `not_now` or `other`. The positional note is optional free text that
-explains the dismissal (quote it if it contains spaces); it is what the command took as its only reason
-before reason codes existed, so existing `close-optimization <id> "<reason>"` calls now need
+Dismisses an optimization for the whole client. `--reason-code` is required: `not_relevant`, `already_done`,
+`wrong_analysis`, `insufficient_context`, `too_risky`, `not_now` or `other`. The positional note is optional
+free text that explains the dismissal (quote it if it contains spaces); it is what the command took as its
+only reason before reason codes existed, so existing `close-optimization <id> "<reason>"` calls now need
 `--reason-code` added, and fail with `INVALID_ARGS` without it.
+
+The one exception is `--reason-code not_relevant` with `--repo` or `--repo-auto`: that only rejects the
+optimization for that repo. It stays `proposed` for your other repositories, nothing is dismissed, and the
+command prints `Rejected for <repo>; still proposed for your other repositories.` followed by how to close
+it for the whole client (run `close-optimization` without `--repo`/`--repo-auto`, or with another reason
+code). With `--json`, `rejected_for_repo` (the repo the server recorded) is added next to `result`, and
+`result.optimization` has no `reason_code`, `dismissed_by` or `dismissed_at`. A server from before this
+change dismisses client-wide whatever the repo, and the output is the plain dismissal result.
 
 | Flag | Description |
 |------|-------------|
-| `--reason-code CODE` | Why it is dismissed (required). With a repo flag, `not_relevant` marks the optimization rejected for that repo only |
-| `--repo REMOTE` | Your git remote URL (SSH or HTTPS; `user:token@` credentials are removed before it is sent). Lets Coolhand learn which repo this optimization belongs to, so your next triage lists the right ones |
-| `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo` |
+| `--reason-code CODE` | Why it is dismissed (required). With a repo flag, `not_relevant` only rejects the optimization for that repo; every other code dismisses it for the whole client |
+| `--repo REMOTE` | Your git remote URL (SSH or HTTPS; `user:token@` credentials are removed before it is sent). Lets Coolhand learn which repo this optimization belongs to, so your next triage lists the right ones. With `--reason-code not_relevant` it rejects the optimization for this repo only |
+| `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo`. Same `not_relevant` effect as `--repo` |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
-| `--json` | Emit JSON output; `"repo"` is added with the remote that was sent when a repo flag was used |
+| `--json` | Emit JSON output; `"repo"` is added with the remote that was sent when a repo flag was used, and `"rejected_for_repo"` when the call only rejected it for that repo |
 
 With `--repo` or `--repo-auto` on `claim-optimization`, `complete-optimization` or `close-optimization`, the
 decision is also sent as `repo` and `--json` adds `"repo"` with the remote that was sent (credentials
