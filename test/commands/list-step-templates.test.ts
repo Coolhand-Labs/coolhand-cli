@@ -102,6 +102,18 @@ describe('list-step-templates command', () => {
     spy.mockRestore();
   });
 
+  test('null pagination still prints the rows and skips the page-size cap note', async () => {
+    mockListStepTemplates.mockResolvedValue({ ...result, pagination: null });
+    const { logger } = await import('../../src/logger.js');
+    const spy = jest.spyOn(logger, 'info');
+    expect(await run({ includeMetrics: true, perPage: 100 })).toBe(0);
+    const output = spy.mock.calls.map(([msg]) => msg).join('\n');
+    expect(output).toContain('Pagination unknown (the server did not send it)');
+    expect(output).toContain('"name": "commit"');
+    expect(output).not.toContain('caps the page size');
+    spy.mockRestore();
+  });
+
   test('emits a JSON envelope with --json', async () => {
     const { logger } = await import('../../src/logger.js');
     const spy = jest.spyOn(logger, 'json');

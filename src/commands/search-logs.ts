@@ -4,6 +4,7 @@ import { logger, redact } from '../logger.js';
 import { getLogClient, mapLogHttpError } from '../api/log-client.js';
 import { formatCost } from '../format-cost.js';
 import type { SearchLogsOptions } from '../types.js';
+import { paginationLine } from '../format-pagination.js';
 
 export async function run(opts: SearchLogsOptions): Promise<number> {
   try {
@@ -83,9 +84,7 @@ export async function run(opts: SearchLogsOptions): Promise<number> {
       logger.json({ ok: true, result });
     } else {
       const { pagination } = result;
-      logger.info(
-        `Page ${pagination.current_page} of ${pagination.total_pages} (${pagination.total_count} total) — use --page N to navigate`
-      );
+      logger.info(paginationLine(pagination));
       for (const log of result.logs) {
         logger.info(`${log.id}  cost ${formatCost(log.cost)}`);
       }

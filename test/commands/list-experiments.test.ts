@@ -83,6 +83,27 @@ describe('list-experiments command', () => {
     spy.mockRestore();
   });
 
+  describe('a response with no usable pagination', () => {
+    test('null pagination still prints the rows and says the page is unknown', async () => {
+      mockListExperiments.mockResolvedValue({ experiments: [experimentDetail], pagination: null });
+      const spy = jest.spyOn(logger, 'info');
+      expect(await run({})).toBe(0);
+      const text = spy.mock.calls.map(([msg]) => msg).join('\n');
+      spy.mockRestore();
+      expect(text).toContain('Pagination unknown (the server did not send it)');
+      expect(text).toContain('exp_1  checkout-copy  (running)  Shorter checkout copy');
+    });
+
+    test('--json passes a null pagination through unchanged', async () => {
+      const body = { experiments: [experimentDetail], pagination: null };
+      mockListExperiments.mockResolvedValue(body);
+      const spy = jest.spyOn(logger, 'json');
+      expect(await run({ json: true })).toBe(0);
+      expect(spy).toHaveBeenCalledWith({ ok: true, result: body });
+      spy.mockRestore();
+    });
+  });
+
   describe('items that are not experiment objects', () => {
     async function textFor(experiments: unknown[]): Promise<string> {
       mockListExperiments.mockResolvedValue({ experiments, pagination });

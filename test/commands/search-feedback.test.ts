@@ -80,6 +80,17 @@ describe('search-feedback command', () => {
     spy.mockRestore();
   });
 
+  test('a body with null pagination still prints the results', async () => {
+    mockSearchFeedback.mockResolvedValue({ feedback: [{ id: 'f1' }], pagination: null });
+    const { logger } = await import('../../src/logger.js');
+    const spy = jest.spyOn(logger, 'info');
+    expect(await run({})).toBe(0);
+    const output = spy.mock.calls.map(([msg]) => msg).join('\n');
+    expect(output).toContain('Pagination unknown (the server did not send it)');
+    expect(output).toContain('"id": "f1"');
+    spy.mockRestore();
+  });
+
   test('emits a JSON envelope with --json', async () => {
     const { logger } = await import('../../src/logger.js');
     const spy = jest.spyOn(logger, 'json');

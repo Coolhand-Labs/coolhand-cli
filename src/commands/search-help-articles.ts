@@ -3,6 +3,7 @@ import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
 import { getHelpCenterClient, mapHelpCenterHttpError } from '../api/help-center-client.js';
 import type { SearchHelpArticlesOptions } from '../types.js';
+import { paginationLine } from '../format-pagination.js';
 
 const MAX_PASSAGE_CHARS = 160;
 
@@ -51,9 +52,7 @@ export async function run(opts: SearchHelpArticlesOptions): Promise<number> {
       logger.json({ ok: true, result });
     } else {
       const { articles, pagination } = result;
-      logger.info(
-        `Page ${pagination.current_page} of ${pagination.total_pages} (${pagination.total_count} total) — use --page N to navigate`
-      );
+      logger.info(paginationLine(pagination));
       if (articles.length === 0) {
         logger.info('No help articles matched.');
       }

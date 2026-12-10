@@ -3,6 +3,7 @@ import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
 import { getTemplateClient, mapTemplateHttpError } from '../api/template-client.js';
 import type { SearchTemplatesOptions } from '../types.js';
+import { paginationLine } from '../format-pagination.js';
 
 const TIMEOUT_HINT =
   'Narrow it with --workload-id, --search, or a smaller --per-page, then retry.';
@@ -57,9 +58,7 @@ export async function run(opts: SearchTemplatesOptions): Promise<number> {
       logger.json({ ok: true, result });
     } else {
       const { pagination } = result;
-      logger.info(
-        `Page ${pagination.current_page} of ${pagination.total_pages} (${pagination.total_count} total) — use --page N to navigate`
-      );
+      logger.info(paginationLine(pagination));
       if (result.templates.length === 0 && !opts.includeSystem) {
         logger.info(
           'No templates matched. The Unmatched and Ignored API Calls system buckets are hidden by default — pass --include-system to include them.'

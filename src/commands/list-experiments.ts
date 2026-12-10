@@ -5,6 +5,7 @@ import { getTemplateClient } from '../api/template-client.js';
 import { mapExperimentHttpError } from '../api/experiment-client.js';
 import { experimentListLines, redactionNote } from '../format-experiment.js';
 import type { ListExperimentsOptions } from '../types.js';
+import { paginationLine } from '../format-pagination.js';
 
 export async function run(opts: ListExperimentsOptions): Promise<number> {
   try {
@@ -41,9 +42,7 @@ export async function run(opts: ListExperimentsOptions): Promise<number> {
       logger.json({ ok: true, result });
     } else {
       const { pagination } = result;
-      logger.info(
-        `Page ${pagination.current_page} of ${pagination.total_pages} (${pagination.total_count} total) — use --page N to navigate`
-      );
+      logger.info(paginationLine(pagination));
       const lines = experimentListLines(result.experiments);
       for (const line of lines) {
         logger.info(line);

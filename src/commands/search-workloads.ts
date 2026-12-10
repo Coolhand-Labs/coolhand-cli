@@ -4,6 +4,7 @@ import { logger, redact } from '../logger.js';
 import { getWorkloadClient, mapWorkloadHttpError } from '../api/workload-client.js';
 import { metricsLines } from '../format-cost.js';
 import type { SearchWorkloadsOptions } from '../types.js';
+import { paginationLine } from '../format-pagination.js';
 
 export async function run(opts: SearchWorkloadsOptions): Promise<number> {
   try {
@@ -52,9 +53,7 @@ export async function run(opts: SearchWorkloadsOptions): Promise<number> {
       logger.json({ ok: true, result });
     } else {
       const { pagination } = result;
-      logger.info(
-        `Page ${pagination.current_page} of ${pagination.total_pages} (${pagination.total_count} total) — use --page N to navigate`
-      );
+      logger.info(paginationLine(pagination));
       for (const w of result.workloads) {
         logger.info(
           `${w.id}  ${w.name}  (${w.template_count} templates, ${w.log_count} logs)`

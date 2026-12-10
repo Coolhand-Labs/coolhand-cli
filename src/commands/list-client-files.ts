@@ -3,6 +3,7 @@ import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
 import { getClientFileClient, mapClientFileHttpError } from '../api/client-file-client.js';
 import type { ListClientFilesOptions } from '../types.js';
+import { paginationLine } from '../format-pagination.js';
 
 export async function run(opts: ListClientFilesOptions): Promise<number> {
   try {
@@ -33,9 +34,7 @@ export async function run(opts: ListClientFilesOptions): Promise<number> {
       logger.json({ ok: true, result });
     } else {
       const { pagination, files } = result;
-      logger.info(
-        `Page ${pagination.current_page} of ${pagination.total_pages} (${pagination.total_count} total) — use --page N to navigate`
-      );
+      logger.info(paginationLine(pagination));
       if (files.length === 0) {
         logger.info('No client files matched.');
       }

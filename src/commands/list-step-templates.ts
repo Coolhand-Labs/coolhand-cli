@@ -4,6 +4,7 @@ import { logger, redact } from '../logger.js';
 import { getTemplateClient } from '../api/template-client.js';
 import { mapStepTemplateHttpError } from '../api/step-template-client.js';
 import type { ListStepTemplatesOptions } from '../types.js';
+import { paginationLine, paginationPerPage } from '../format-pagination.js';
 
 const TIMEOUT_HINT = 'Narrow it with --search or a smaller --per-page, then retry.';
 
@@ -39,11 +40,11 @@ export async function run(opts: ListStepTemplatesOptions): Promise<number> {
       logger.json({ ok: true, result });
     } else {
       const { pagination } = result;
-      logger.info(
-        `Page ${pagination.current_page} of ${pagination.total_pages} (${pagination.total_count} total) — use --page N to navigate`
-      );
-      if (opts.includeMetrics && opts.perPage !== undefined && pagination.per_page < opts.perPage) {
-        logger.info(`--include-metrics caps the page size at ${pagination.per_page}; ${opts.perPage} was requested.`);
+      logger.info(paginationLine(pagination));
+      const appliedPerPage = paginationPerPage(pagination);
+      const capped = appliedPerPage !== undefined && opts.perPage !== undefined && appliedPerPage < opts.perPage;
+      if (opts.includeMetrics && capped) {
+        logger.info(`--include-metrics caps the page size at ${appliedPerPage}; ${opts.perPage} was requested.`);
       }
       logger.info(JSON.stringify(result, null, 2));
     }
