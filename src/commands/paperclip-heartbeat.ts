@@ -184,10 +184,14 @@ const oneLine = (text: string): string => stripAnsiEscapes(text).replace(/\s+/g,
  */
 function isOurs(ctx: Pick<Context, 'cfg' | 'agentId'>, issue: Issue): boolean {
   if (issue.createdByAgentId) {
-    // The install's agent, or the agent whose token this run holds (the same one unless the heartbeat was moved to another agent).
-    return issue.createdByAgentId === ctx.cfg.agent_id || issue.createdByAgentId === ctx.agentId;
+    return isOwnAgent(ctx, issue.createdByAgentId);
   }
   return issue.projectId === ctx.cfg.project_id;
+}
+
+/** The install's agent, or the agent whose token this run holds (the same one unless the heartbeat was moved to another agent). */
+function isOwnAgent(ctx: Pick<Context, 'cfg' | 'agentId'>, agentId: string | null | undefined): boolean {
+  return Boolean(agentId) && (agentId === ctx.cfg.agent_id || agentId === ctx.agentId);
 }
 
 /** The link if it is a plain https URL (no embedded credentials); the only kind that is sent to Coolhand. */
@@ -608,13 +612,22 @@ async function recentImplementationCount(ctx: Context): Promise<number> {
   return counted.size;
 }
 
+/**
+ * What the Coolhand agent itself wrote on the triage issues: the body of an issue it created and the comments it
+ * authored. Anyone who can comment on an issue can write an optimization id in it, so other people's and other
+ * agents' text (and a comment with no recorded author) never marks an item as already announced.
+ */
 async function textOfTriageIssues(ctx: Context, issues: Issue[]): Promise<string> {
   const parts: string[] = [];
   for (const issue of issues) {
     ensureTime(ctx);
-    parts.push(await fullDescription(ctx, issue));
+    if (isOwnAgent(ctx, issue.createdByAgentId)) {
+      parts.push(await fullDescription(ctx, issue));
+    }
     for (const comment of asList<Comment>(await ctx.client.get(`/api/issues/${issue.id}/comments`))) {
-      parts.push(comment.body ?? '');
+      if (isOwnAgent(ctx, comment.authorAgentId)) {
+        parts.push(comment.body ?? '');
+      }
     }
   }
   return parts.join('\n');
