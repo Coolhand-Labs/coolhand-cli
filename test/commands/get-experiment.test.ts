@@ -23,7 +23,7 @@ import { HttpError } from 'coolhand-node';
 import { run, runByKey } from '../../src/commands/get-experiment.js';
 import { getTemplateClient } from '../../src/api/template-client.js';
 import { logger } from '../../src/logger.js';
-import { experimentDetail } from '../fixtures/experiment.js';
+import { evaluatedExperiment, experimentDetail } from '../fixtures/experiment.js';
 
 async function output(fn: () => Promise<unknown>): Promise<string> {
   const spy = jest.spyOn(logger, 'info');
@@ -64,6 +64,24 @@ describe('get-experiment command', () => {
     const spy = jest.spyOn(logger, 'json');
     expect(await run({ id: 'exp_1', json: true })).toBe(0);
     expect(spy).toHaveBeenCalledWith({ ok: true, result: experimentDetail });
+    spy.mockRestore();
+  });
+
+  test('prints the statistical guide of an evaluated experiment in place of raw JSON', async () => {
+    mockGetExperiment.mockResolvedValue(evaluatedExperiment);
+    const text = await output(() => run({ id: 'yepkmpms9kgv' }));
+    expect(text).toContain('Window: 2026-12-04T14:02:30Z → 2026-12-09T14:02:31Z');
+    expect(text).toContain('correctness_pass_rate (primary metric, higher is better)');
+    expect(text).not.toContain('"metrics"');
+    expect(text).not.toContain('REDACTED');
+  });
+
+  test('--json passes the server body through unchanged, fields the CLI does not know included', async () => {
+    const body = { ...evaluatedExperiment, assessment: { opinion: 'keep_running' } };
+    mockGetExperiment.mockResolvedValue(body);
+    const spy = jest.spyOn(logger, 'json');
+    expect(await run({ id: 'yepkmpms9kgv', json: true })).toBe(0);
+    expect(spy).toHaveBeenCalledWith({ ok: true, result: body });
     spy.mockRestore();
   });
 

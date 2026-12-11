@@ -3,6 +3,7 @@ import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
 import { getLlmReferenceClient, mapLlmReferenceHttpError } from '../api/llm-reference-client.js';
 import type { ListReferencedFileSessionsOptions } from '../types.js';
+import { paginationLine } from '../format-pagination.js';
 
 export async function run(opts: ListReferencedFileSessionsOptions): Promise<number> {
   try {
@@ -27,9 +28,7 @@ export async function run(opts: ListReferencedFileSessionsOptions): Promise<numb
       logger.json({ ok: true, result });
     } else {
       const { pagination } = result;
-      logger.info(
-        `Page ${pagination.current_page} of ${pagination.total_pages} (${pagination.total_count} total) — use --page N to navigate`
-      );
+      logger.info(paginationLine(pagination));
       logger.info(JSON.stringify(result, null, 2));
     }
     return ExitCode.OK;

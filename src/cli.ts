@@ -150,6 +150,9 @@ const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclud
  */
 const STICKY_BARE_FLAGS = new Set(['arm']);
 
+const EXPERIMENT_GUIDE_HELP =
+  'The last evaluation prints as a statistical guide: the window of traffic it scored, then each metric (primary first) with one row per arm: n, value, delta vs the champion, z, confidence, p_winner (probability best), conversions for rate metrics or mean and stddev for average ones, and note (why a difference was not tested). n is the requests (or feedback votes, or correctness evals) scored. Rates are fractions from 0 to 1; cost (US dollars) and latency (milliseconds) are averages per successful request. Lower is better for cost, latency and failures and higher for correctness_pass_rate, feedback and correctness_score, as the heading of each metric says; confidence is how sure the server is that the difference is real, in either direction, so read it with delta. "-" is null and an empty cell is a field the server did not send. Before the first evaluation it says "Not evaluated yet." ("Not evaluated." once cancelled). Fields the CLI does not know yet are still shown (an unknown arm or revision field as JSON at the end of its line); --json prints the server body unchanged as "result".';
+
 const COMMANDS: CommandMeta[] = [
   {
     name: 'login',
@@ -723,12 +726,13 @@ const COMMANDS: CommandMeta[] = [
   },
   {
     name: 'get-experiment',
-    oneLiner: 'Get one experiment by ID, with its arms and last evaluation (requires a private key)',
+    oneLiner: 'Get one experiment by ID, with its arms and statistical guide (requires a private key)',
     usage: 'coolhand get-experiment <experiment-id> [options]',
     options: [
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
+    notes: EXPERIMENT_GUIDE_HELP,
   },
   {
     name: 'get-experiment-by-key',
@@ -738,6 +742,7 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
+    notes: EXPERIMENT_GUIDE_HELP,
   },
   {
     name: 'register-experiment',
@@ -756,6 +761,7 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
+    notes: EXPERIMENT_GUIDE_HELP,
   },
   {
     name: 'update-experiment',
@@ -770,6 +776,7 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
+    notes: `${EXPERIMENT_GUIDE_HELP} Re-scoring runs in the background, so the guide printed right after a change is still the previous evaluation (see "Last evaluated"); after a --primary-metric change, the verdict and recommended arm were still chosen on the old primary metric (every metric is scored either way).`,
   },
   {
     name: 'search-referenced-files',

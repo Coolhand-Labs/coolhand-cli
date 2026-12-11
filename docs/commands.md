@@ -471,7 +471,12 @@ Lists the resolved client's experiments, newest first, one row each: id, key, st
 verdict once there is one) and name. `--search` keeps the experiments whose key or name contains
 the text (case-insensitive) and combines with the other filters. The list has no per-arm traffic;
 `get-experiment` does. The `--json` result is
-`{ experiments: [...], pagination: {...} }`. An unknown filter value, or a stray argument (such as
+`{ experiments: [...], pagination: {...} }`, the server's body unchanged. In text output, an item
+in `experiments` that isn't an experiment object (such as `null`) is listed as JSON under "Other
+fields" after the rows instead of stopping the command. A `pagination` that is missing, `null` or not
+an object prints `Pagination unknown (the server sent none the CLI can read)` in place of the page
+line, and a page field that isn't a number prints as `?`; the rows still print. Every paginated list
+command handles `pagination` this way. An unknown filter value, or a stray argument (such as
 the rest of an unquoted flag value), is rejected as `INVALID_ARGS` before any request. Text output
 says when it masks a value that looks like an API key as `REDACTED` (see
 [get-experiment](#get-experiment-and-get-experiment-by-key)).
@@ -497,15 +502,45 @@ coolhand get-experiment-by-key <key> [--client-id ID] [--json]
 
 Fetches one experiment, by the hashid `list-experiments` returns or by the key it was registered
 with. Both print its fields, its arms, its Squishling revisions (one per fingerprint, with its share
-of traffic; a fingerprint longer than 12 characters is shortened, and `--json` has it in full) and
-its last evaluation (`result`, as JSON). An arm with no template is scored on the logs tagged with
-it, and the command prints the `declared` value to send on those logs. Under each arm it prints the
-arm's `live` traffic so far, counted from its logs the way the next score will count them: calls and
-failures, Squishling's exposures (and their first and latest time) when it reported any, and the
-count, mean, total and coverage of cost and of latency. `n/a` means no successful call carried the
-value, so a gap in what was captured shows there; coverage is the share of the arm's successful calls
-that did. `--json` has the whole `live` object per arm. Quote a key that contains `#`
-or `?`. Each command takes one argument: a second one (such as a flag typed after `--`) is rejected
+of traffic and when it was registered and ended; a fingerprint longer than 12 characters is
+shortened, and `--json` has it in full) and its last evaluation as a statistical guide:
+
+- the window of traffic the evaluation scored (`from → to`);
+- each metric, the experiment's primary metric first, as a table with one row per arm: `n`, `value`,
+  `delta` (vs the champion), `z`, `confidence` (`0.9`, `0.95` or `0.99`: how sure the server is that
+  the difference from the champion is real, in either direction, so read it with `delta`),
+  `p_winner` (probability the arm is best), then `conversions` for rate metrics
+  (`correctness_pass_rate`, `feedback`, `failures`) or `mean` and `stddev` for average ones
+  (`correctness_score`, `cost`, `latency`), and `note` (why a difference wasn't tested:
+  `needs_participants`, `needs_conversions`, `no_variance`). `-` is null; an empty cell means the
+  server didn't send that field (an empty string prints as `""`). `n` is the requests (or feedback
+  votes, or correctness evals) scored. Rates are fractions from 0 to 1; `cost` (US dollars) and
+  `latency` (milliseconds) are averages per successful request. Lower is better for `cost`,
+  `latency` and `failures`, higher for `correctness_pass_rate`, `feedback` and `correctness_score`,
+  so a negative `delta` on `cost` is a saving; each table's heading says which (`cost (lower is
+  better)`), except for a metric the CLI doesn't know yet.
+
+Before the first evaluation it prints `Not evaluated yet.` (`Not evaluated.` once the experiment is
+cancelled). The verdict and recommended arm stay in the summary at the top. Anything the
+server returns that the CLI doesn't know yet still prints: an unknown arm or revision field (or a known one
+of a type the line can't show) as JSON at the end of its line, an unknown score field as an extra column, an unknown metric as its own table,
+unknown `result` and `window` keys under "Other result fields" and unknown experiment fields under
+"Other fields" (as JSON). In text output (here and in `list-experiments`), a value holding a line
+break, tab or carriage return is printed JSON-quoted so it can't break or overwrite a line, except
+the hypothesis, which is prose and keeps its line breaks (it is quoted only if it holds a carriage
+return that isn't part of a `\r\n` line break), and a required field the server leaves out of a list
+row, arm line or revision line (an id, key, name, status, role, arm type or fingerprint) prints as
+`?`, and a missing optional one (a verdict, arm name, template, traffic share or date) is left out.
+`--json` prints the server's body unchanged as `result`. An arm with no template is scored on the
+logs tagged with it, and the command prints the `declared` value to send on those logs. Under each
+arm it prints the arm's `live` traffic so far, counted from its logs the way the next score will
+count them: calls and failures, Squishling's exposures (and their first and latest time) when it
+reported any, and the count, mean, total and coverage of cost and of latency. `n/a` means no
+successful call carried the value, so a gap in what was captured shows there; coverage is the share
+of the arm's successful calls that did. A server older than the `live` field leaves it out, and a
+`live` that isn't an object with both stats is kept as JSON at the end of the arm's line. `--json`
+has the whole `live` object per arm. Quote a
+key that contains `#` or `?`. Each command takes one argument: a second one (such as a flag typed after `--`) is rejected
 as `INVALID_ARGS`, as it is for `update-experiment`. A key with an empty, `.` or `..` path part
 (`a//b`, `exp/`, `a/../b`) can't be looked up by key; use its id. A key no experiment can have
 (blank, over 255 characters, leading or trailing whitespace, control or invisible characters) is
@@ -529,10 +564,11 @@ coolhand register-experiment --key KEY --name NAME --evaluate-at TS \
   [--client-id ID] [--json]
 ```
 
-Registers an A/B test and prints it in the same view as `get-experiment`, including its note when a
-value is masked as `REDACTED`. Give one `--arm` per arm: 2 to 10 of them, no two on the same
-template, and exactly one with `role=champion` (your current behaviour); the server enforces these.
-Each `--arm` is comma-separated `FIELD=VALUE` pairs (values can't contain commas):
+Registers an A/B test and prints it in the same view as
+[get-experiment](#get-experiment-and-get-experiment-by-key), statistical guide included, with its
+note when a value is masked as `REDACTED`. Give one `--arm` per arm: 2 to 10 of them, no two on the
+same template, and exactly one with `role=champion` (your current behaviour); the server enforces
+these. Each `--arm` is comma-separated `FIELD=VALUE` pairs (values can't contain commas):
 
 | Arm field | Description |
 |-----------|-------------|
@@ -570,13 +606,17 @@ coolhand update-experiment <experiment-id> [--name NAME] [--hypothesis TEXT] [--
                            [--evaluate-at TS] [--status concluded|cancelled] [--client-id ID] [--json]
 ```
 
-Changes an experiment and prints it in the same view as `get-experiment`; only the flags given are
-sent, and at least one is required. `--primary-metric` and `--evaluate-at` apply only while the test
-is running (changing either re-scores it). `--status concluded` ends a running test and scores it
-one last time over its traffic so far; `--status cancelled` stops it. A test that hasn't started yet
-can only be cancelled (the server refuses `concluded` with a `422`). A concluded or cancelled test
-can't be reopened. Works on detected tests too. An unknown or mistyped flag is rejected as
-`INVALID_ARGS` rather than dropped.
+Changes an experiment and prints it in the same view as
+[get-experiment](#get-experiment-and-get-experiment-by-key), statistical guide included; only the
+flags given are sent, and at least one is required. `--primary-metric` and `--evaluate-at` apply
+only while the test is running (changing either re-scores it). `--status concluded` ends a running
+test and scores it one last time over its traffic so far; `--status cancelled` stops it. A test that
+hasn't started yet can only be cancelled (the server refuses `concluded` with a `422`). A concluded
+or cancelled test can't be reopened. Works on detected tests too. An unknown or mistyped flag is
+rejected as `INVALID_ARGS` rather than dropped. The re-scoring runs in the background, so the
+statistical guide printed right after a change is still the last evaluation (see `Last evaluated`),
+scored before it: after a `--primary-metric` change, the new metric is marked primary, but the
+verdict and recommended arm were still chosen on the old one (every metric is scored either way).
 
 | Flag | Description |
 |------|-------------|

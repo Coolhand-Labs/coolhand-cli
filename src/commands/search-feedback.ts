@@ -3,6 +3,7 @@ import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
 import { getFeedbackClient, mapFeedbackHttpError } from '../api/feedback-client.js';
 import type { SearchFeedbackOptions } from '../types.js';
+import { paginationLine } from '../format-pagination.js';
 
 /** `sentiment` is stored server-side as an integer code (0=dislike, 1=neutral, 2=like); Ransack's
  *  `sentiment_eq` predicate takes that raw code, not the string label. */
@@ -55,9 +56,7 @@ export async function run(opts: SearchFeedbackOptions): Promise<number> {
       logger.json({ ok: true, result });
     } else {
       const { pagination } = result;
-      logger.info(
-        `Page ${pagination.current_page} of ${pagination.total_pages} (${pagination.total_count} total) — use --page N to navigate`
-      );
+      logger.info(paginationLine(pagination));
       logger.info(JSON.stringify(result, null, 2));
     }
     return ExitCode.OK;
