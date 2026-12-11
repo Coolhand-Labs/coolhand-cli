@@ -2,6 +2,7 @@ import { CliError, ExitCode } from '../errors.js';
 import { logger } from '../logger.js';
 import { loadConfig, setDefault } from '../config.js';
 import { maskToken } from '../mask.js';
+import { printable } from '../printable.js';
 import type { ClientsOptions } from '../types.js';
 import { buildStatusOutput } from './status.js';
 
@@ -19,7 +20,7 @@ async function listClients(opts: ClientsOptions): Promise<number> {
   for (const acct of output.clients) {
     const marker = acct.client_id === output.default_client_id ? '* ' : '  ';
     logger.info(
-      `${marker}${acct.client_id}  ${acct.client_name}  ${acct.masked_token}  ${acct.masked_private_key}  ${acct.base_url}`
+      `${marker}${acct.client_id}  ${printable(acct.client_name)}  ${acct.masked_token}  ${acct.masked_private_key}  ${acct.base_url}`
     );
   }
   return ExitCode.OK;
@@ -44,7 +45,7 @@ async function useClient(clientId: string, opts: ClientsOptions): Promise<number
       },
     });
   } else {
-    logger.info(`Default client is now "${entry.client_name}" (${entry.client_id}).`);
+    logger.info(`Default client is now "${printable(entry.client_name)}" (${entry.client_id}).`);
   }
   return ExitCode.OK;
 }

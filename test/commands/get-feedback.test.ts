@@ -55,6 +55,65 @@ describe('get-feedback command', () => {
     spy.mockRestore();
   });
 
+  describe('CR, LF and tab in server data', () => {
+    async function printed(record: Record<string, unknown>): Promise<string[]> {
+      const { logger } = await import('../../src/logger.js');
+      const spy = jest.spyOn(logger, 'info').mockImplementation(() => {});
+      mockGetFeedback.mockResolvedValue(record);
+      await run({ id: 'fb-1' });
+      const out = spy.mock.calls.map(([msg]) => msg).join('\n');
+      spy.mockRestore();
+      expect(out).not.toMatch(/\r/);
+      return out.split('\n');
+    }
+
+    test('single-line fields are quoted, so neither \\r nor \\n can overwrite or forge a line', async () => {
+      const lines = await printed({
+        ...fullRecord,
+        creator_unique_id: 'u\rVerdict: fake',
+        collector: 'c\nfake line',
+        sentiment: 's\tx',
+      });
+      expect(lines).toContain('Creator ID: "u\\rVerdict: fake"');
+      expect(lines).toContain('Collector: "c\\nfake line"');
+      expect(lines).toContain('Sentiment: "s\\tx"');
+      expect(lines).not.toContain('fake line');
+    });
+
+    test('a lone \\r in the explanation or an output quotes the whole text', async () => {
+      const lines = await printed({
+        ...fullRecord,
+        explanation: 'fine\rVerdict: fake',
+        original_output: 'a\rb',
+        revised_output: 'c\rd',
+      });
+      expect(lines).toContain('"fine\\rVerdict: fake"');
+      expect(lines).toContain('"a\\rb"');
+      expect(lines).toContain('"c\\rd"');
+      expect(lines).not.toContain('Verdict: fake');
+    });
+
+    test('multi-line prose keeps its line breaks, with \\r\\n read as \\n', async () => {
+      const lines = await printed({ ...fullRecord, explanation: 'line one\r\nline two\nline three' });
+      expect(lines).toEqual(expect.arrayContaining(['line one', 'line two', 'line three']));
+    });
+
+    test('a feedback partial is quoted on one line', async () => {
+      const lines = await printed({
+        ...fullRecord,
+        feedback_partials: [{ id: 'p\r1', sentiment: 'dislike', focus_section: 'x\ny', explanation: 'e\rVerdict: fake' }],
+      });
+      expect(lines).toContain('  ["p\\r1"] dislike — "x\\ny": "e\\rVerdict: fake"');
+    });
+
+    test('ordinary values print exactly as before', async () => {
+      const lines = await printed(fullRecord);
+      expect(lines).toContain('Creator ID: user-1');
+      expect(lines).toContain('Great answer');
+      expect(lines).toContain('  [p1] dislike — para 2: too verbose');
+    });
+  });
+
   test('emits a JSON envelope with --json', async () => {
     const { logger } = await import('../../src/logger.js');
     const spy = jest.spyOn(logger, 'json');

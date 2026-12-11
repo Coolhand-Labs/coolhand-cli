@@ -12,6 +12,7 @@ import type {
 import { formatCost } from './format-cost.js';
 import { isRecord } from './is-record.js';
 import { redact, stripAnsiEscapes } from './logger.js';
+import { printable, prose } from './printable.js';
 
 const SUMMARY_FIELDS: Array<{ key: keyof ExperimentSummary; label: string }> = [
   { key: 'id', label: 'ID' },
@@ -324,20 +325,6 @@ function field(value: unknown): string {
     return printable(value);
   }
   return typeof value === 'number' ? String(value) : '?';
-}
-
-/**
- * A hypothesis is prose and keeps its line breaks, but a lone `\r` would send the cursor back and let the
- * rest overwrite the line, so a value that still holds one after `\r\n` becomes `\n` is JSON-quoted.
- */
-function prose(value: string | number): string {
-  const text = String(value).replace(/\r\n/g, '\n');
-  return text.includes('\r') ? JSON.stringify(text) : text;
-}
-
-/** Quotes a string whose control characters would break a table row or, with `\r`, overwrite it. */
-function printable(text: string): string {
-  return /[\r\n\t]/.test(text) ? JSON.stringify(text) : text;
 }
 
 /** The list's object items; anything else in it (or a non-list) is kept in `other` so text mode doesn't drop it. */

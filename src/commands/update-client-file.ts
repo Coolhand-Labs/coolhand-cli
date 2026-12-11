@@ -3,6 +3,7 @@ import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
 import { getClientFileClient, mapClientFileHttpError } from '../api/client-file-client.js';
 import type { UpdateClientFileOptions } from '../types.js';
+import { printable } from '../printable.js';
 
 export async function run(opts: UpdateClientFileOptions): Promise<number> {
   try {
@@ -22,7 +23,9 @@ export async function run(opts: UpdateClientFileOptions): Promise<number> {
     if (opts.json) {
       logger.json({ ok: true, result });
     } else {
-      logger.info(`Client file "${result.name}" (id: ${result.id}) is now ${result.status}.`);
+      logger.info(
+        `Client file "${printable(String(result.name))}" (id: ${printable(String(result.id))}) is now ${printable(String(result.status))}.`
+      );
     }
     return ExitCode.OK;
   } catch (err) {
