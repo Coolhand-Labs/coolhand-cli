@@ -44,7 +44,9 @@ describe('resolveWrapSpawn', () => {
     const result = resolveWrapSpawn('kimi', ['--resume', 'foo'], 'win32');
     expect(result.cmd).toMatch(/cmd\.exe/i);
     expect(result.windowsVerbatimArguments).toBe(true);
-    const cmdStr = result.spawnArgs[3];
+    expect(result.spawnArgs.slice(0, 5)).toEqual(['/e:ON', '/v:OFF', '/d', '/s', '/c']);
+    const cmdStr = result.spawnArgs[5];
+    expect(cmdStr).toBe('""kimi" "--resume" "foo""');
     expect(cmdStr).toContain('"kimi"');
     expect(cmdStr).toContain('"--resume"');
     expect(cmdStr).toContain('"foo"');
@@ -52,11 +54,42 @@ describe('resolveWrapSpawn', () => {
 
   test('escapes embedded quotes in the command itself on win32, not just in args', () => {
     const result = resolveWrapSpawn('ki"mi', [], 'win32');
-    const cmdStr = result.spawnArgs[3];
+    const cmdStr = result.spawnArgs[5];
     // The command must have its embedded quote doubled like an arg would, not passed through
     // raw — a raw `"` would let the command string break out of its quoted region.
     expect(cmdStr).toContain('"ki""mi"');
     expect(cmdStr).not.toContain('"ki"mi"');
+  });
+});
+
+describe('monitor command on win32 (mocked child_process)', () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', originalPlatform);
+  });
+
+  test('spawns cmd.exe with the % neutralised in a user argument and verbatim arguments', async () => {
+    (loadConfig as jest.Mock).mockReset().mockResolvedValue({
+      version: 1,
+      default_client_id: 'c1',
+      clients: { c1: ENTRY },
+    });
+    (resolveClient as jest.Mock).mockReset().mockResolvedValue(ENTRY);
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const startProxyFn = jest.fn().mockResolvedValue({ port: 9999, stop: jest.fn().mockResolvedValue(undefined) });
+    const spawnFn = spawnClosingWith(0);
+
+    const code = await run(
+      { command: 'kimi', args: ['-p', '50% off', '%PATH%'] },
+      { spawnFn: spawnFn as unknown as Spawn, startProxyFn }
+    );
+
+    expect(code).toBe(0);
+    const [cmd, args, options] = spawnFn.mock.calls[0];
+    expect(cmd).toMatch(/cmd\.exe/i);
+    expect(args.slice(0, 5)).toEqual(['/e:ON', '/v:OFF', '/d', '/s', '/c']);
+    expect(args[5]).toBe('""kimi" "-p" "50%%cd:~,% off" "%%cd:~,%PATH%%cd:~,%""');
+    expect(options.windowsVerbatimArguments).toBe(true);
   });
 });
 
