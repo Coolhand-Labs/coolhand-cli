@@ -59,6 +59,34 @@ describe('sendToCoolhand', () => {
     expect(body.llm_request_log.raw_request.id).toBeGreaterThan(0);
   });
 
+  test('sends the measured duration as raw_request.duration_ms, rounded to whole milliseconds', async () => {
+    await sendToCoolhand({ ...INTERACTION, durationMs: 1234.56 }, { apiKey: 'k', silent: true });
+
+    const body = JSON.parse((fetch as jest.Mock).mock.calls[0][1].body);
+    expect(body.llm_request_log.raw_request.duration_ms).toBe(1235);
+  });
+
+  test('keeps a duration on an error response', async () => {
+    const errored = { ...INTERACTION, response: { ...INTERACTION.response, statusCode: 503 }, durationMs: 42 };
+    await sendToCoolhand(errored, { apiKey: 'k', silent: true });
+
+    const raw = JSON.parse((fetch as jest.Mock).mock.calls[0][1].body).llm_request_log.raw_request;
+    expect(raw.status_code).toBe(503);
+    expect(raw.duration_ms).toBe(42);
+  });
+
+  test.each([
+    ['not measured', undefined],
+    ['not a number', Number.NaN],
+    ['infinite', Number.POSITIVE_INFINITY],
+    ['negative', -5],
+  ])('omits duration_ms when the duration is %s, rather than inventing one', async (_label, durationMs) => {
+    await sendToCoolhand({ ...INTERACTION, durationMs }, { apiKey: 'k', silent: true });
+
+    const raw = JSON.parse((fetch as jest.Mock).mock.calls[0][1].body).llm_request_log.raw_request;
+    expect(raw).not.toHaveProperty('duration_ms');
+  });
+
   test('increments id on each call', async () => {
     await sendToCoolhand(INTERACTION, { apiKey: 'k', silent: true });
     await sendToCoolhand(INTERACTION, { apiKey: 'k', silent: true });

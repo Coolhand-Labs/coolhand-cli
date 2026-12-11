@@ -123,6 +123,33 @@ describe('startProxy', () => {
     expect(interaction.response.statusCode).toBe(200);
   });
 
+  test('passes the measured request-to-response duration to the sender', async () => {
+    (shouldCapture as jest.Mock).mockReturnValue(true);
+    await startProxy(CA, { apiKey: 'key', silent: true });
+
+    registeredHandlers.request(makeReq('rd'));
+    registeredHandlers.response(makeRes('rd'));
+
+    await flush();
+
+    const [interaction] = (sendToCoolhand as jest.Mock).mock.calls[0];
+    expect(interaction.durationMs).toBe(1000);
+  });
+
+  test('passes the duration for an error response too', async () => {
+    (shouldCapture as jest.Mock).mockReturnValue(true);
+    await startProxy(CA, { apiKey: 'key', silent: true });
+
+    registeredHandlers.request(makeReq('rd500'));
+    registeredHandlers.response(makeRes('rd500', 500, '{"error":"overloaded"}'));
+
+    await flush();
+
+    const [interaction] = (sendToCoolhand as jest.Mock).mock.calls[0];
+    expect(interaction.response.statusCode).toBe(500);
+    expect(interaction.durationMs).toBe(1000);
+  });
+
   test('abort removes the pending request — late response is silently dropped', async () => {
     (shouldCapture as jest.Mock).mockReturnValue(true);
     await startProxy(CA, { apiKey: 'key', silent: true });

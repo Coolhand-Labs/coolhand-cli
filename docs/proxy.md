@@ -65,6 +65,10 @@ The proxy sets these environment variables in the spawned process:
 | `REQUESTS_CA_BUNDLE` | Trust the CA cert in Python's `requests` library |
 | `COOLHAND_API_KEY` | Expose the Coolhand public API key to the spawned process and its subprocesses |
 
+## What each captured call records
+
+Each intercepted LLM call is submitted as one request log (`raw_request`) with its method, URL, sanitized headers, request and response bodies, response headers, status code and timestamp, plus `duration_ms`: the milliseconds the proxy measured (on a monotonic clock) from the request arriving at the proxy to the response being fully sent back to the caller. For a streamed response that is the end of the stream, and a 4xx or 5xx response carries its real elapsed time like any other. The server stores it as the log's latency when the provider does not report its own. A request the client aborts before the response completes is not submitted, so it has no duration; a duration that cannot be measured is left out rather than sent as 0.
+
 ## Known limitations
 
 **All HTTPS traffic is proxied.** The Coolhand proxy intercepts all HTTPS traffic from the spawned process, not just LLM API calls. Connections to servers with non-standard certificate chains (corporate PKI, certificate pinning) may fail if the proxy cannot verify the upstream certificate. If you encounter TLS errors for non-AI endpoints, add those hosts to a `NO_PROXY` extension or run `coolhand claude`/`coolhand monitor` without the proxy.

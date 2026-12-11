@@ -171,6 +171,7 @@ export async function startProxy(
           body: redactBodyText(responseBodyText),
         },
         timestamp: req.timestamp,
+        durationMs,
       };
 
       if (!options.silent) {
