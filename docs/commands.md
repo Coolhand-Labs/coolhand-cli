@@ -689,6 +689,9 @@ coolhand search-optimizations [--status V] [--type V] [--category V] [--query V]
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
 
+`--json` returns each optimization exactly as the server sends it, so the optional lifecycle fields
+below appear on a row when they apply. See [Optimization lifecycle fields](#optimization-lifecycle-fields).
+
 ### get-optimization
 
 ```bash
@@ -716,6 +719,18 @@ include it in either mode.
 | `--full` | Include the internal `orchestrator_messages` transcript (large; contains raw `thoughtSignature` blobs), on both text and `--json` output |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
+
+#### Optimization lifecycle fields
+
+`search-optimizations --json` and `get-optimization --json` pass these through unchanged (the
+text summary of `get-optimization` does not print them). Each is **omitted, never `null`**, when it
+does not apply, so check for the key rather than for a null value.
+
+| Field | Present when | Meaning |
+|-------|--------------|---------|
+| `completion_source` | `status` is `completed` | How it was completed: `detected` (seen in LLM traffic), `fixed_by_client` (an agent or person reported it, or the fix was found already merged in the client's repository), `merged_change_suggestion` (a Coolhand change suggestion was merged) or `manual` |
+| `completed_at` | `status` is `completed` | When it was completed, ISO 8601 UTC |
+| `dismissed_at` | `status` is `dismissed` | When it was dismissed, ISO 8601 UTC |
 
 ### update-optimization
 
@@ -814,19 +829,27 @@ description so the pull request can be traced back to the optimization.
 coolhand close-optimization <id> --reason-code CODE [note] [--repo REMOTE | --repo-auto] [--client-id ID] [--json]
 ```
 
-Dismisses an optimization. `--reason-code` is required: `not_relevant`, `already_done`, `wrong_analysis`,
-`insufficient_context`, `too_risky`, `not_now` or `other`. The positional note is optional free text that
-explains the dismissal (quote it if it contains spaces); it is what the command took as its only reason
-before reason codes existed, so existing `close-optimization <id> "<reason>"` calls now need
+Dismisses an optimization for the whole client. `--reason-code` is required: `not_relevant`, `already_done`,
+`wrong_analysis`, `insufficient_context`, `too_risky`, `not_now` or `other`. The positional note is optional
+free text that explains the dismissal (quote it if it contains spaces); it is what the command took as its
+only reason before reason codes existed, so existing `close-optimization <id> "<reason>"` calls now need
 `--reason-code` added, and fail with `INVALID_ARGS` without it.
+
+The one exception is `--reason-code not_relevant` with `--repo` or `--repo-auto`: that only rejects the
+optimization for that repo. It stays `proposed` for your other repositories, nothing is dismissed, and the
+command prints `Rejected for <repo>; still proposed for your other repositories.` followed by how to close
+it for the whole client (run `close-optimization` without `--repo`/`--repo-auto`, or with another reason
+code). With `--json`, `rejected_for_repo` (the repo the server recorded) is added next to `result`, and
+`result.optimization` has no `reason_code`, `dismissed_by` or `dismissed_at`. A server from before this
+change dismisses client-wide whatever the repo, and the output is the plain dismissal result.
 
 | Flag | Description |
 |------|-------------|
-| `--reason-code CODE` | Why it is dismissed (required). With a repo flag, `not_relevant` marks the optimization rejected for that repo only |
-| `--repo REMOTE` | Your git remote URL (SSH or HTTPS; `user:token@` credentials are removed before it is sent). Lets Coolhand learn which repo this optimization belongs to, so your next triage lists the right ones |
-| `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo` |
+| `--reason-code CODE` | Why it is dismissed (required). With a repo flag, `not_relevant` only rejects the optimization for that repo; every other code dismisses it for the whole client |
+| `--repo REMOTE` | Your git remote URL (SSH or HTTPS; `user:token@` credentials are removed before it is sent). Lets Coolhand learn which repo this optimization belongs to, so your next triage lists the right ones. With `--reason-code not_relevant` it rejects the optimization for this repo only |
+| `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo`. Same `not_relevant` effect as `--repo` |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
-| `--json` | Emit JSON output; `"repo"` is added with the remote that was sent when a repo flag was used |
+| `--json` | Emit JSON output; `"repo"` is added with the remote that was sent when a repo flag was used, and `"rejected_for_repo"` when the call only rejected it for that repo |
 
 With `--repo` or `--repo-auto` on `claim-optimization`, `complete-optimization` or `close-optimization`, the
 decision is also sent as `repo` and `--json` adds `"repo"` with the remote that was sent (credentials
@@ -1301,7 +1324,7 @@ Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret ho
 | `--daily-cap N` | Most implementation issues the heartbeat opens per day, saved for it. Default 3. |
 | `--webhook` | Also add a webhook trigger; its URL and secret are shown once. |
 | `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable; replaces the default, `coolhand-triage`). |
-| `--uninstall` | Remove the agent, routine and secret this command created. Issues, the project and skills are left alone. |
+| `--uninstall` | Remove the agent, routine and secret this command created. Issues, the project and skills are left alone. The terminated agent may remain if Paperclip's delete fails; see [paperclip.md](./paperclip.md#uninstall). |
 | `--dry-run` | Print the planned changes and API calls (secrets redacted) without changing anything. |
 | `--adopt` | Take over the one existing routine and secret with the Coolhand names that this command did not create (the secret value is replaced); both are then marked as managed. Without it, install refuses them. Not allowed with `--uninstall`. |
 | `--allow-untested-version` | Continue on a Paperclip version this CLI was not tested with. |
