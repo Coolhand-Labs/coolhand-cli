@@ -44,6 +44,22 @@ process.stdin.resume();
 process.stdin.on('end', async () => { await proxy.stop(); process.exit(0); });
 `;
 
+// Sends one absolute-URI request through the proxy and prints `{ status, body }` as JSON.
+const CLIENT_SCRIPT = `
+import http from 'node:http';
+const target = new URL(process.env.TARGET_URL);
+const req = http.request(
+  { host: '127.0.0.1', port: Number(process.env.PROXY_PORT), path: target.href, headers: { host: target.host } },
+  (res) => {
+    const chunks = [];
+    res.on('data', (c) => chunks.push(c));
+    res.on('end', () => process.stdout.write(JSON.stringify({ status: res.statusCode, body: Buffer.concat(chunks).toString() })));
+  }
+);
+req.on('error', (e) => { process.stderr.write(String(e)); process.exit(1); });
+req.end();
+`;
+
 interface Submitted {
   status_code: number;
   url: string;
@@ -129,23 +145,27 @@ maybe('proxy request duration (built proxy, delayed upstream)', () => {
     submitted.length = 0;
   });
 
+  // The request runs in a child process, not through this file's `http.request`. A Jest worker shares
+  // the real `http` module across test files, and every `new Coolhand()` in an earlier file (the
+  // flush-pending integration test, for one) patches `http.request` for good. For a URL on a known
+  // provider host that leftover patch runs against a monitoring instance Jest has already soft-deleted
+  // and overflows the stack (`RangeError: Maximum call stack size exceeded` in `Reflect.set`), which
+  // depends on which files share the worker, so it showed up on one CI Node version only.
   function viaProxy(urlPath: string): Promise<{ status: number; body: string }> {
     return new Promise((resolve, reject) => {
-      const req = http.request(
-        {
-          host: '127.0.0.1',
-          port: proxyPort,
-          path: `http://${API_HOST}:${upstreamPort}${urlPath}`,
-          headers: { host: `${API_HOST}:${upstreamPort}` },
-        },
-        (res) => {
-          const chunks: Buffer[] = [];
-          res.on('data', (c) => chunks.push(c));
-          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString() }));
-        }
-      );
-      req.on('error', reject);
-      req.end();
+      const client = spawn(process.execPath, ['--input-type=module', '-e', CLIENT_SCRIPT], {
+        env: { ...process.env, PROXY_PORT: String(proxyPort), TARGET_URL: `http://${API_HOST}:${upstreamPort}${urlPath}` },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let out = '';
+      let err = '';
+      client.stdout!.setEncoding('utf8').on('data', (c) => (out += c));
+      client.stderr!.setEncoding('utf8').on('data', (c) => (err += c));
+      client.on('error', reject);
+      client.on('close', (code) => {
+        if (code !== 0) { return reject(new Error(`request client exited ${code}: ${err}`)); }
+        resolve(JSON.parse(out));
+      });
     });
   }
 
