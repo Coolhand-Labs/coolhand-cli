@@ -15,8 +15,8 @@ importers:
   .:
     dependencies:
       coolhand-node:
-        specifier: ^0.20.0
-        version: 0.20.0
+        specifier: ^0.21.0
+        version: 0.21.0
       mockttp:
         specifier: ^4.2.1
         version: 4.6.5(supports-color@8.1.1)
@@ -1113,8 +1113,8 @@ packages:
     resolution: {integrity: sha512-yki5XnKuf750l50uGTllt6kKILY4nQ1eNIQatoXEByZ5dWgnKqbnqmTrBE5B4N7lrMJKQ2ytWMiTO2o0v6Ew/w==}
     engines: {node: '>= 0.6'}
 
-  coolhand-node@0.20.0:
-    resolution: {integrity: sha512-FEG2H/Jh7ztrFHMeKNAAvgjNnVpfyXH6iT4lv+pcnS9kZJWKSDU00m80mVcfNP9fy3RFUUKJ8U0MpHifi5yG+A==}
+  coolhand-node@0.21.0:
+    resolution: {integrity: sha512-sUSQj5fGJ8p3p58EYNEk5q5kiMzZsSV2bNDAmAoaSUzH9KGFpTKtEtq2qNNNNnodUim8Iavjms0XArVdfas+7w==}
     engines: {node: '>=18.0.0'}
 
   core-util-is@1.0.3:
@@ -3720,7 +3720,7 @@ snapshots:
 
   cookie@0.7.2: {}
 
-  coolhand-node@0.20.0: {}
+  coolhand-node@0.21.0: {}
 
   core-util-is@1.0.3: {}
 
