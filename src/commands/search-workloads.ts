@@ -4,6 +4,7 @@ import { logger, redact } from '../logger.js';
 import { getWorkloadClient, mapWorkloadHttpError } from '../api/workload-client.js';
 import { metricsLines } from '../format-cost.js';
 import type { SearchWorkloadsOptions } from '../types.js';
+import { printable } from '../printable.js';
 import { paginationLine } from '../format-pagination.js';
 
 export async function run(opts: SearchWorkloadsOptions): Promise<number> {
@@ -56,10 +57,10 @@ export async function run(opts: SearchWorkloadsOptions): Promise<number> {
       logger.info(paginationLine(pagination));
       for (const w of result.workloads) {
         logger.info(
-          `${w.id}  ${w.name}  (${w.template_count} templates, ${w.log_count} logs)`
+          `${printable(String(w.id))}  ${printable(String(w.name))}  (${w.template_count} templates, ${w.log_count} logs)`
         );
         for (const t of w.templates ?? []) {
-          logger.info(`    template ${t.id}  ${t.name}${t.status ? ` (${t.status})` : ''}`);
+          logger.info(`    template ${printable(String(t.id))}  ${printable(String(t.name))}${t.status ? ` (${printable(String(t.status))})` : ''}`);
         }
         if (w.metrics) {
           for (const line of metricsLines(w.metrics)) {

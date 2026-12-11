@@ -2,6 +2,7 @@ import { ExitCode } from '../errors.js';
 import { logger } from '../logger.js';
 import { getClient, loadConfig } from '../config.js';
 import { maskToken } from '../mask.js';
+import { printable } from '../printable.js';
 import type { StatusOptions, StatusOutput } from '../types.js';
 
 export function buildStatusOutput(cfg: Awaited<ReturnType<typeof loadConfig>>): StatusOutput {
@@ -29,7 +30,7 @@ export async function run(opts: StatusOptions): Promise<number> {
     logger.json({ ...output, configured });
   } else if (configured && target) {
     logger.info(
-      `Configured: "${target.client_name}" (${target.client_id}) — ${target.api_key ? maskToken(target.api_key) : '(no public key)'}, ${target.private_key ? maskToken(target.private_key) : '(no private key)'}`
+      `Configured: "${printable(target.client_name)}" (${target.client_id}) — ${target.api_key ? maskToken(target.api_key) : '(no public key)'}, ${target.private_key ? maskToken(target.private_key) : '(no private key)'}`
     );
   } else if (opts.clientId) {
     logger.info(`No token configured for client "${opts.clientId}".`);

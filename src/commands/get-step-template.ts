@@ -4,6 +4,7 @@ import { logger, redact } from '../logger.js';
 import { getTemplateClient } from '../api/template-client.js';
 import { mapStepTemplateHttpError } from '../api/step-template-client.js';
 import type { GetStepTemplateOptions } from '../types.js';
+import { printable, prose } from '../printable.js';
 
 const TIMEOUT_HINT = 'It is retryable; try again shortly, or pass --no-metrics to skip the metrics queries.';
 
@@ -29,7 +30,7 @@ function metricsLines(m: StepTemplateMetrics): string[] {
   if (m.tool_stats && m.tool_stats.length > 0) {
     lines.push('Tools:');
     for (const t of m.tool_stats) {
-      lines.push(`  ${t.name}: ${t.pct_of_runs}% of runs, ${t.avg_per_run} per run`);
+      lines.push(`  ${printable(t.name)}: ${t.pct_of_runs}% of runs, ${t.avg_per_run} per run`);
     }
   }
   if (m.efficiency) {
@@ -45,7 +46,7 @@ function metricsLines(m: StepTemplateMetrics): string[] {
     }
   }
   for (const note of m.notes) {
-    lines.push(`Note: ${note}`);
+    lines.push(`Note: ${printable(note)}`);
   }
   return lines;
 }
@@ -54,11 +55,11 @@ function printSummary(t: StepTemplate): void {
   for (const { key, label } of SUMMARY_FIELDS) {
     const v = t[key];
     if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
-      logger.info(`${label}: ${v}`);
+      logger.info(`${label}: ${printable(String(v))}`);
     }
   }
   if (t.user_turn_pattern) {
-    logger.info(`\nUser Turn Pattern\n-----------------\n${t.user_turn_pattern}`);
+    logger.info(`\nUser Turn Pattern\n-----------------\n${prose(t.user_turn_pattern)}`);
   }
   if (t.metrics) {
     logger.info(`\nMetrics\n-------\n${metricsLines(t.metrics).join('\n')}`);

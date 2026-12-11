@@ -3,6 +3,7 @@ import { logger } from '../logger.js';
 import { mcpCall } from './mcp-call.js';
 import { STALE_ASSIGNMENT_GUIDANCE, assignmentOf, describeAssignment, isStale, reportError } from './optimization-handoff.js';
 import type { GetOptimizationOptions } from '../types.js';
+import { printable, prose } from '../printable.js';
 
 const SUMMARY_FIELDS: Array<{ key: string; label: string }> = [
   { key: 'id', label: 'ID' },
@@ -42,14 +43,14 @@ function printSummary(r: Record<string, unknown>): void {
   for (const { key, label } of SUMMARY_FIELDS) {
     const v = r[key];
     if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
-      logger.info(`${label}: ${v}`);
+      logger.info(`${label}: ${printable(String(v))}`);
     }
   }
   if (typeof r.analysis === 'string' && r.analysis.length > 0) {
-    logger.info(`\nAnalysis\n--------\n${r.analysis}`);
+    logger.info(`\nAnalysis\n--------\n${prose(r.analysis)}`);
   }
   if (typeof r.plan === 'string' && r.plan.length > 0) {
-    logger.info(`\nPlan\n----\n${r.plan}`);
+    logger.info(`\nPlan\n----\n${prose(r.plan)}`);
   }
 }
 
@@ -80,13 +81,13 @@ export async function run(opts: GetOptimizationOptions): Promise<number> {
       }
     }
     if (typeof r.pr_number === 'number' && typeof r.pr_url === 'string') {
-      logger.info(`PR: #${r.pr_number} ${r.pr_url}`);
+      logger.info(`PR: #${r.pr_number} ${printable(r.pr_url)}`);
     }
     if (typeof r.coding_prompt === 'string') {
-      logger.info(`\n--- Coding Prompt ---\n${r.coding_prompt}`);
+      logger.info(`\n--- Coding Prompt ---\n${prose(r.coding_prompt)}`);
     }
     if (typeof r.agent_instructions === 'string' && r.agent_instructions.length > 0) {
-      logger.info(`\n--- Agent Instructions ---\n${r.agent_instructions}`);
+      logger.info(`\n--- Agent Instructions ---\n${prose(r.agent_instructions)}`);
     }
     logger.info(
       `\nNext steps:\n  coolhand claim-optimization ${opts.id} [--work-item-url URL]\n  coolhand complete-optimization ${opts.id} --note "<what changed>" [--pr-url URL]\n  coolhand close-optimization ${opts.id} --reason-code <code> ["<note>"]\n  coolhand update-optimization ${opts.id} [--title V] [--analysis V] [--plan V]`

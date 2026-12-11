@@ -10,6 +10,7 @@ import {
   reportError,
 } from './optimization-handoff.js';
 import type { TriageOptimizationsOptions } from '../types.js';
+import { printable } from '../printable.js';
 
 const UNMAPPED_MARKER = '(not yet matched to a repo)';
 const UNMAPPED_HINT =
@@ -37,8 +38,8 @@ async function callTriage(
 }
 
 function itemLines(item: Record<string, unknown>): string[] {
-  const parts = [item.id, item.title].filter((v) => typeof v === 'string');
-  const rating = [item.impact, item.complexity].filter((v) => typeof v === 'string').join(', ');
+  const parts = [item.id, item.title].filter((v): v is string => typeof v === 'string').map(printable);
+  const rating = [item.impact, item.complexity].filter((v): v is string => typeof v === 'string').map(printable).join(', ');
   const lines = [`${parts.join('  ')}${rating ? `  (${rating})` : ''}`];
   const assignment = assignmentOf(item);
   if (assignment) {
