@@ -52,6 +52,14 @@ All notable changes to `coolhand-cli` will be documented in this file.
 - Dependency updates: `eslint` 10.16.0, `globals` 17.15.0, `@typescript-eslint/parser` 8.75.0 and
   `mockttp` 4.7.0, and `actions/setup-node` 7.2.0 in CI. (#304, #305, #306, #307, #308)
 
+### Fixed
+- The proxy (`coolhand claude` / `coolhand monitor`) now redacts the `xi-api-key` header, which
+  ElevenLabs uses, so that key is no longer uploaded to Coolhand in `raw_request.headers`.
+- `get-apprentice-comparison` quotes an answer that contains a line break or tab, so model output from
+  end users' traffic cannot add or overwrite a line of the report.
+- The `basic-ftp` dependency override is raised to `^6.2.4`, which fixes a denial-of-service advisory
+  (GHSA-5pm8-86m8-9m6r) in a transitive dependency of `mockttp`. `pnpm audit --prod` is clean.
+
 ### Documentation
 - `docs/paperclip.md`: which key the lead agent really uses (a stored login beats the injected
   `COOLHAND_PRIVATE_KEY`, and a key exported in the host's shell startup files can replace the bound
