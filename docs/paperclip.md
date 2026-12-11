@@ -29,8 +29,9 @@ Re-running is safe: it updates what drifted and creates nothing twice. The one t
 | `--project ID\|NAME` | Project for the routine and its issues. Default: create (or reuse) an open project named "Coolhand optimizations". Use an open project: the heartbeat cannot read the issues of a private one. |
 | `--daily-cap N` | Most implementation issues the heartbeat opens per day. Saved for it. Default 3. |
 | `--webhook` | Also add a webhook trigger to the routine. Its URL and secret are printed once. |
+| `--bind-key-to-lead` | Also give the lead agent the Coolhand private key (see [The lead agent's credential](#the-lead-agents-credential)). Off by default. |
 | `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable; replaces the default, `coolhand-triage`). |
-| `--dry-run` | Print every planned change and API call. Secret values are redacted. Nothing is written. |
+| `--dry-run` | Print every planned change and API call, including the write to `~/.coolhand/paperclip.json`. Secret values are redacted. Nothing is written. |
 | `--uninstall` | Remove what install created (see below). |
 | `--adopt` | Take over the one existing routine and secret with the Coolhand names that this command did not create (the secret value is replaced), and mark them as managed. |
 | `--allow-untested-version` | Continue on a Paperclip version outside the tested range. |
@@ -44,12 +45,24 @@ Re-running is safe: it updates what drifted and creates nothing twice. The one t
 
 Creating agents and secrets is board-only in Paperclip; an agent cannot do either, which is why `install` is run by you and not by an agent.
 
+### The lead agent's credential
+
+The Coolhand agent has the key, but the **lead agent** is the one that runs the `coolhand-triage` skill, and the triage issue tells it to run `coolhand claim-optimization <id>` and `coolhand close-optimization <id> --reason-code ...` (and `complete-optimization` for stale items). Those commands need a Coolhand credential **for the same client**, and they send no `--client-id`. There are two ways to give the lead one:
+
+| | What it does | Trade-off |
+|---|---|---|
+| `--bind-key-to-lead` | Binds the same Paperclip secret to the lead agent's environment as `COOLHAND_PRIVATE_KEY`. On a machine with no stored login the CLI then acts as this client without `--client-id`; a stored login takes precedence over the key. | The lead is an LLM agent that can run commands, and a private key can read everything for the client (logs, feedback, optimizations). Install prints a notice when this is on. Re-running install without the flag removes the binding, and so does `--uninstall`. |
+| Off (the default) | The lead gets no key from install. Install prints a one-line reminder. | The lead only works if the machine it runs on already has a key for this client: a stored client (`coolhand login --scope private`) or a `COOLHAND_PRIVATE_KEY` exported in the shell that started Paperclip. On a machine with several stored clients, the CLI may pick a different client than the one this install uses, or ask which one. |
+
+Details of the binding: it is the same secret as the Coolhand agent's (so one rotation covers both), and it is injected as an environment reference, not copied into the agent's settings, so reading the lead agent in Paperclip shows only the reference, and Paperclip masks the exact value in run logs (the lead itself still sees it). Paperclip replaces a whole `env` object on an update, so install sends back the lead's other environment variables as it read them; Paperclip keeps the real values of the plain ones. Only a binding to this install's secret is ever changed: a `COOLHAND_PRIVATE_KEY` that the lead already has of its own is left alone, with a warning. Install keeps exactly one such binding, on the current lead: it removes it from any other agent (an earlier lead, say) and, without `--bind-key-to-lead`, from the lead too. The binding works for adapters that run a local process and take environment variables (tested on `claude_local`); for an `http` or `openclaw_gateway` lead, which take none, `--bind-key-to-lead` stops with an error before changing anything, and the lead has to be given a credential another way.
+
 ## What gets created
 
 | Object | Details |
 |---|---|
 | Secret `coolhand_private_key` | The private key above. Re-running replaces its value from the stored client. Its description carries the line `Managed-By: coolhand-cli`; install and uninstall only rotate or delete a secret that has it (see [Objects install did not create](#objects-install-did-not-create)). |
 | Agent "Coolhand" | `process` adapter, no model. Command: the absolute path of this CLI, args `paperclip heartbeat`, working directory your home, 10 minute timeout. Reports to the lead agent. Paperclip's own timer heartbeat is off; the routine drives it. Install waits until Paperclip has verified the command and reports a clear error if it cannot run it; on a re-run it checks the command again and retries an agent left stuck in verification. The agent is found by its `managed_by: coolhand-cli` mark (so a rename in Paperclip does not lose it); an agent named "Coolhand" that install did not create is never touched, and install refuses to create its agent while one exists. |
+| Lead agent's `COOLHAND_PRIVATE_KEY` | Only with `--bind-key-to-lead`: an environment reference to the secret above, added to the lead agent's own environment. Nothing else about the lead changes. |
 | Project | "Coolhand optimizations" (open), unless `--project` names one. |
 | Skills | Imported from `Coolhand-Labs/skills/<name>`. Paperclip records the commit at import time, so the skill does not move with `main`; update it explicitly in Paperclip. An already-imported skill is left alone. Attached to the lead agent, not to the Coolhand agent (it runs no model). |
 | Routine "Coolhand optimization sync" | Assigned to the Coolhand agent, `coalesce_if_active`, `skip_missed`. A daily schedule trigger at 09:00 in your machine's time zone, plus a webhook trigger with `--webhook`. Its description carries the same `Managed-By: coolhand-cli` line. |
@@ -90,7 +103,7 @@ The Coolhand project is shared with whoever can create issues in it, so use a pr
 
 All issues go to the lead agent, in the project saved by `install`, and are children of a **weekly parent**, `Coolhand optimizations — week of <Monday>` (your machine's time zone), which is created only when there is something to put in it, so a quiet week costs the lead agent nothing. The parent is created with `parentId: null`: Paperclip otherwise makes an issue created in a routine run a child of the run issue.
 
-- **Triage issue** (`Triage Coolhand optimizations — week of <Monday>`) lists the optimizations that need a decision, with impact, complexity and who they are assigned to, and asks the lead agent, using the `coolhand-triage` skill, to assign (`claim-optimization`), dismiss (`close-optimization --reason-code`) or leave each one. A decision is needed for an optimization that is unassigned, or whose assignment is stale (unresolved for 7 or more days), and that has no issue yet. Each optimization is listed once a week: items that arrive later are added as a comment on the open triage issue, or in a new triage issue when the earlier one is closed. A week later, whatever is still undecided is listed again in the new week's issue.
+- **Triage issue** (`Triage Coolhand optimizations — week of <Monday>`) lists the optimizations that need a decision, with impact, complexity and who they are assigned to, and asks the lead agent, using the `coolhand-triage` skill, to assign (`claim-optimization`), dismiss (`close-optimization --reason-code`) or leave each one. The issue also says that these commands need a Coolhand credential for this install's client (`COOLHAND_PRIVATE_KEY`, which `--bind-key-to-lead` sets and which the CLI uses only when no login is stored on the machine, or a stored login for that client) and asks the lead to comment on the issue, instead of guessing, if a command reports no credential, asks which client to use, or acts as a different client. The stale-assignment comment (below) carries a one-line version of the same note. A decision is needed for an optimization that is unassigned, or whose assignment is stale (unresolved for 7 or more days), and that has no issue yet. Each optimization is listed once a week: items that arrive later are added as a comment on the open triage issue, or in a new triage issue when the earlier one is closed. A week later, whatever is still undecided is listed again in the new week's issue.
 - **Implementation issues.** An optimization that is assigned, not stale, has no other work item link and no issue yet gets one issue, which is the brief itself. They are opened highest impact first, then lowest complexity, up to the daily cap saved by `install` (`--daily-cap`, counted over the last 24 hours across weeks). The rest stay assigned and are picked up by a later heartbeat; the run comment says how many are waiting. An assignment that already carries a work item link (someone is working on it elsewhere) is left alone until it goes stale.
 
 ### Reconciling
@@ -126,7 +139,8 @@ The agent runs with `PAPERCLIP_API_KEY` (the run token, valid for the run) and `
 coolhand paperclip install --uninstall [--company ID|NAME] [--dry-run]
 ```
 
-Removes the routine's triggers, archives the routine (Paperclip has no routine delete), terminates the Coolhand agent and asks Paperclip to delete it, deletes the secret, and removes `paperclip.json` (when it belongs to the install being removed). Only the routine and secret that install created are touched (see [Objects install did not create](#objects-install-did-not-create)); a same-named one it did not create is reported and left alone. Issues, the project and imported skills are left alone.
+Removes the routine's triggers, archives the routine (Paperclip has no routine delete), terminates the Coolhand agent and asks Paperclip to delete it, removes the key binding from the lead agent (if `--bind-key-to-lead` added one), deletes the secret, and removes `paperclip.json` (when it belongs to the install being removed). Only the routine and secret that install created are touched (see [Objects install did not create](#objects-install-did-not-create)); a same-named one it did not create is reported and left alone. Issues, the project and imported skills are left alone.
+
 
 **The agent may stay in the company's agent list.** On Paperclip `2026.1023.0`, `DELETE /api/agents/<id>` on the terminated Coolhand agent fails with `500 Internal server error`. When the delete fails for any reason, uninstall does not treat it as a failure: it prints a warning with Paperclip's error, leaves the agent **terminated**, and exits 0. When install created the routine, uninstall has already removed its triggers and archived it, so nothing schedules the leftover agent. A later `install` ignores it and creates a fresh agent, so issues the old agent created stop matching (see [Which Paperclip issue belongs to which optimization](#which-paperclip-issue-belongs-to-which-optimization)). To clear the leftover entry, try removing it in Paperclip; that may hit the same error.
 
@@ -138,6 +152,7 @@ Paperclip has no API versioning, so the only compatibility check is its version 
 
 ## Known limits
 
+- **With `--bind-key-to-lead` the lead agent can read the key.** It is an LLM agent that can run commands, and the key can read everything for the client. Leave the flag off unless you want that.
 - **The key is readable by the Paperclip host.** The private key is encrypted at rest, masked in run logs and injected only into the Coolhand agent, but the agent's process and anything running as the Paperclip server's user can read it. The local encrypted store keeps its master key beside the data; use an external secret provider for a shared server.
 - **Do not rely on agent permission flags for isolation.** On the tested version they did not restrict what other agents could do.
 - **The host environment is inherited.** A `COOLHAND_*` variable exported in the shell that started Paperclip is visible to every process agent.

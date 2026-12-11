@@ -120,10 +120,17 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
 
   // Verification is asynchronous like Paperclip's: after a retry (or a config edit on a stuck agent) the agent
   // reads `verifying` once, then settles on the verdict for its current command.
+  // As on Paperclip, a read shows every plain env value as a placeholder (a bare string counts as plain) and an update sends it back.
+  const redactEnv = (config: Obj): Obj =>
+    config?.env ? { ...config, env: Object.fromEntries(Object.entries(config.env as Obj).map(([k, v]) => [k, v?.type === 'secret_ref' ? v : { type: 'plain', value: '***REDACTED***' }])) } : config;
+  const restoreEnv = (requested: Obj, existing: Obj): Obj =>
+    requested?.env
+      ? { ...requested, env: Object.fromEntries(Object.entries(requested.env as Obj).map(([k, v]) => [k, v?.type === 'plain' && v.value === '***REDACTED***' && existing?.env?.[k] !== undefined ? existing.env[k] : v])) }
+      : requested;
   const agentView = (a: Obj): Obj => {
     if (a.reverify !== undefined) {
       if (a.reverify++ < 1) {
-        return { ...a, lifecycleState: 'verifying', lifecycleError: null };
+        return { ...a, adapterConfig: redactEnv(a.adapterConfig), lifecycleState: 'verifying', lifecycleError: null };
       }
       delete a.reverify;
       a.stuck = isBad(a);
@@ -135,7 +142,7 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
       }
       delete a.settle;
     }
-    return { ...a, lifecycleState: a.status === 'terminated' ? 'terminated' : a.stuck ? 'verifying' : 'ready', lifecycleError: a.stuck ? 'The lifecycle step failed. Retry the operation.' : null };
+    return { ...a, adapterConfig: redactEnv(a.adapterConfig), lifecycleState: a.status === 'terminated' ? 'terminated' : a.stuck ? 'verifying' : 'ready', lifecycleError: a.stuck ? 'The lifecycle step failed. Retry the operation.' : null };
   };
   const dedupReply = (issue: Obj, reason: string): Obj => {
     const reply: Obj = { ...issue, deduplicated: true, deduplicationReason: reason };
@@ -329,13 +336,18 @@ export async function startFakePaperclip(options: FakePaperclipOptions = {}): Pr
       if (method === 'PATCH') {
         const changes = { ...body };
         delete changes.replaceAdapterConfig;
+        if (changes.adapterConfig) {
+          // Unless replaced, the update merges adapterConfig key by key (so a new `env` replaces the old one whole).
+          const restored = restoreEnv(changes.adapterConfig, agent.adapterConfig);
+          changes.adapterConfig = body.replaceAdapterConfig ? restored : { ...agent.adapterConfig, ...restored };
+        }
         Object.assign(agent, changes);
         // Assumption, confirmed by hand against Paperclip 2026.1023.0: editing a stuck agent restarts its verification.
         if (agent.stuck) {
           agent.reverify = 0;
           agent.stuck = false;
         }
-        return [200, { ...agent, lifecycleError: null }];
+        return [200, { ...agent, adapterConfig: redactEnv(agent.adapterConfig), lifecycleError: null }];
       }
       if (method === 'DELETE') {
         if (agent.settle !== undefined) {

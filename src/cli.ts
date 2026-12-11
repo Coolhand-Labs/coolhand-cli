@@ -136,7 +136,7 @@ interface CommandMeta {
   notes?: string;
 }
 
-const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version', 'repo-auto', 'adopt']);
+const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version', 'repo-auto', 'adopt', 'bind-key-to-lead']);
 
 /** Flags whose repeated occurrences accumulate into an array instead of overwriting. */
 const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclude-skill', 'source', 'arm']);
@@ -304,7 +304,7 @@ const COMMANDS: CommandMeta[] = [
   {
     name: 'paperclip',
     oneLiner: 'Connect Coolhand to a Paperclip company (paperclip install, paperclip heartbeat)',
-    usage: 'coolhand paperclip install --lead-agent AGENT [options]\n  coolhand paperclip install --uninstall [--company ID|NAME] [options]\n  coolhand paperclip heartbeat [--dry-run] [options]',
+    usage: 'coolhand paperclip install --lead-agent AGENT [--bind-key-to-lead] [options]\n  coolhand paperclip install --uninstall [--company ID|NAME] [options]\n  coolhand paperclip heartbeat [--dry-run] [options]',
     options: [
       { flag: 'install', description: 'Create or update the Coolhand agent, secret, skills and daily routine (safe to re-run)' },
       { flag: 'heartbeat', description: 'What the Coolhand agent runs on each routine fire: sync optimizations into Paperclip issues and reconcile them back. Runs inside a Paperclip agent run; --dry-run, --allow-untested-version, --client-id and --json apply' },
@@ -314,8 +314,9 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--project ID|NAME', description: 'Project for the routine and its issues (default: create "Coolhand optimizations")' },
       { flag: '--daily-cap N', description: 'Most implementation issues the heartbeat opens per day, saved for it (default: 3)' },
       { flag: '--webhook', description: 'Also add a webhook trigger; its URL and secret are shown once' },
+      { flag: '--bind-key-to-lead', description: 'Also give the lead agent the Coolhand private key as COOLHAND_PRIVATE_KEY (off by default: the lead can then read everything for this client)' },
       { flag: '--skill NAME', description: 'Skill to import from Coolhand-Labs/skills (repeatable; default: coolhand-triage)' },
-      { flag: '--uninstall', description: 'Remove the agent, routine and secret; issues are left alone (a terminated agent may remain)' },
+      { flag: '--uninstall', description: 'Remove the agent, routine and secret (and the lead agent\'s key binding); issues are left alone (a terminated agent may remain)' },
       { flag: '--adopt', description: 'Take over the one existing routine and secret with the Coolhand names that were not created by this command (the secret value is replaced); they are then marked as managed' },
       { flag: '--dry-run', description: 'Print the planned changes and API calls without changing anything' },
       { flag: '--allow-untested-version', description: 'Continue on a Paperclip version this CLI was not tested with' },
@@ -1098,6 +1099,7 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
   }
   for (const [flag, key] of [
     ['webhook', 'webhook'],
+    ['bind-key-to-lead', 'bindKeyToLead'],
     ['uninstall', 'uninstall'],
     ['adopt', 'adopt'],
     ['dry-run', 'dryRun'],
@@ -1109,7 +1111,7 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
     }
   }
   if (opts.uninstall) {
-    const installOnly = [['--lead-agent', opts.leadAgent], ['--client-id', opts.clientId], ['--project', opts.project], ['--daily-cap', opts.dailyCap], ['--skill', opts.skills], ['--webhook', opts.webhook], ['--adopt', opts.adopt]]
+    const installOnly = [['--lead-agent', opts.leadAgent], ['--client-id', opts.clientId], ['--project', opts.project], ['--daily-cap', opts.dailyCap], ['--skill', opts.skills], ['--webhook', opts.webhook], ['--adopt', opts.adopt], ['--bind-key-to-lead', opts.bindKeyToLead]]
       .filter(([, value]) => value !== undefined)
       .map(([flag]) => flag);
     if (installOnly.length > 0) {

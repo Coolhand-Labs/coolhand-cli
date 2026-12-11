@@ -531,6 +531,8 @@ export interface PaperclipInstallOptions {
   uninstall?: boolean;
   /** Also create a webhook trigger on the routine (its URL and secret are shown once). */
   webhook?: boolean;
+  /** Also bind the Coolhand key to the lead agent's environment (off by default: it can read everything for the client). */
+  bindKeyToLead?: boolean;
   paperclipUrl?: string;
   /** Company id or exact name. */
   company?: string;

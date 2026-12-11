@@ -1300,7 +1300,7 @@ capture (`monitor`/`claude`/`analyze-claude-sessions`) 401s on `client_files`.
 ### paperclip install
 
 ```bash
-coolhand paperclip install --lead-agent AGENT [--paperclip-url URL] [--company ID|NAME] [--project ID|NAME] [--daily-cap N] [--webhook] [--skill NAME] [--dry-run] [--uninstall] [--adopt] [--allow-untested-version] [--client-id ID] [--json]
+coolhand paperclip install --lead-agent AGENT [--paperclip-url URL] [--company ID|NAME] [--project ID|NAME] [--daily-cap N] [--webhook] [--bind-key-to-lead] [--skill NAME] [--dry-run] [--uninstall] [--adopt] [--allow-untested-version] [--client-id ID] [--json]
 ```
 
 Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret holding the client's private key, a skill import, and a daily routine. Idempotent: a second run creates nothing twice. The routine and secret are marked `Managed-By: coolhand-cli`; install refuses to reuse, and `--uninstall` leaves alone, a same-named routine or secret without the mark (installs made before the mark existed are recognised by their saved ids and adopted). A non-`local_trusted` Paperclip needs a board key in `COOLHAND_PAPERCLIP_BOARD_KEY`. Full details, what gets created and known limits: [paperclip.md](./paperclip.md).
@@ -1313,9 +1313,10 @@ Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret ho
 | `--project ID\|NAME` | Project for the routine and its issues. Default: an open project named "Coolhand optimizations", created if missing. |
 | `--daily-cap N` | Most implementation issues the heartbeat opens per day, saved for it. Default 3. |
 | `--webhook` | Also add a webhook trigger; its URL and secret are shown once. |
+| `--bind-key-to-lead` | Also bind the same secret to the lead agent's environment as `COOLHAND_PRIVATE_KEY`, so the lead's `claim-optimization`, `complete-optimization` and `close-optimization` calls act as this client. Off by default, because the lead is an LLM agent and the private key can read everything for the client; a notice is printed when it is on, and a reminder when it is off. A re-run without the flag removes the binding. See [paperclip.md](./paperclip.md#the-lead-agents-credential). |
 | `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable; replaces the default, `coolhand-triage`). |
-| `--uninstall` | Remove the agent, routine and secret this command created. Issues, the project and skills are left alone. The terminated agent may remain if Paperclip's delete fails; see [paperclip.md](./paperclip.md#uninstall). |
-| `--dry-run` | Print the planned changes and API calls (secrets redacted) without changing anything. |
+| `--uninstall` | Remove the agent, routine and secret this command created, and the lead agent's key binding. Issues, the project and skills are left alone. The terminated agent may remain if Paperclip's delete fails; see [paperclip.md](./paperclip.md#uninstall). |
+| `--dry-run` | Print the planned changes and API calls (secrets redacted), including the write to `~/.coolhand/paperclip.json`, without changing anything. |
 | `--adopt` | Take over the one existing routine and secret with the Coolhand names that this command did not create (the secret value is replaced); both are then marked as managed. Without it, install refuses them. Not allowed with `--uninstall`. |
 | `--allow-untested-version` | Continue on a Paperclip version this CLI was not tested with. |
 | `--client-id ID` | Stored client whose private key is stored in Paperclip. |
