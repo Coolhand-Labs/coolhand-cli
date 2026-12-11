@@ -1,15 +1,8 @@
 import type { ApprenticeComparisonExample, ApprenticeComparisonResponse } from 'coolhand-node';
+import { printable } from './printable.js';
 
 function percent(rate: number | null): string {
   return rate === null ? 'n/a' : `${(rate * 100).toFixed(1)}%`;
-}
-
-/**
- * Quotes a string whose line breaks or tabs would break a table row or, with `\r`, overwrite it. The
- * answers are model output on end users' traffic, so one could otherwise fake a line of this report.
- */
-function printable(text: string): string {
-  return /[\r\n\t]/.test(text) ? JSON.stringify(text) : text;
 }
 
 function cell(value: string | number | boolean | null): string {

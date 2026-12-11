@@ -56,7 +56,22 @@ All notable changes to `coolhand-cli` will be documented in this file.
 - The proxy (`coolhand claude` / `coolhand monitor`) now redacts the `xi-api-key` header, which
   ElevenLabs uses, so that key is no longer uploaded to Coolhand in `raw_request.headers`.
 - `get-apprentice-comparison` quotes an answer that contains a line break or tab, so model output from
-  end users' traffic cannot add or overwrite a line of the report.
+  end users' traffic cannot add or overwrite a line of the report. `get-feedback`, `get-help-article`,
+  `search-help-articles`, `list-help-categories`, `get-template`, `get-step-template`,
+  `get-optimization`, `triage-optimizations`, `search-workloads`, `list-client-files`,
+  `update-client-file`, `clients`, `status`, `whoami` and `login` do the same for server-supplied
+  values; multi-line text such as a help article body keeps its line breaks. (#319, #324)
+- `download-client-file` refuses a server-chosen filename that starts with `.` (such as `.npmrc` or
+  `.bashrc`) unless you pass `--output`, and never writes through a symlink: with `--force` it writes a
+  temporary file and renames it over the destination, which is now always mode 0600. (#315, #322)
+- A boolean flag given a value (`--dry-run=true`, `--uninstall=yes`) is now an error instead of being
+  silently ignored, so `paperclip install --dry-run=true` can no longer run a real install. `--anonymous`
+  still accepts a value, and `capture-turn`, `inbox` and the other unattended commands stay silent.
+  `paperclip install` also rejects an unknown flag such as `--dryrun`. (#317, #320)
+- `paperclip heartbeat` counts only what the Coolhand agent wrote (the body of a triage issue it created
+  and its own comments) when deciding that an optimization was already announced, so another person's or
+  agent's comment can no longer keep an item out of the week's triage. A triage issue a person created in
+  the project has its items listed once more, in a comment from the agent. (#318, #321)
 - The `basic-ftp` dependency override is raised to `^6.2.4`, which fixes a denial-of-service advisory
   (GHSA-5pm8-86m8-9m6r) in a transitive dependency of `mockttp`. `pnpm audit --prod` is clean.
 
