@@ -17,7 +17,7 @@ export interface FakePaperclipOptions {
   extraCompanies?: number;
   /** Skills the import endpoint knows; anything else imports nothing and warns. */
   knownSkills?: string[];
-  /** DELETE /api/agents/:id answers 500, as when issues still reference the agent. */
+  /** DELETE /api/agents/:id answers 500 once termination has completed, as Paperclip 2026.1023.0 does. */
   agentDeleteFails?: boolean;
   companyName?: string;
   /** Cross-issue writes (comments, patches on an issue other than the run's own) allowed per run before a 429. Default 20. */

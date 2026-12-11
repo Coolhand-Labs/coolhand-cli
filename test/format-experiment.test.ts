@@ -54,11 +54,11 @@ describe('experimentLines', () => {
         { fingerprint: '3f9a1c2b4d5e', status: 'running', traffic_percent: 10, registered_at: null, ended_at: null },
         { fingerprint: 'aaaaaaaaaaaa', status: 'concluded', traffic_percent: null, registered_at: null, ended_at: null },
       ],
-      result: { window: { from: '2026-12-01' } },
+      result: { window: { from: '2026-12-01', to: '2026-12-08' } },
     }).join('\n');
     expect(text).toContain('  3f9a1c2b4d5e  (running, 10% of traffic)');
     expect(text).toContain('  aaaaaaaaaaaa  (concluded)');
-    expect(text).toContain('Result\n------\n{\n  "window": {\n    "from": "2026-12-01"\n  }\n}');
+    expect(text).toContain('Result\n------\n{\n  "window": {\n    "from": "2026-12-01",\n    "to": "2026-12-08"\n  }\n}');
   });
 
   test('shortens a long fingerprint so redaction cannot swallow it', () => {

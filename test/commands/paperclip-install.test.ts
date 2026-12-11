@@ -845,13 +845,15 @@ describe('paperclip install', () => {
       expect(output.join('\n')).toContain('not found');
     });
 
-    test('keeps a terminated agent that issues still reference, and says so', async () => {
+    test('keeps a terminated agent that Paperclip would not delete, and says so', async () => {
       await fake.close();
       await start({ agentDeleteFails: true, knownSkills: ['coolhand-triage'] });
       await install();
       expect(await run(opts({ uninstall: true }))).toBe(0);
       expect(coolhandAgents()[0].status).toBe('terminated');
-      expect(output.join('\n')).toMatch(/would not delete it/);
+      expect(output.join('\n')).toMatch(/would not delete it \(see https:\/\/github\.com\/Coolhand-Labs\/coolhand-cli\/blob\/main\/docs\/paperclip\.md#uninstall/);
+      expect(output.join('\n')).toMatch(/Could not delete the terminated agent/);
+      expect(await loadPaperclipConfig()).toBeNull();
       expect(await install()).toBe(0);
     });
 
