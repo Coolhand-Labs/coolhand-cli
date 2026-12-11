@@ -1,18 +1,19 @@
 import type { ApprenticeComparisonExample, ApprenticeComparisonResponse } from 'coolhand-node';
+import { printable } from './printable.js';
 
 function percent(rate: number | null): string {
   return rate === null ? 'n/a' : `${(rate * 100).toFixed(1)}%`;
 }
 
 function cell(value: string | number | boolean | null): string {
-  return value === null ? '-' : String(value);
+  return value === null ? '-' : printable(String(value));
 }
 
 function exampleRow(e: ApprenticeComparisonExample): string {
   const confidence = e.apprentice_confidence === null ? '-' : e.apprentice_confidence.toFixed(2);
   return [
-    e.log_id,
-    e.category,
+    cell(e.log_id),
+    cell(e.category),
     e.agree ? 'agree' : 'differ',
     `apprentice=${cell(e.apprentice_answer)}`,
     `champion=${cell(e.champion_answer)}`,

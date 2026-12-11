@@ -60,6 +60,7 @@ export function sanitizeHeaders(
     "ocp-apim-subscription-key",
     "x-auth-token",
     "x-access-token",
+    "xi-api-key",
   ]);
 
   const sanitized: Record<string, string> = {};

@@ -2,6 +2,90 @@
 
 All notable changes to `coolhand-cli` will be documented in this file.
 
+## [0.16.0] - 2026-12-11
+
+### Added
+- `coolhand get-apprentice-comparison` shows how a Squishling apprentice (an LLM shadowing the
+  champion) compares with the champion, judged by what people did with the champion's answers:
+  window, calls, agreement rate, a verdict with the apprentice and champion counts, a row per
+  example and pagination. Flags: `--workload-id`, `--since`, `--until`, `--category`, `--answer-key`,
+  `--page`, `--per`, `--client-id` and `--json`. It needs a private key. (#301)
+- `get-experiment` (and `get-experiment-by-key`, `register-experiment`, `update-experiment`, which
+  share its output) now prints the evaluation as a statistical guide instead of raw result JSON: the
+  window, then each metric (primary first) as a per-arm table of n, value, delta, z, confidence and
+  `p_winner`, with a note on whether lower or higher is better. An experiment that has not been
+  evaluated says so. Fields the CLI does not know yet still print, and `--json` is unchanged. (#296)
+- `get-experiment` prints each arm's live traffic: calls, failures, exposures and their window, and
+  cost and latency (count, mean, total, coverage). A figure the server could not compute prints `n/a`,
+  and coverage rounds down so a gap is never shown as 100%. (#295)
+- `list-experiments --search TEXT` filters experiments by key or name, and `search-logs` takes
+  `--experiment-key KEY` and `--experiment-arm ARM` (alone or together) to find an experiment's logs.
+  (#295)
+- `coolhand paperclip install --bind-key-to-lead` (off by default) also gives the lead agent the
+  Coolhand private key, as a Paperclip secret reference, so the `claim-optimization` and
+  `close-optimization` commands in its triage issues run against the client you installed. It is
+  idempotent, a re-run without the flag removes the binding, `--uninstall` removes it, and a key the
+  lead already has of its own is left alone with a warning. `--dry-run` now also lists this binding and
+  the write to `~/.coolhand/paperclip.json`. (#282)
+- `coolhand claude` and `coolhand monitor` now send each captured call's measured duration as
+  `raw_request.duration_ms`, from the start of the request to the end of the response (the end of the
+  stream for a streamed response), so the experiment latency signal can be judged for proxied traffic.
+  A missing or negative duration is omitted rather than sent as 0. Session and hook captures cover a
+  whole conversation or agent turn rather than one request, so they stay without it. (#298)
+
+### Changed
+- `list-workloads` and `get-workload` now use the REST workload API instead of the MCP tools. Both
+  need a private key. `list-workloads --json` now returns `{ workloads, pagination }`, the same shape
+  as `search-workloads`, in place of the MCP body's `total`, `page`, `per_page` and `total_pages`, and
+  workload rows carry more fields. `get-workload --json` returns the bare workload. An unknown id
+  reports "Workload not found". `update-workload` is unchanged. (#288)
+- `close-optimization` says so when a `not_relevant` close with `--repo` or `--repo-auto` only rejects
+  the optimization for that repository: it is still proposed for your other repositories, and the
+  output explains how to close it for the whole client. `--json` adds a top-level `rejected_for_repo`.
+  Output is unchanged when the server dismisses the optimization. (#310)
+- `paperclip install --uninstall` no longer guesses that issues reference the agent when Paperclip's
+  delete fails; it warns, links to the uninstall docs and leaves the agent terminated (exit 0).
+  `paperclip install` also notes on every run that it never attaches a repository to the project, so
+  the project may have no workspace for the lead agent. (#289, #303)
+- `coolhand-node` is now `^0.21.0`, which the experiment, workload and apprentice commands need.
+  (#313)
+- Dependency updates: `eslint` 10.16.0, `globals` 17.15.0, `@typescript-eslint/parser` 8.75.0 and
+  `mockttp` 4.7.0, and `actions/setup-node` 7.2.0 in CI. (#304, #305, #306, #307, #308)
+
+### Fixed
+- The proxy (`coolhand claude` / `coolhand monitor`) now redacts the `xi-api-key` header, which
+  ElevenLabs uses, so that key is no longer uploaded to Coolhand in `raw_request.headers`.
+- `get-apprentice-comparison` quotes an answer that contains a line break or tab, so model output from
+  end users' traffic cannot add or overwrite a line of the report. `get-feedback`, `get-help-article`,
+  `search-help-articles`, `list-help-categories`, `get-template`, `get-step-template`,
+  `get-optimization`, `triage-optimizations`, `search-workloads`, `list-client-files`,
+  `update-client-file`, `clients`, `status`, `whoami` and `login` do the same for server-supplied
+  values; multi-line text such as a help article body keeps its line breaks. (#319, #324)
+- `download-client-file` refuses a server-chosen filename that starts with `.` (such as `.npmrc` or
+  `.bashrc`) unless you pass `--output`, and never writes through a symlink: with `--force` it writes a
+  temporary file and renames it over the destination, which is now always mode 0600. (#315, #322)
+- A boolean flag given a value (`--dry-run=true`, `--uninstall=yes`) is now an error instead of being
+  silently ignored, so `paperclip install --dry-run=true` can no longer run a real install. `--anonymous`
+  still accepts a value, and `capture-turn`, `inbox` and the other unattended commands stay silent.
+  `paperclip install` also rejects an unknown flag such as `--dryrun`. (#317, #320)
+- `paperclip heartbeat` counts only what the Coolhand agent wrote (the body of a triage issue it created
+  and its own comments) when deciding that an optimization was already announced, so another person's or
+  agent's comment can no longer keep an item out of the week's triage. A triage issue a person created in
+  the project has its items listed once more, in a comment from the agent. (#318, #321)
+- The `basic-ftp` dependency override is raised to `^6.2.4`, which fixes a denial-of-service advisory
+  (GHSA-5pm8-86m8-9m6r) in a transitive dependency of `mockttp`. `pnpm audit --prod` is clean.
+
+### Documentation
+- `docs/paperclip.md`: which key the lead agent really uses (a stored login beats the injected
+  `COOLHAND_PRIVATE_KEY`, and a key exported in the host's shell startup files can replace the bound
+  one) with how to fix each, that a failed agent delete on uninstall leaves the agent terminated, and
+  that the project install creates has no workspace. (#289, #303)
+- `docs/commands.md`: the optimization lifecycle fields `completion_source`, `completed_at` and
+  `dismissed_at` that `search-optimizations` and `get-optimization --json` pass through, now covered by
+  tests. (#291)
+- `docs/proxy.md`, `docs/hook-capture.md` and `docs/session-capture.md` say which captures carry
+  `duration_ms`. (#298)
+
 ## [0.15.0] - 2026-12-03
 
 ### Added

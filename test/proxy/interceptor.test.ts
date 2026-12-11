@@ -56,7 +56,7 @@ describe('sanitizeHeaders', () => {
   });
 
   test('redacts cloud session and gateway credentials', () => {
-    for (const name of ['x-amz-security-token', 'Ocp-Apim-Subscription-Key', 'x-auth-token', 'x-access-token']) {
+    for (const name of ['x-amz-security-token', 'Ocp-Apim-Subscription-Key', 'x-auth-token', 'x-access-token', 'xi-api-key']) {
       expect(sanitizeHeaders({ [name]: 'secret' })[name]).toBe('[REDACTED]');
     }
   });
