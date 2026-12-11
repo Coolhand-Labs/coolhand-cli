@@ -43,6 +43,12 @@ export async function run(opts: SearchLogsOptions): Promise<number> {
     if (opts.projectPath !== undefined) {
       params.projectPath = opts.projectPath;
     }
+    if (opts.experimentKey !== undefined) {
+      params.experimentKey = opts.experimentKey;
+    }
+    if (opts.experimentArm !== undefined) {
+      params.experimentArm = opts.experimentArm;
+    }
     if (opts.since !== undefined) {
       params.since = opts.since;
     }

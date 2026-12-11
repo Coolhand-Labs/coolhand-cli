@@ -58,6 +58,13 @@ describe('list-experiments command', () => {
     });
   });
 
+  test('maps --search to the SDK `q` param, and sends nothing when it is absent', async () => {
+    await run({ search: 'checkout', status: 'running' });
+    expect(mockListExperiments).toHaveBeenLastCalledWith({ status: 'running', q: 'checkout' });
+    await run({ status: 'running' });
+    expect(mockListExperiments).toHaveBeenLastCalledWith({ status: 'running' });
+  });
+
   test('forwards --client-id to getTemplateClient', async () => {
     await run({ clientId: 'my-client' });
     expect(getTemplateClient).toHaveBeenCalledWith({ clientId: 'my-client' });

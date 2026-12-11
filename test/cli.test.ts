@@ -746,6 +746,20 @@ describe('run', () => {
     });
   });
 
+  test('search-logs forwards --experiment-key and --experiment-arm', async () => {
+    await run(['search-logs', '--experiment-key', 'TicketTriage#call', '--experiment-arm', 'haiku']);
+    expect(runSearchLogsCommand).toHaveBeenLastCalledWith({ experimentKey: 'TicketTriage#call', experimentArm: 'haiku' });
+  });
+
+  test.each(['--experiment-key', '--experiment-arm', '--search'])('%s without a value returns exit 1', async (flag) => {
+    (runSearchLogsCommand as jest.Mock).mockClear();
+    (runListExperimentsCommand as jest.Mock).mockClear();
+    const command = flag === '--search' ? 'list-experiments' : 'search-logs';
+    expect(await run([command, flag])).toBe(1);
+    expect(runSearchLogsCommand).not.toHaveBeenCalled();
+    expect(runListExperimentsCommand).not.toHaveBeenCalled();
+  });
+
   test('search-logs parses a decimal --min-cost', async () => {
     await run(['search-logs', '--min-cost', '0.25']);
     expect(runSearchLogsCommand).toHaveBeenCalledWith({ minCost: 0.25 });
@@ -846,6 +860,7 @@ describe('run', () => {
       '--origin', 'api',
       '--kind', 'bakeoff',
       '--workload-id', 'wl_1',
+      '--search', 'checkout copy',
       '--page', '2',
       '--per-page', '50',
       '--client-id', 'c1',
@@ -857,6 +872,7 @@ describe('run', () => {
       origin: 'api',
       kind: 'bakeoff',
       workloadId: 'wl_1',
+      search: 'checkout copy',
       page: 2,
       perPage: 50,
       clientId: 'c1',

@@ -1,4 +1,5 @@
-import type { ExperimentArm, ExperimentDetail, ExperimentSummary } from 'coolhand-node';
+import type { ExperimentArmLive, ExperimentDetail, ExperimentDetailArm, ExperimentLiveStat, ExperimentSummary } from 'coolhand-node';
+import { formatCost } from './format-cost.js';
 import { redact, stripAnsiEscapes } from './logger.js';
 
 const SUMMARY_FIELDS: Array<{ key: keyof ExperimentSummary; label: string }> = [
@@ -25,7 +26,7 @@ export function experimentRow(e: ExperimentSummary): string {
   return `${e.id}  ${e.key}  (${e.status}${verdict})  ${e.name}`;
 }
 
-function armLine(a: ExperimentArm): string {
+function armLine(a: ExperimentDetailArm): string {
   const name = a.name && a.name !== a.key ? ` "${a.name}"` : '';
   // An arm with no template is scored on the logs tagged with this value, so the user needs it verbatim.
   const source = a.template_id
@@ -34,6 +35,39 @@ function armLine(a: ExperimentArm): string {
       ? `tag its logs with declared ${JSON.stringify(a.declared)}`
       : '';
   return `  ${a.key}${name} (${a.role}, ${a.arm_type})${source ? `  ${source}` : ''}`;
+}
+
+const NOT_AVAILABLE = 'n/a';
+
+function coverage(stat: ExperimentLiveStat): string {
+  if (stat.coverage === null) { return NOT_AVAILABLE; }
+  // Rounded down below 1, so 99.6% never reads as 100% and hides a gap in what was captured.
+  return `${stat.coverage >= 1 ? 100 : Math.floor(stat.coverage * 100)}%`;
+}
+
+function statLine(label: string, stat: ExperimentLiveStat, money: (n: number | null) => string): string {
+  return `    ${label}: ${stat.n} counted, mean ${money(stat.mean)}, total ${money(stat.total)}, coverage ${coverage(stat)}`;
+}
+
+function milliseconds(n: number | null): string {
+  return n === null ? NOT_AVAILABLE : `${Math.round(n)} ms`;
+}
+
+/**
+ * An arm's traffic so far. `exposures` is `null` unless Squishling reported them, and a stat is
+ * `n/a` where no successful call carried the value, so a gap in what was captured stays visible.
+ */
+function liveLines(live: ExperimentArmLive): string[] {
+  const exposures = live.exposures === null ? '' : `, ${live.exposures} exposures`;
+  const seen =
+    live.first_exposure_at !== null && live.latest_exposure_at !== null
+      ? `, exposed ${live.first_exposure_at} to ${live.latest_exposure_at}`
+      : '';
+  return [
+    `    Live as of ${live.as_of}: ${live.calls} calls, ${live.failures} failed${exposures}${seen}`,
+    statLine('Cost', live.cost, formatCost),
+    statLine('Latency', live.latency_ms, milliseconds),
+  ];
 }
 
 // `logger.info` redacts any run of 40+ hex characters as a possible API key, which would hide a full-length
@@ -53,7 +87,14 @@ export function experimentLines(e: ExperimentDetail): string[] {
       lines.push(`${label}: ${v}`);
     }
   }
-  lines.push('', 'Arms', '----', ...e.arms.map(armLine));
+  lines.push('', 'Arms', '----');
+  for (const arm of e.arms) {
+    lines.push(armLine(arm));
+    // A server older than the `live` field leaves it out, and the list view never has it.
+    if (typeof arm.live === 'object' && arm.live !== null) {
+      lines.push(...liveLines(arm.live));
+    }
+  }
   if (e.revisions.length > 0) {
     lines.push('', 'Revisions', '---------');
     for (const r of e.revisions) {
