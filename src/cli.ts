@@ -141,6 +141,12 @@ interface CommandMeta {
 
 const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version', 'repo-auto', 'adopt', 'bind-key-to-lead']);
 
+/**
+ * Boolean flags that accept `--flag=value` on purpose. `capture-turn --anonymous=false` is how a
+ * hook config turns anonymity off, so the value is kept and read by `captureTurnOptions`.
+ */
+const BOOLEAN_FLAGS_WITH_VALUE = new Set(['anonymous']);
+
 /** Flags whose repeated occurrences accumulate into an array instead of overwriting. */
 const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclude-skill', 'source', 'arm']);
 
@@ -956,7 +962,15 @@ export function peelClientId(argv: string[]): { clientId: string | undefined; re
   return { clientId, rest };
 }
 
-export function parseArgs(argv: string[]): ParsedArgs {
+export interface ParseArgsOptions {
+  /**
+   * Keep `--flag=value` on a boolean flag as a string instead of rejecting it. Only for the
+   * commands that run unattended and must stay silent whatever the flags (see `run`).
+   */
+  allowBooleanValues?: boolean;
+}
+
+export function parseArgs(argv: string[], options: ParseArgsOptions = {}): ParsedArgs {
   const flags: Record<string, string | boolean | string[]> = {};
   const positional: string[] = [];
 
@@ -984,7 +998,13 @@ export function parseArgs(argv: string[]): ParsedArgs {
     if (arg.startsWith('--')) {
       const eq = arg.indexOf('=');
       if (eq >= 0) {
-        setValueFlag(arg.slice(2, eq), arg.slice(eq + 1));
+        const name = arg.slice(2, eq);
+        // A boolean flag is only ever tested with `=== true`, so a stored string would be dropped
+        // without a word: `--dry-run=true` would run the real action. Refuse it instead.
+        if (BOOLEAN_FLAGS.has(name) && !BOOLEAN_FLAGS_WITH_VALUE.has(name) && !options.allowBooleanValues) {
+          throw new CliError('INVALID_ARGS', `--${name} takes no value (got "${arg}"). Pass --${name} on its own to turn it on, or leave it out.`);
+        }
+        setValueFlag(name, arg.slice(eq + 1));
         i += 1;
       } else {
         const name = arg.slice(2);
@@ -1096,7 +1116,14 @@ function clientsOptions(parsed: ParsedArgs): ClientsOptions {
   return opts;
 }
 
+const INSTALL_FLAGS = new Set(['paperclip-url', 'company', 'project', 'lead-agent', 'daily-cap', 'skill', 'webhook', 'bind-key-to-lead', 'uninstall', 'adopt', 'dry-run', 'allow-untested-version', 'client-id', 'json', 'help', 'h']);
+
 function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
+  // A mistyped flag (`--dryrun`) must not fall through to a real install.
+  const unknown = Object.keys(parsed.flags).filter((flag) => !INSTALL_FLAGS.has(flag));
+  if (unknown.length > 0) {
+    throw new CliError('INVALID_ARGS', `paperclip install does not take ${unknown.map((f) => `--${f}`).join(', ')}. Run \`coolhand help paperclip\` for the flags it accepts.`);
+  }
   const opts: PaperclipInstallOptions = {};
   const strings: Array<[string, 'paperclipUrl' | 'company' | 'project' | 'leadAgent' | 'clientId']> = [
     ['paperclip-url', 'paperclipUrl'],
@@ -2787,7 +2814,21 @@ export async function run(argv: string[]): Promise<number> {
       return await runMonitor({ command, args, clientId: globalClientId });
     }
 
-    parsed = parseArgs(argv2);
+    try {
+      parsed = parseArgs(argv2);
+    } catch (err) {
+      // A `--flag=value` on a boolean flag is an error for people, but the unattended commands
+      // (hooks and background workers) must stay silent and exit 0 whatever the flags, so they
+      // keep the old lenient parse and then validate their own flags as before.
+      if (!(err instanceof CliError)) {
+        throw err;
+      }
+      const lenient = parseArgs(argv2, { allowBooleanValues: true });
+      parsed = lenient;
+      if (!NO_FIRST_RUN_NOTICE.has(findCommand(lenient.command)?.name ?? lenient.command)) {
+        throw err;
+      }
+    }
     // Merge a peeled global --client-id if the per-command flag wasn't also supplied.
     if (globalClientId !== undefined) {
       if (parsed.flags['client-id'] === undefined) {

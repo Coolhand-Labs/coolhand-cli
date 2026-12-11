@@ -109,6 +109,50 @@ describe('coolhand paperclip install flags', () => {
     expect(runPaperclipInstall).not.toHaveBeenCalled();
   });
 
+  test.each(['--dry-run=true', '--dry-run=1', '--dry-run=false', '--uninstall=yes'])(
+    '%s is rejected before any request is made',
+    async (flag) => {
+      const errors: string[] = [];
+      const spy = jest.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { errors.push(String(chunk)); return true; });
+      try {
+        expect(await run(['paperclip', 'install', '--lead-agent', 'CEO', flag])).toBe(1);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(errors.join('')).toMatch(/takes no value.*\[INVALID_ARGS\]/);
+      expect(runPaperclipInstall).not.toHaveBeenCalled();
+    }
+  );
+
+  test('a boolean-flag value error is JSON when --json is given', async () => {
+    const out: string[] = [];
+    const spy = jest.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => { out.push(String(chunk)); return true; });
+    try {
+      expect(await run(['paperclip', 'install', '--json', '--dry-run=true'])).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(JSON.parse(out.join(''))).toMatchObject({ ok: false, error: 'INVALID_ARGS' });
+    expect(runPaperclipInstall).not.toHaveBeenCalled();
+  });
+
+  test('an unknown flag such as a --dryrun typo is rejected instead of running a real install', async () => {
+    const errors: string[] = [];
+    const spy = jest.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { errors.push(String(chunk)); return true; });
+    try {
+      expect(await run(['paperclip', 'install', '--lead-agent', 'CEO', '--dryrun'])).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(errors.join('')).toMatch(/does not take --dryrun/);
+    expect(runPaperclipInstall).not.toHaveBeenCalled();
+  });
+
+  test('value flags still accept --flag=value', async () => {
+    expect(await run(['paperclip', 'install', '--lead-agent=CEO', '--company=Acme'])).toBe(0);
+    expect(runPaperclipInstall).toHaveBeenCalledWith({ leadAgent: 'CEO', company: 'Acme' });
+  });
+
   test('an unknown subcommand is rejected', async () => {
     expect(await run(['paperclip', 'frobnicate'])).toBe(1);
     expect(await run(['paperclip'])).toBe(1);
@@ -139,6 +183,14 @@ describe('coolhand paperclip heartbeat flags', () => {
     expect(errors.join('')).toMatch(/does not take --daily-cap/);
     expect(runPaperclipHeartbeat).not.toHaveBeenCalled();
   });
+
+  test.each(['--dry-run=true', '--dry-run=1', '--dry-run=false', '--uninstall=yes'])(
+    '%s is rejected before any request is made',
+    async (flag) => {
+      expect(await run(['paperclip', 'heartbeat', flag])).toBe(1);
+      expect(runPaperclipHeartbeat).not.toHaveBeenCalled();
+    }
+  );
 
   test('takes no positional arguments', async () => {
     expect(await run(['paperclip', 'heartbeat', 'now'])).toBe(1);

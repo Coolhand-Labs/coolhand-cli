@@ -24,6 +24,12 @@ coolhand --client-id acme claude ...       # must be before for claude
 
 Any command that calls `resolveClient` prints `Client: <name> (<id>)` to stderr when a client is successfully resolved, so you always know which account's data you are looking at. `wildcard`, `analyze-claude-sessions`, `map-claude-projects`, and `upload-client-file` print the label when a client is resolved but proceed without one when **no clients are configured at all** (`wildcard` is designed for logged-out sandbox agents; the other three allow `--dry-run` without credentials, via the shared `resolveClientForDryRun` helper). These commands differ when clients are stored but resolution fails (e.g. no default is set on a non-TTY): `wildcard` saves the complaint locally and warns rather than blocking the agent; the rest surface the error so the misconfiguration is visible.
 
+## Boolean flags take no value
+
+A flag that switches something on (`--json`, `--dry-run`, `--uninstall`, `--all`, `--force`, and so on) is written on its own. `--dry-run=true`, `--dry-run=1` and `--dry-run=false` are rejected with an `INVALID_ARGS` error (exit code 1) instead of being ignored, so a mistyped dry run can never run the real action. To turn a flag off, leave it out. Flags that take a value accept either `--flag VALUE` or `--flag=VALUE`.
+
+Two kinds of command are exempt. `capture-turn --anonymous` accepts `=value` on purpose (`--anonymous=false` turns anonymity off). The commands that run unattended in a hook or background worker (`capture-turn`, `inbox`) never reject their flags: they stay silent and exit 0 whatever they are given.
+
 ## Authentication
 
 ### login
@@ -1413,6 +1419,8 @@ Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret ho
 | `--allow-untested-version` | Continue on a Paperclip version this CLI was not tested with. |
 | `--client-id ID` | Stored client whose private key is stored in Paperclip. |
 | `--json` | Emit JSON output instead of human-readable text. |
+
+Any other flag is rejected with `INVALID_ARGS`, as `paperclip heartbeat` does, so a typo such as `--dryrun` cannot run a real install. Boolean flags take no value: `--dry-run=true` is rejected too (see [Boolean flags take no value](#boolean-flags-take-no-value)).
 
 ### paperclip heartbeat
 

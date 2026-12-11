@@ -221,6 +221,26 @@ describe('parseArgs', () => {
     expect(parsed.flags.description).toBe('-1 fix');
   });
 
+  test.each(['--dry-run=true', '--dry-run=1', '--dry-run=false', '--json=yes', '--uninstall='])(
+    'rejects %s on a boolean flag instead of dropping it',
+    (arg) => {
+      expect(() => parseArgs(['paperclip', 'install', arg])).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
+    }
+  );
+
+  test('--anonymous keeps accepting =value', () => {
+    expect(parseArgs(['capture-turn', '--anonymous=false']).flags.anonymous).toBe('false');
+    expect(parseArgs(['capture-turn', '--anonymous=1']).flags.anonymous).toBe('1');
+  });
+
+  test('allowBooleanValues keeps the old lenient parse', () => {
+    expect(parseArgs(['capture-turn', '--json=1'], { allowBooleanValues: true }).flags.json).toBe('1');
+  });
+
+  test('a value flag still takes =value', () => {
+    expect(parseArgs(['paperclip', 'install', '--lead-agent=CEO']).flags['lead-agent']).toBe('CEO');
+  });
+
   test('a single repeatable flag occurrence stays a string', () => {
     const parsed = parseArgs(['analyze-claude-sessions', '--project', 'coolhand-cli']);
     expect(parsed.flags.project).toBe('coolhand-cli');
@@ -1747,6 +1767,21 @@ describe('run', () => {
       expect(await run(['capture-turn', '--agent', 'vim'])).toBe(0);
       expect(info).not.toHaveBeenCalled();
       expect(runCaptureTurnCommand).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(process.stdin, 'isTTY', { value: originalTty, configurable: true });
+      info.mockRestore();
+    }
+  });
+
+  test('capture-turn keeps running silently on =value for a boolean flag (unattended commands are not strict)', async () => {
+    (runCaptureTurnCommand as jest.Mock).mockClear();
+    const info = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+    const originalTty = process.stdin.isTTY;
+    Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+    try {
+      expect(await run(['capture-turn', '--agent', 'claude', '--no-declare=1', '--json=true'])).toBe(0);
+      expect(info).not.toHaveBeenCalled();
+      expect(runCaptureTurnCommand).toHaveBeenCalledWith({ agent: 'claude' });
     } finally {
       Object.defineProperty(process.stdin, 'isTTY', { value: originalTty, configurable: true });
       info.mockRestore();
