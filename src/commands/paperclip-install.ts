@@ -742,6 +742,7 @@ async function install(opts: PaperclipInstallOptions, deps: InstallDeps): Promis
       : '--bind-key-to-lead gives it this one (it can read everything for this client)';
     report.notes.push(`Install gave the lead agent "${lead.name}" no Coolhand key, so claim-optimization, complete-optimization and close-optimization only work if it has one of its own for this client; ${how}. See docs/paperclip.md.`);
   }
+  report.notes.push(`Install never attaches a repository to the project "${project.name}". If it has no workspace yet, attach the repository as the project's workspace in Paperclip (or use --project with a project that has one) before the lead agent can triage or implement.`);
   const routine = await ensureRoutine(client, company.id, project.id, agent.id, foundRoutine, report);
   await ensureTriggers(client, routine, opts.webhook === true, report);
 

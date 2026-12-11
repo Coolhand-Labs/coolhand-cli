@@ -603,6 +603,14 @@ describe('paperclip install', () => {
       expect(payload.actions.map((a: { action: string }) => a.action)).toContain('create');
     });
 
+    test('says that install never attaches a workspace to the project, and sends no workspace call', async () => {
+      await install();
+      expect(output.join('\n')).toMatch(/never attaches a repository to the project "Coolhand optimizations".*workspace/);
+      expect(fake.writes().filter((c) => /workspace/i.test(c.path))).toEqual([]);
+      const created = fake.writes().filter((c) => c.method === 'POST' && /\/projects$/.test(c.path));
+      expect(created.map((c) => Object.keys(c.body).sort())).toEqual([['description', 'name', 'visibility']]);
+    });
+
     test('after an install it plans no creates', async () => {
       await install();
       output.length = 0;
