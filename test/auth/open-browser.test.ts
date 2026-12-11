@@ -29,53 +29,86 @@ describe('openBrowser', () => {
     expect(spawnFn.mock.calls[0][0]).toBe('xdg-open');
   });
 
-  test('uses `cmd /c start` on win32 with empty title placeholder, wrapped via cmd.exe with verbatim args', async () => {
-    const spawnFn = jest.fn().mockReturnValue(makeFakeChild());
-    await openBrowser('https://example.com', {
-      platform: 'win32',
-      spawnFn: spawnFn as unknown as typeof import('child_process').spawn,
+  describe('win32', () => {
+    const originalSystemRoot = process.env['SystemRoot'];
+    beforeEach(() => {
+      process.env['SystemRoot'] = 'C:\\Windows';
     });
-    const [cmd, args, opts] = spawnFn.mock.calls[0];
-    expect(cmd).toMatch(/cmd\.exe/i);
-    expect(args[0]).toBe('/d');
-    expect(args[1]).toBe('/s');
-    expect(args[2]).toBe('/c');
-    const cmdStr = args[3];
-    expect(cmdStr).toContain('"cmd"');
-    expect(cmdStr).toContain('"/c"');
-    expect(cmdStr).toContain('"start"');
-    expect(cmdStr).toContain('"https://example.com"');
-    expect(opts.windowsVerbatimArguments).toBe(true);
-    // The `""` empty-title placeholder arg is itself escaped like any other arg: its two
-    // embedded quotes are doubled to `""""`, then the whole token is wrapped in an outer
-    // pair of quotes — six quote characters in a row — and still parses under cmd.exe's
-    // /S rules as a single empty-string token, preserving the "no window title" convention.
-    expect(cmdStr).toContain('"cmd" "/c" "start" """""" "https://example.com"');
-  });
+    afterEach(() => {
+      if (originalSystemRoot === undefined) {
+        delete process.env['SystemRoot'];
+      } else {
+        process.env['SystemRoot'] = originalSystemRoot;
+      }
+    });
 
-  test('escapes an unescaped `&` in a malicious --base-url-derived URL on win32, keeping it inside the quoted segment', async () => {
-    const spawnFn = jest.fn().mockReturnValue(makeFakeChild());
-    const maliciousUrl = 'https://ok.example.com&calc.exe&';
-    await openBrowser(maliciousUrl, {
-      platform: 'win32',
-      spawnFn: spawnFn as unknown as typeof import('child_process').spawn,
-    });
-    const [, args] = spawnFn.mock.calls[0];
-    const cmdStr = args[3];
-    expect(cmdStr).toContain(`"${maliciousUrl}"`);
-  });
+    async function openOnWindows(url: string) {
+      const spawnFn = jest.fn().mockReturnValue(makeFakeChild());
+      await openBrowser(url, {
+        platform: 'win32',
+        spawnFn: spawnFn as unknown as typeof import('child_process').spawn,
+      });
+      return spawnFn;
+    }
 
-  test('keeps the legitimate `&state=...` auth URL intact as a single quoted token on win32', async () => {
-    const spawnFn = jest.fn().mockReturnValue(makeFakeChild());
-    const authUrl = 'https://coolhandlabs.com/cli/auth?redirect_uri=http%3A%2F%2F127.0.0.1%3A1234%2Fcallback&state=abc123';
-    await openBrowser(authUrl, {
-      platform: 'win32',
-      spawnFn: spawnFn as unknown as typeof import('child_process').spawn,
+    test('spawns rundll32 url.dll,FileProtocolHandler directly with the URL as its own argv entry, no shell', async () => {
+      const spawnFn = await openOnWindows('https://example.com/path?x=1');
+      expect(spawnFn).toHaveBeenCalledTimes(1);
+      const [cmd, args, opts] = spawnFn.mock.calls[0];
+      expect(cmd).toBe('C:\\Windows\\System32\\rundll32.exe');
+      expect(args).toEqual(['url.dll,FileProtocolHandler', 'https://example.com/path?x=1']);
+      // No cmd.exe, no /c, and no verbatim argument string for a shell to re-parse.
+      expect(cmd).not.toMatch(/cmd/i);
+      expect(opts.windowsVerbatimArguments).toBeUndefined();
+      expect(opts.shell).toBeUndefined();
     });
-    const [, args] = spawnFn.mock.calls[0];
-    const cmdStr = args[3];
-    // `%` is doubled by the cmd.exe escaper to prevent env-var expansion.
-    expect(cmdStr).toContain(`"${authUrl.replace(/%/g, '%%')}"`);
+
+    test('passes the percent-encoded auth URL unchanged (no %% doubling, no % escaping)', async () => {
+      const authUrl =
+        'https://coolhandlabs.com/cli/auth?redirect_uri=http%3A%2F%2F127.0.0.1%3A1234%2Fcallback&state=abc123&scope=private';
+      const spawnFn = await openOnWindows(authUrl);
+      const [, args] = spawnFn.mock.calls[0];
+      expect(args[1]).toBe(authUrl);
+      expect(args[1]).not.toContain('%%');
+      expect(args[1]).toContain('redirect_uri=http%3A%2F%2F127.0.0.1%3A1234%2Fcallback&state=');
+    });
+
+    test('does not alter a literal %VAR% sequence in the URL', async () => {
+      const spawnFn = await openOnWindows('https://example.com/?q=%PATH%');
+      expect(spawnFn.mock.calls[0][1][1]).toBe('https://example.com/?q=%PATH%');
+    });
+
+    test('keeps cmd metacharacters in a --base-url-derived URL inside a single argv entry', async () => {
+      const spawnFn = await openOnWindows('https://ok.example.com/a?b=1&c=2^3|4');
+      const [cmd, args] = spawnFn.mock.calls[0];
+      expect(cmd).toMatch(/rundll32\.exe$/);
+      expect(args).toEqual(['url.dll,FileProtocolHandler', 'https://ok.example.com/a?b=1&c=2^3|4']);
+    });
+
+    test('percent-encodes spaces and quotes (URL normalisation) so the argument cannot be split or re-quoted', async () => {
+      const spawnFn = await openOnWindows('https://example.com/a b?x="1"');
+      const arg = spawnFn.mock.calls[0][1][1] as string;
+      expect(arg).toBe('https://example.com/a%20b?x=%221%22');
+      expect(arg).not.toMatch(/[\s"]/);
+    });
+
+    test.each([
+      ['a local file path', 'C:\\Windows\\System32\\calc.exe'],
+      ['a file: URL', 'file:///C:/Windows/System32/calc.exe'],
+      ['a custom-protocol URL', 'ms-msdt:/id+PCWDiagnostic'],
+      ['a javascript: URL', 'javascript:alert(1)'],
+      ['an empty string', ''],
+      ['a flag-like value', '-h'],
+    ])('refuses to spawn for %s', async (_name, url) => {
+      const spawnFn = await openOnWindows(url);
+      expect(spawnFn).not.toHaveBeenCalled();
+    });
+
+    test('falls back to C:\\Windows when SystemRoot is unset', async () => {
+      delete process.env['SystemRoot'];
+      const spawnFn = await openOnWindows('https://example.com');
+      expect(spawnFn.mock.calls[0][0]).toBe('C:\\Windows\\System32\\rundll32.exe');
+    });
   });
 
   test('does not throw if spawn emits an error', async () => {

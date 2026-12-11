@@ -43,10 +43,8 @@ describe('resolveSpawn', () => {
     const result = resolveSpawn(['--resume', 'foo'], 'win32');
     expect(result.cmd).toMatch(/cmd\.exe/i);
     expect(result.windowsVerbatimArguments).toBe(true);
-    expect(result.spawnArgs[0]).toBe('/d');
-    expect(result.spawnArgs[1]).toBe('/s');
-    expect(result.spawnArgs[2]).toBe('/c');
-    const cmdStr = result.spawnArgs[3];
+    expect(result.spawnArgs.slice(0, 5)).toEqual(['/e:ON', '/v:OFF', '/d', '/s', '/c']);
+    const cmdStr = result.spawnArgs[5];
     expect(cmdStr).toContain('"claude"');
     expect(cmdStr).toContain('"--resume"');
     expect(cmdStr).toContain('"foo"');
@@ -54,21 +52,29 @@ describe('resolveSpawn', () => {
 
   test('doubles trailing backslashes to prevent escaping closing quote', () => {
     const result = resolveSpawn(['C:\\path\\'], 'win32');
-    const cmdStr = result.spawnArgs[3];
+    const cmdStr = result.spawnArgs[5];
     // "C:\path\\" — trailing \ doubled, then wrapped in quotes
     expect(cmdStr).toContain('"C:\\path\\\\"');
   });
 
   test('escapes embedded double quotes as ""', () => {
     const result = resolveSpawn(['say "hello"'], 'win32');
-    const cmdStr = result.spawnArgs[3];
+    const cmdStr = result.spawnArgs[5];
     expect(cmdStr).toContain('"say ""hello"""');
   });
 
-  test('escapes percent signs to prevent env-var expansion', () => {
+  test('neutralises percent signs with the empty-substring trick, not %% (which only works in batch files)', () => {
     const result = resolveSpawn(['%PATH%'], 'win32');
-    const cmdStr = result.spawnArgs[3];
-    expect(cmdStr).toContain('"%%PATH%%"');
+    const cmdStr = result.spawnArgs[5];
+    expect(cmdStr).toContain('"%%cd:~,%PATH%%cd:~,%"');
+    expect(cmdStr).not.toContain('"%%PATH%%"');
+  });
+
+  test('a prompt with a percent sign and a percent-encoded URL keep their text once the empty groups expand', () => {
+    const result = resolveSpawn(['50% off', 'http%3A%2F%2Fexample.com'], 'win32');
+    const cmdStr = result.spawnArgs[5];
+    expect(cmdStr).toBe('""claude" "50%%cd:~,% off" "http%%cd:~,%3A%%cd:~,%2F%%cd:~,%2Fexample.com""');
+    expect(cmdStr.split('%cd:~,%').join('')).toBe('""claude" "50% off" "http%3A%2F%2Fexample.com""');
   });
 });
 
