@@ -681,6 +681,9 @@ coolhand search-optimizations [--status V] [--type V] [--category V] [--query V]
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
 
+`--json` returns each optimization exactly as the server sends it, so the optional lifecycle fields
+below appear on a row when they apply. See [Optimization lifecycle fields](#optimization-lifecycle-fields).
+
 ### get-optimization
 
 ```bash
@@ -708,6 +711,18 @@ include it in either mode.
 | `--full` | Include the internal `orchestrator_messages` transcript (large; contains raw `thoughtSignature` blobs), on both text and `--json` output |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
+
+#### Optimization lifecycle fields
+
+`search-optimizations --json` and `get-optimization --json` pass these through unchanged (the
+text summary of `get-optimization` does not print them). Each is **omitted, never `null`**, when it
+does not apply, so check for the key rather than for a null value.
+
+| Field | Present when | Meaning |
+|-------|--------------|---------|
+| `completion_source` | `status` is `completed` | How it was completed: `detected` (seen in LLM traffic), `fixed_by_client` (an agent or person reported it, or the fix was found already merged in the client's repository), `merged_change_suggestion` (a Coolhand change suggestion was merged) or `manual` |
+| `completed_at` | `status` is `completed` | When it was completed, ISO 8601 UTC |
+| `dismissed_at` | `status` is `dismissed` | When it was dismissed, ISO 8601 UTC |
 
 ### update-optimization
 
