@@ -788,6 +788,52 @@ describe('paperclip heartbeat', () => {
       expect(commentsOn(fakeTriage.id)).toEqual([]);
     });
 
+    test('a comment by someone else naming an optimization does not mark it announced', async () => {
+      coolhand.add(HIGH_LOW);
+      await heartbeat();
+      const [triage] = triageIssues();
+      coolhand.add(HIGH_MEDIUM);
+      coolhand.add(MEDIUM_LOW);
+      coolhand.add(LOW_LOW);
+      fake.addComment(triage.id, 'Skip `bbb222` please.', { userId: 'u' });
+      fake.addComment(triage.id, 'Note on `ccc333`.', { agentId: other() });
+      fake.addComment(triage.id, 'Note on `ddd444`.'); // no recorded author: not trusted either
+      await heartbeat();
+      expect(triageIssues()).toHaveLength(1);
+      const ours = fake.state.comments.filter((c) => c.issueId === triage.id && c.authorAgentId === agentId).map((c) => c.body);
+      expect(ours).toHaveLength(1);
+      expect(ours[0]).toContain('`bbb222`');
+      expect(ours[0]).toContain('`ccc333`');
+      expect(ours[0]).toContain('`ddd444`');
+      expect(ours[0]).not.toContain('`aaa111`');
+    });
+
+    test("the Coolhand agent's own comment marks an optimization announced, so a repeat run adds nothing", async () => {
+      coolhand.add(HIGH_LOW);
+      await heartbeat();
+      const [triage] = triageIssues();
+      coolhand.add(HIGH_MEDIUM);
+      coolhand.add(MEDIUM_LOW);
+      fake.addComment(triage.id, 'Also to decide: `ccc333`', { agentId });
+      await heartbeat();
+      const ours = (): string[] => fake.state.comments.filter((c) => c.issueId === triage.id && c.authorAgentId === agentId).map((c) => c.body);
+      expect(ours()).toHaveLength(2);
+      expect(ours()[1]).toContain('`bbb222`');
+      expect(ours()[1]).not.toContain('`ccc333`');
+      await heartbeat();
+      expect(ours()).toHaveLength(2);
+      expect(triageIssues()).toHaveLength(1);
+    });
+
+    test('a triage issue body a person wrote does not mark anything announced', async () => {
+      coolhand.add(HIGH_LOW);
+      const parent = fake.addIssue({ title: PARENT_TITLE, createdByAgentId: agentId, projectId: 'project-1' });
+      const personal = fake.addIssue({ title: `Triage Coolhand optimizations — week of ${WEEK}`, description: '`aaa111`', parentId: parent.id, createdByAgentId: null, projectId: 'project-1' });
+      await heartbeat();
+      expect(triageIssues()).toHaveLength(1);
+      expect(commentsOn(personal.id).join('\n')).toContain('`aaa111`');
+    });
+
     test('a weekly parent another agent made is not worked in: the heartbeat makes its own beside it', async () => {
       coolhand.add(HIGH_LOW);
       const fakeParent = fake.addIssue({ title: PARENT_TITLE, createdByAgentId: other(), projectId: 'project-1' });
