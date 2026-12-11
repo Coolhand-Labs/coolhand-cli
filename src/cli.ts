@@ -472,8 +472,8 @@ const COMMANDS: CommandMeta[] = [
     oneLiner: "Download a client file's contents to disk (requires a client admin's private key)",
     usage: 'coolhand download-client-file <file-id> [options]',
     options: [
-      { flag: '--output PATH', description: 'Where to write the file; a directory keeps the server-provided filename (default: that filename in the current directory)' },
-      { flag: '--force', description: 'Overwrite the destination if it already exists' },
+      { flag: '--output PATH', description: 'Where to write the file; a directory keeps the server-provided filename (default: that filename in the current directory). Required when the server-provided filename starts with "."' },
+      { flag: '--force', description: 'Overwrite the destination if it already exists (a symlink is replaced, never followed)' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
