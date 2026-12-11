@@ -516,7 +516,7 @@ const COMMANDS: CommandMeta[] = [
   },
   {
     name: 'list-workloads',
-    oneLiner: 'List workloads with optional name search and pagination',
+    oneLiner: 'List workloads (with slug and dashboard url), optionally filtered by name and paginated',
     usage: 'coolhand list-workloads [options]',
     options: [
       { flag: '--search TEXT', description: 'Filter by name substring (case-insensitive)' },
@@ -531,10 +531,10 @@ const COMMANDS: CommandMeta[] = [
   },
   {
     name: 'get-workload',
-    oneLiner: 'Get a single workload by ID',
-    usage: 'coolhand get-workload --id <id> [options]',
+    oneLiner: 'Get a single workload by ID or slug',
+    usage: 'coolhand get-workload --id <id-or-slug> [options]',
     options: [
-      { flag: '--id ID', description: 'Workload ID (required)' },
+      { flag: '--id ID', description: 'Workload hashid or slug (the last segment of its dashboard url), required' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
@@ -544,7 +544,7 @@ const COMMANDS: CommandMeta[] = [
     oneLiner: 'Update an existing workload',
     usage: 'coolhand update-workload --id <id> [options]',
     options: [
-      { flag: '--id ID', description: 'Workload ID (required)' },
+      { flag: '--id ID', description: 'Workload hashid (required); a slug is not accepted here' },
       { flag: '--name VALUE', description: 'New name (not allowed for system workloads)' },
       { flag: '--description VALUE', description: 'New description' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
@@ -1486,7 +1486,7 @@ function uploadClientFileOptions(parsed: ParsedArgs): UploadClientFileOptions {
 function getWorkloadOptions(parsed: ParsedArgs): GetWorkloadOptions {
   const id = parsed.flags['id'];
   if (typeof id !== 'string' || id.length === 0) {
-    throw new CliError('INVALID_ARGS', 'get-workload requires --id <id>');
+    throw new CliError('INVALID_ARGS', 'get-workload requires --id <id-or-slug>');
   }
   const opts: GetWorkloadOptions = { id };
   if (typeof parsed.flags['client-id'] === 'string') {

@@ -87,7 +87,7 @@ coolhand close-optimization opt-123 --repo-auto --reason-code not_relevant "We n
 | `coolhand claude` | Run Claude CLI through the Coolhand proxy |
 | `coolhand monitor` | Run an arbitrary CLI through the Coolhand proxy |
 | `coolhand list-workloads` | List workloads with optional search and pagination |
-| `coolhand get-workload` | Fetch a single workload by ID |
+| `coolhand get-workload` | Fetch a single workload by hashid or slug |
 | `coolhand update-workload` | Update a workload's name and/or description |
 | `coolhand get-realized-savings` | Show the savings realized by switching templates or models, per workload |
 | `coolhand search-workloads` | List and search workloads, optionally with cost and performance metrics |
