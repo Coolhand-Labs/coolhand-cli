@@ -1,129 +1,136 @@
-import { run } from '../../src/commands/list-workloads.js';
+// Variables consumed inside the jest.mock factory must be prefixed with `mock` (jest hoisting
+// rule) AND declared before any import statement.
+const mockSearchWorkloads = jest.fn();
 
-jest.mock('../../src/commands/mcp-call.js', () => ({
-  mcpCall: jest.fn().mockResolvedValue({ workloads: [], total: 0, page: 1, per_page: 25, total_pages: 0 }),
+jest.mock('../../src/api/workload-client.js', () => ({
+  getWorkloadClient: jest.fn().mockResolvedValue({ searchWorkloads: mockSearchWorkloads }),
+  mapWorkloadHttpError: jest.fn((err) => err),
 }));
-import { mcpCall } from '../../src/commands/mcp-call.js';
 
-const defaultResult = { workloads: [{ id: 'wl-1', name: 'My Workload' }], total: 1, page: 1, per_page: 25, total_pages: 1 };
+import { run } from '../../src/commands/list-workloads.js';
+import { getWorkloadClient, mapWorkloadHttpError } from '../../src/api/workload-client.js';
+
+const pagination = {
+  current_page: 1,
+  per_page: 25,
+  total_count: 1,
+  total_pages: 1,
+  has_next_page: false,
+  has_prev_page: false,
+};
+
+const defaultResult = { workloads: [{ id: 'wl-1', name: 'My Workload' }], pagination };
+
+async function captureInfo(fn: () => Promise<unknown>): Promise<string[]> {
+  const { logger } = await import('../../src/logger.js');
+  const spy = jest.spyOn(logger, 'info');
+  await fn();
+  const calls = spy.mock.calls.map(([msg]) => String(msg));
+  spy.mockRestore();
+  return calls;
+}
 
 describe('list-workloads command', () => {
   beforeEach(() => {
-    (mcpCall as jest.Mock).mockReset().mockResolvedValue(defaultResult);
+    jest.clearAllMocks();
+    (getWorkloadClient as jest.Mock).mockResolvedValue({ searchWorkloads: mockSearchWorkloads });
+    mockSearchWorkloads.mockReset().mockResolvedValue(defaultResult);
   });
 
-  test('calls list_workloads with no args when no options given', async () => {
+  test('calls searchWorkloads with empty params when no options given', async () => {
     const code = await run({});
     expect(code).toBe(0);
-    expect(mcpCall).toHaveBeenCalledWith('list_workloads', {}, { clientId: undefined });
+    expect(mockSearchWorkloads).toHaveBeenCalledWith({});
   });
 
-  test('passes search as arg', async () => {
+  test('passes search as a param', async () => {
     await run({ search: 'prod' });
-    const [, args] = (mcpCall as jest.Mock).mock.calls[0] as [string, Record<string, unknown>];
-    expect(args).toEqual({ search: 'prod' });
+    expect(mockSearchWorkloads).toHaveBeenCalledWith({ search: 'prod' });
   });
 
-  test('passes page and per_page as numeric args', async () => {
+  test('sends --per-page as `per`', async () => {
     await run({ page: 2, perPage: 50 });
-    const [, args] = (mcpCall as jest.Mock).mock.calls[0] as [string, Record<string, unknown>];
-    expect(args).toEqual({ page: 2, per_page: 50 });
+    expect(mockSearchWorkloads).toHaveBeenCalledWith({ page: 2, per: 50 });
   });
 
-  test('passes include_archived and include_system as boolean args', async () => {
-    await run({ includeArchived: true, includeSystem: true });
-    const [, args] = (mcpCall as jest.Mock).mock.calls[0] as [string, Record<string, unknown>];
-    expect(args).toEqual({ include_archived: true, include_system: true });
+  test('maps the include flags to their SDK params', async () => {
+    await run({ includeArchived: true, includeSystem: true, includeTemplates: true });
+    expect(mockSearchWorkloads).toHaveBeenCalledWith({
+      includeArchived: true,
+      includeSystem: true,
+      includeTemplates: true,
+    });
   });
 
-  test('omits undefined flags from args', async () => {
+  test('omits undefined flags from params', async () => {
     await run({ search: 'test' });
-    const [, args] = (mcpCall as jest.Mock).mock.calls[0] as [string, Record<string, unknown>];
-    expect(Object.keys(args)).not.toContain('page');
-    expect(Object.keys(args)).not.toContain('per_page');
-    expect(Object.keys(args)).not.toContain('include_archived');
+    const [params] = mockSearchWorkloads.mock.calls[0] as [Record<string, unknown>];
+    expect(Object.keys(params)).toEqual(['search']);
   });
 
-  test('computes totalPages from total/per_page and shows navigation hint', async () => {
-    // total=100, per_page=25 → Math.ceil(100/25) = 4 pages; total_pages field is ignored
-    (mcpCall as jest.Mock).mockResolvedValue({ workloads: [], total: 100, page: 2, per_page: 25, total_pages: 999 });
-    const { logger } = await import('../../src/logger.js');
-    const spy = jest.spyOn(logger, 'info');
-    await run({});
-    expect(spy).toHaveBeenCalledWith(expect.stringContaining('Page 2 of 4 (100 total)'));
-    expect(spy).toHaveBeenCalledWith(expect.stringContaining('--page N to navigate'));
-    spy.mockRestore();
+  test('forwards --client-id to getWorkloadClient', async () => {
+    await run({ clientId: 'my-client' });
+    expect(getWorkloadClient).toHaveBeenCalledWith({ clientId: 'my-client' });
   });
 
-  test('suppresses pagination hint when per_page is absent', async () => {
-    (mcpCall as jest.Mock).mockResolvedValue({ workloads: [], total: 50, page: 1 });
-    const { logger } = await import('../../src/logger.js');
-    const spy = jest.spyOn(logger, 'info');
-    await run({});
-    const calls = spy.mock.calls.map(([msg]) => msg);
-    expect(calls.every((msg) => !String(msg).includes('Page'))).toBe(true);
-    spy.mockRestore();
+  test('prints the pagination hint from the REST pagination object', async () => {
+    mockSearchWorkloads.mockResolvedValue({
+      workloads: [],
+      pagination: { ...pagination, current_page: 2, per_page: 25, total_count: 100, total_pages: 4 },
+    });
+    const calls = await captureInfo(() => run({}));
+    expect(calls).toContain('Page 2 of 4 (100 total) — use --page N to navigate');
   });
 
-  test('does not print pagination hint for plain array response', async () => {
-    (mcpCall as jest.Mock).mockResolvedValue([{ id: 'wl-1' }]);
-    const { logger } = await import('../../src/logger.js');
-    const spy = jest.spyOn(logger, 'info');
-    await run({});
-    const calls = spy.mock.calls.map(([msg]) => msg);
-    expect(calls.every((msg) => !String(msg).includes('Page'))).toBe(true);
-    spy.mockRestore();
+  test('prints the result as JSON after the hint', async () => {
+    const calls = await captureInfo(() => run({}));
+    expect(calls[1]).toBe(JSON.stringify(defaultResult, null, 2));
   });
 
-  test('emits JSON output when json flag set', async () => {
+  test('renders templates array in workload output', async () => {
+    const template = { id: 'tpl-1', name: 'My Template', status: 'active', user_prompt_pattern: 'optimize.*cost', system_prompt_pattern: null };
+    mockSearchWorkloads.mockResolvedValue({ workloads: [{ id: 'wl-1', name: 'My Workload', templates: [template] }], pagination });
+    const calls = await captureInfo(() => run({ includeTemplates: true }));
+    expect(calls.join('\n')).toContain('user_prompt_pattern');
+  });
+
+  test('emits { workloads, pagination } inside the ok envelope when json flag set', async () => {
     const { logger } = await import('../../src/logger.js');
     const spy = jest.spyOn(logger, 'json');
     const code = await run({ json: true });
     expect(code).toBe(0);
-    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+    expect(spy).toHaveBeenCalledWith({ ok: true, result: defaultResult });
     spy.mockRestore();
   });
 
-  test('returns non-zero exit and logs error on CliError', async () => {
+  test('routes SDK errors through mapWorkloadHttpError and exits non-zero', async () => {
     const { CliError } = await import('../../src/errors.js');
-    (mcpCall as jest.Mock).mockRejectedValue(
+    const mapped = new CliError('WORKLOAD_ERROR', 'mapped');
+    mockSearchWorkloads.mockRejectedValue(new Error('boom'));
+    (mapWorkloadHttpError as jest.Mock).mockReturnValueOnce(mapped);
+    const code = await run({});
+    expect(mapWorkloadHttpError).toHaveBeenCalledWith(expect.objectContaining({ message: 'boom' }));
+    expect(code).not.toBe(0);
+  });
+
+  test('returns non-zero exit when no private key is configured', async () => {
+    const { CliError } = await import('../../src/errors.js');
+    (getWorkloadClient as jest.Mock).mockRejectedValue(
       new CliError('NO_PRIVATE_KEY', "No private key configured. Run 'coolhand login --scope private' first.")
     );
     const code = await run({});
     expect(code).not.toBe(0);
   });
 
-  test('passes include_templates when flag set', async () => {
-    await run({ includeTemplates: true });
-    const [, args] = (mcpCall as jest.Mock).mock.calls[0] as [string, Record<string, unknown>];
-    expect(args).toEqual({ include_templates: true });
-  });
-
-  test('omits include_templates when flag not set', async () => {
-    await run({});
-    const [, args] = (mcpCall as jest.Mock).mock.calls[0] as [string, Record<string, unknown>];
-    expect(Object.keys(args)).not.toContain('include_templates');
-  });
-
-  test('renders templates array in workload output', async () => {
-    const template = { id: 'tpl-1', name: 'My Template', status: 'active', user_prompt_pattern: 'optimize.*cost', system_prompt_pattern: null };
-    (mcpCall as jest.Mock).mockResolvedValue({ workloads: [{ id: 'wl-1', name: 'My Workload', templates: [template] }], total: 1, page: 1, per_page: 25 });
-    const { logger } = await import('../../src/logger.js');
-    const spy = jest.spyOn(logger, 'info');
-    await run({ includeTemplates: true });
-    const output = spy.mock.calls.map(([msg]) => String(msg)).join('\n');
-    expect(output).toContain('user_prompt_pattern');
-    spy.mockRestore();
-  });
-
-  test('returns non-zero exit and emits JSON error when json flag set on CliError', async () => {
+  test('emits JSON error when json flag set on CliError', async () => {
     const { CliError } = await import('../../src/errors.js');
-    (mcpCall as jest.Mock).mockRejectedValue(new CliError('MCP_ERROR', 'something failed'));
+    (mapWorkloadHttpError as jest.Mock).mockReturnValueOnce(new CliError('WORKLOAD_ERROR', 'something failed'));
+    mockSearchWorkloads.mockRejectedValue(new Error('x'));
     const { logger } = await import('../../src/logger.js');
     const spy = jest.spyOn(logger, 'json');
     const code = await run({ json: true });
     expect(code).not.toBe(0);
-    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ ok: false, error: 'MCP_ERROR' }));
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ ok: false, error: 'WORKLOAD_ERROR' }));
     spy.mockRestore();
   });
 });

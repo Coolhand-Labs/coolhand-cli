@@ -1,40 +1,47 @@
+import type { SearchWorkloadsParams, SearchWorkloadsResponse } from 'coolhand-node';
 import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
-import { mcpCall } from './mcp-call.js';
+import { getWorkloadClient, mapWorkloadHttpError } from '../api/workload-client.js';
 import type { ListWorkloadsOptions } from '../types.js';
 
 export async function run(opts: ListWorkloadsOptions): Promise<number> {
   try {
-    const args: Record<string, unknown> = {};
+    const coolhand = await getWorkloadClient({ clientId: opts.clientId });
+
+    const params: SearchWorkloadsParams = {};
     if (opts.search !== undefined) {
-      args.search = opts.search;
+      params.search = opts.search;
     }
     if (opts.page !== undefined) {
-      args.page = opts.page;
+      params.page = opts.page;
     }
     if (opts.perPage !== undefined) {
-      args.per_page = opts.perPage;
+      params.per = opts.perPage;
     }
     if (opts.includeArchived === true) {
-      args.include_archived = true;
+      params.includeArchived = true;
     }
     if (opts.includeSystem === true) {
-      args.include_system = true;
+      params.includeSystem = true;
     }
     if (opts.includeTemplates === true) {
-      args.include_templates = true;
+      params.includeTemplates = true;
     }
 
-    const result = await mcpCall('list_workloads', args, { clientId: opts.clientId });
+    let result: SearchWorkloadsResponse;
+    try {
+      result = await coolhand.searchWorkloads(params);
+    } catch (err) {
+      throw mapWorkloadHttpError(err);
+    }
 
     if (opts.json) {
       logger.json({ ok: true, result });
     } else {
-      const r = result as Record<string, unknown>;
-      if (r && typeof r.total === 'number' && typeof r.page === 'number' && typeof r.per_page === 'number') {
-        const totalPages = Math.ceil(r.total / r.per_page);
-        logger.info(`Page ${r.page} of ${totalPages} (${r.total} total) — use --page N to navigate`);
-      }
+      const { pagination } = result;
+      logger.info(
+        `Page ${pagination.current_page} of ${pagination.total_pages} (${pagination.total_count} total) — use --page N to navigate`
+      );
       logger.info(JSON.stringify(result, null, 2));
     }
     return ExitCode.OK;

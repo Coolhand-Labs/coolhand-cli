@@ -1,6 +1,6 @@
 import { logger } from '../../src/logger.js';
 import { run as closeOptimization } from '../../src/commands/close-optimization.js';
-import { run as getWorkload } from '../../src/commands/get-workload.js';
+import { run as getOptimization } from '../../src/commands/get-optimization.js';
 
 jest.mock('../../src/config.js', () => ({
   loadConfig: jest.fn(),
@@ -62,15 +62,15 @@ describe('MCP results flagged isError', () => {
   });
 
   test('a normal tool-level { error } payload still reports its message', async () => {
-    respond({ error: 'Workload not found' });
-    const code = await getWorkload({ id: 'wl-1', json: true });
+    respond({ error: 'Optimization not found' });
+    const code = await getOptimization({ id: 'opt-1', json: true });
     expect(code).toBe(1);
-    expect(json).toHaveBeenCalledWith({ ok: false, error: 'MCP_ERROR', message: 'Workload not found' });
+    expect(json).toHaveBeenCalledWith({ ok: false, error: 'MCP_ERROR', message: 'Optimization not found' });
   });
 
   test('a successful result is unaffected', async () => {
-    respond({ workload: { id: 'wl-1' } });
-    const code = await getWorkload({ id: 'wl-1', json: true });
+    respond({ optimization: { id: 'opt-1' } });
+    const code = await getOptimization({ id: 'opt-1', json: true });
     expect(code).toBe(0);
     expect(json).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
   });
