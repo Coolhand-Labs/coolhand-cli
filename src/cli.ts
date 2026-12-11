@@ -1,4 +1,5 @@
 import type {
+  ApprenticeComparisonCategory,
   ExperimentArmRole,
   ExperimentOrigin,
   ExperimentPrimaryMetric,
@@ -55,6 +56,7 @@ import { run as runGetTemplate } from './commands/get-template.js';
 import { run as runListStepTemplates } from './commands/list-step-templates.js';
 import { run as runGetStepTemplate } from './commands/get-step-template.js';
 import { run as runListExperiments } from './commands/list-experiments.js';
+import { run as runGetApprenticeComparison } from './commands/get-apprentice-comparison.js';
 import { run as runGetExperiment, runByKey as runGetExperimentByKey } from './commands/get-experiment.js';
 import { run as runRegisterExperiment } from './commands/register-experiment.js';
 import { run as runUpdateExperiment } from './commands/update-experiment.js';
@@ -110,6 +112,7 @@ import type {
   ListStepTemplatesOptions,
   GetStepTemplateOptions,
   ListExperimentsOptions,
+  GetApprenticeComparisonOptions,
   GetExperimentOptions,
   GetExperimentByKeyOptions,
   RegisterExperimentOptions,
@@ -136,7 +139,7 @@ interface CommandMeta {
   notes?: string;
 }
 
-const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version', 'repo-auto', 'adopt']);
+const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version', 'repo-auto', 'adopt', 'bind-key-to-lead']);
 
 /** Flags whose repeated occurrences accumulate into an array instead of overwriting. */
 const REPEATABLE_FLAGS = new Set(['project', 'exclude-project', 'skill', 'exclude-skill', 'source', 'arm']);
@@ -281,16 +284,16 @@ const COMMANDS: CommandMeta[] = [
   },
   {
     name: 'close-optimization',
-    oneLiner: 'Dismiss an optimization with a reason code',
+    oneLiner: 'Dismiss an optimization with a reason code (or reject it for one repo)',
     usage: 'coolhand close-optimization <id> --reason-code CODE [note] [--repo REMOTE | --repo-auto] [options]',
     options: [
       { flag: '--reason-code CODE', description: `Why it is dismissed (required): ${REASON_CODES.join(', ')}` },
-      { flag: '--repo REMOTE', description: `Your git remote URL (SSH or HTTPS). ${REPO_FLAG_HELP}` },
-      { flag: '--repo-auto', description: REPO_AUTO_FLAG_HELP },
+      { flag: '--repo REMOTE', description: `Your git remote URL (SSH or HTTPS). ${REPO_FLAG_HELP}. With --reason-code not_relevant it rejects the optimization for this repo only` },
+      { flag: '--repo-auto', description: `${REPO_AUTO_FLAG_HELP}. With --reason-code not_relevant it rejects the optimization for this repo only` },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
-    notes: 'The optional positional note explains the dismissal (quote it if it contains spaces). With --repo or --repo-auto, --reason-code not_relevant marks the optimization rejected for that repo only.',
+    notes: 'The optional positional note explains the dismissal (quote it if it contains spaces). With --repo or --repo-auto, --reason-code not_relevant only rejects the optimization for that repo: it stays proposed for your other repositories and the output says "Rejected for <repo>" (--json adds rejected_for_repo). Every other case dismisses it for the whole client; to close a rejected one client-wide, run close-optimization without --repo/--repo-auto, or with another reason code.',
   },
   {
     name: 'update-optimization',
@@ -307,7 +310,7 @@ const COMMANDS: CommandMeta[] = [
   {
     name: 'paperclip',
     oneLiner: 'Connect Coolhand to a Paperclip company (paperclip install, paperclip heartbeat)',
-    usage: 'coolhand paperclip install --lead-agent AGENT [options]\n  coolhand paperclip install --uninstall [--company ID|NAME] [options]\n  coolhand paperclip heartbeat [--dry-run] [options]',
+    usage: 'coolhand paperclip install --lead-agent AGENT [--bind-key-to-lead] [options]\n  coolhand paperclip install --uninstall [--company ID|NAME] [options]\n  coolhand paperclip heartbeat [--dry-run] [options]',
     options: [
       { flag: 'install', description: 'Create or update the Coolhand agent, secret, skills and daily routine (safe to re-run)' },
       { flag: 'heartbeat', description: 'What the Coolhand agent runs on each routine fire: sync optimizations into Paperclip issues and reconcile them back. Runs inside a Paperclip agent run; --dry-run, --allow-untested-version, --client-id and --json apply' },
@@ -317,8 +320,9 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--project ID|NAME', description: 'Project for the routine and its issues (default: create "Coolhand optimizations")' },
       { flag: '--daily-cap N', description: 'Most implementation issues the heartbeat opens per day, saved for it (default: 3)' },
       { flag: '--webhook', description: 'Also add a webhook trigger; its URL and secret are shown once' },
+      { flag: '--bind-key-to-lead', description: 'Also give the lead agent the Coolhand private key as COOLHAND_PRIVATE_KEY (off by default: the lead can then read everything for this client)' },
       { flag: '--skill NAME', description: 'Skill to import from Coolhand-Labs/skills (repeatable; default: coolhand-triage)' },
-      { flag: '--uninstall', description: 'Remove the agent, routine and secret; issues are left alone' },
+      { flag: '--uninstall', description: 'Remove the agent, routine and secret (and the lead agent\'s key binding); issues are left alone (a terminated agent may remain)' },
       { flag: '--adopt', description: 'Take over the one existing routine and secret with the Coolhand names that were not created by this command (the secret value is replaced); they are then marked as managed' },
       { flag: '--dry-run', description: 'Print the planned changes and API calls without changing anything' },
       { flag: '--allow-untested-version', description: 'Continue on a Paperclip version this CLI was not tested with' },
@@ -519,7 +523,7 @@ const COMMANDS: CommandMeta[] = [
   },
   {
     name: 'list-workloads',
-    oneLiner: 'List workloads with optional name search and pagination',
+    oneLiner: 'List workloads with optional name search and pagination (requires a private key)',
     usage: 'coolhand list-workloads [options]',
     options: [
       { flag: '--search TEXT', description: 'Filter by name substring (case-insensitive)' },
@@ -534,7 +538,7 @@ const COMMANDS: CommandMeta[] = [
   },
   {
     name: 'get-workload',
-    oneLiner: 'Get a single workload by ID',
+    oneLiner: 'Get a single workload by ID (requires a private key)',
     usage: 'coolhand get-workload --id <id> [options]',
     options: [
       { flag: '--id ID', description: 'Workload ID (required)' },
@@ -583,6 +587,8 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--unmatched-only', description: 'Only return logs with no assigned template' },
       { flag: '--source-application VALUE', description: 'Filter by exact source_application' },
       { flag: '--project-path PATH', description: 'Filter by exact metadata.project_path' },
+      { flag: '--experiment-key KEY', description: 'Only logs tagged into this experiment (metadata.coolhand_declared.experiment_key)' },
+      { flag: '--experiment-arm ARM', description: 'Only logs tagged into this experiment arm (metadata.coolhand_declared.arm); without --experiment-key, that arm in every experiment' },
       { flag: '--days-back N', description: 'Limit to logs created in the last N days (unrestricted if omitted; ignored with --since/--until)' },
       { flag: '--since TS', description: 'Only logs created at or after this ISO8601 timestamp (replaces --days-back)' },
       { flag: '--until TS', description: 'Only logs created before this ISO8601 timestamp (exclusive; must be after --since)' },
@@ -691,8 +697,29 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--origin VALUE', description: 'Filter by origin: detected, bakeoff, api, admin or squishling' },
       { flag: '--kind VALUE', description: 'Filter by kind: model, temperature, provider, mixed, prompt, custom or bakeoff' },
       { flag: '--workload-id ID', description: 'Filter to a single workload, by workload hashid' },
+      { flag: '--search TEXT', description: 'Case-insensitive substring to match in the experiment key or name' },
       { flag: '--page N', description: 'Page number (default: 1)' },
       { flag: '--per-page N', description: 'Results per page (default: 25, max: 100)' },
+      { flag: '--client-id ID', description: 'Use a specific stored client' },
+      { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
+    ],
+  },
+  {
+    name: 'get-apprentice-comparison',
+    oneLiner: "Compare a Squishling apprentice with its Ruby champion, judged by what people did with the champion's answers (requires a private key)",
+    usage: 'coolhand get-apprentice-comparison [options]',
+    options: [
+      { flag: '--workload-id ID', description: 'Only calls of one workload, by workload hashid' },
+      { flag: '--since TS', description: 'Start of the window, ISO8601 (default: 30 days before --until)' },
+      { flag: '--until TS', description: 'End of the window, ISO8601 (default: now; at most 180 days after --since)' },
+      {
+        flag: '--category VALUE',
+        description:
+          'Only list examples with this outcome: both_right, apprentice_right, champion_right, both_wrong, weak_negative, unresolved_disagreement or agreement_unlabelled',
+      },
+      { flag: '--answer-key KEY', description: 'The answer field to compare (default: the first field ending in _id)' },
+      { flag: '--page N', description: 'Page of examples (default: 1)' },
+      { flag: '--per N', description: 'Examples per page (default: 25, max: 100)' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
     ],
@@ -1105,6 +1132,7 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
   }
   for (const [flag, key] of [
     ['webhook', 'webhook'],
+    ['bind-key-to-lead', 'bindKeyToLead'],
     ['uninstall', 'uninstall'],
     ['adopt', 'adopt'],
     ['dry-run', 'dryRun'],
@@ -1116,7 +1144,7 @@ function paperclipInstallOptions(parsed: ParsedArgs): PaperclipInstallOptions {
     }
   }
   if (opts.uninstall) {
-    const installOnly = [['--lead-agent', opts.leadAgent], ['--client-id', opts.clientId], ['--project', opts.project], ['--daily-cap', opts.dailyCap], ['--skill', opts.skills], ['--webhook', opts.webhook], ['--adopt', opts.adopt]]
+    const installOnly = [['--lead-agent', opts.leadAgent], ['--client-id', opts.clientId], ['--project', opts.project], ['--daily-cap', opts.dailyCap], ['--skill', opts.skills], ['--webhook', opts.webhook], ['--adopt', opts.adopt], ['--bind-key-to-lead', opts.bindKeyToLead]]
       .filter(([, value]) => value !== undefined)
       .map(([flag]) => flag);
     if (installOnly.length > 0) {
@@ -1698,15 +1726,15 @@ function textFlag(parsed: ParsedArgs, name: string): string | undefined {
   return value;
 }
 
-/** `--per-page`: strict integer between 1 and 100. */
-function perPageFlag(parsed: ParsedArgs): number | undefined {
-  const raw = parsed.flags['per-page'];
+/** `--per-page` (or the flag `name`): strict integer between 1 and 100. */
+function perPageFlag(parsed: ParsedArgs, name = 'per-page'): number | undefined {
+  const raw = parsed.flags[name];
   if (raw === undefined) {
     return undefined;
   }
   const n = typeof raw === 'string' ? parseInt(raw, 10) : NaN;
   if (typeof raw !== 'string' || !/^\d+$/.test(raw) || isNaN(n) || n < 1 || n > 100) {
-    throw new CliError('INVALID_ARGS', '--per-page must be an integer between 1 and 100');
+    throw new CliError('INVALID_ARGS', `--${name} must be an integer between 1 and 100`);
   }
   return n;
 }
@@ -1958,6 +1986,16 @@ function enumFlag<T extends string>(parsed: ParsedArgs, name: string, allowed: r
   return value;
 }
 
+const APPRENTICE_COMPARISON_CATEGORIES = [
+  'both_right',
+  'apprentice_right',
+  'champion_right',
+  'both_wrong',
+  'weak_negative',
+  'unresolved_disagreement',
+  'agreement_unlabelled',
+] as const satisfies readonly ApprenticeComparisonCategory[];
+
 const ARM_NEEDS_VALUE = '--arm requires a value (key=K,role=champion|challenger[,...])';
 
 /** `--arm key=K,role=R[,name=N][,template_id=ID|,template_external_key=K]`. Values can't contain commas. */
@@ -2015,6 +2053,47 @@ function rejectUnknownFlags(parsed: ParsedArgs, command: string): void {
   }
 }
 
+function getApprenticeComparisonOptions(parsed: ParsedArgs): GetApprenticeComparisonOptions {
+  rejectPositionals(parsed, 'get-apprentice-comparison');
+  rejectUnknownFlags(parsed, 'get-apprentice-comparison');
+  const opts: GetApprenticeComparisonOptions = {};
+  const workloadId = textFlag(parsed, 'workload-id');
+  if (workloadId !== undefined) {
+    opts.workloadId = workloadId;
+  }
+  const since = timestampFlag(parsed, 'since');
+  if (since !== undefined) {
+    opts.since = since;
+  }
+  const until = timestampFlag(parsed, 'until');
+  if (until !== undefined) {
+    opts.until = until;
+  }
+  const category = enumFlag(parsed, 'category', APPRENTICE_COMPARISON_CATEGORIES);
+  if (category !== undefined) {
+    opts.category = category;
+  }
+  const answerKey = textFlag(parsed, 'answer-key');
+  if (answerKey !== undefined) {
+    opts.answerKey = answerKey;
+  }
+  const page = positiveIntFlag(parsed, 'page');
+  if (page !== undefined) {
+    opts.page = page;
+  }
+  const per = perPageFlag(parsed, 'per');
+  if (per !== undefined) {
+    opts.per = per;
+  }
+  if (typeof parsed.flags['client-id'] === 'string') {
+    opts.clientId = parsed.flags['client-id'];
+  }
+  if (parsed.flags.json === true) {
+    opts.json = true;
+  }
+  return opts;
+}
+
 function listExperimentsOptions(parsed: ParsedArgs): ListExperimentsOptions {
   rejectPositionals(parsed, 'list-experiments');
   const opts: ListExperimentsOptions = {};
@@ -2033,6 +2112,10 @@ function listExperimentsOptions(parsed: ParsedArgs): ListExperimentsOptions {
   const workloadId = textFlag(parsed, 'workload-id');
   if (workloadId !== undefined) {
     opts.workloadId = workloadId;
+  }
+  const search = textFlag(parsed, 'search');
+  if (search !== undefined) {
+    opts.search = search;
   }
   const page = positiveIntFlag(parsed, 'page');
   if (page !== undefined) {
@@ -2293,6 +2376,14 @@ function searchLogsOptions(parsed: ParsedArgs): SearchLogsOptions {
   }
   if (typeof parsed.flags['project-path'] === 'string') {
     opts.projectPath = parsed.flags['project-path'];
+  }
+  const experimentKey = textFlag(parsed, 'experiment-key');
+  if (experimentKey !== undefined) {
+    opts.experimentKey = experimentKey;
+  }
+  const experimentArm = textFlag(parsed, 'experiment-arm');
+  if (experimentArm !== undefined) {
+    opts.experimentArm = experimentArm;
   }
   const since = timestampFlag(parsed, 'since');
   if (since !== undefined) {
@@ -2858,6 +2949,8 @@ export async function run(argv: string[]): Promise<number> {
         return await runGetStepTemplate(getStepTemplateOptions(parsed));
       case 'list-experiments':
         return await runListExperiments(listExperimentsOptions(parsed));
+      case 'get-apprentice-comparison':
+        return await runGetApprenticeComparison(getApprenticeComparisonOptions(parsed));
       case 'get-experiment':
         return await runGetExperiment(getExperimentOptions(parsed));
       case 'get-experiment-by-key':

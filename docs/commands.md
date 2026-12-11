@@ -164,7 +164,9 @@ coolhand list-workloads [--search TEXT] [--page N] [--per-page N]
                         [--include-templates] [--client-id ID] [--json]
 ```
 
-Lists workloads with optional filtering and pagination.
+Lists workloads over the REST API with optional filtering and pagination. Requires a **private** key
+(`coolhand login --scope private`). It is `search-workloads` without the metrics options; use that command for
+cost and performance rollups.
 
 | Flag | Description |
 |------|-------------|
@@ -197,7 +199,9 @@ When `--include-templates` is set, each workload entry includes a `templates` ar
 
 The `templates` key is absent entirely when `--include-templates` is not passed. Templates are active-only (deprecated and `failure`-status templates are excluded).
 
-Human-readable output includes a pagination hint: `Page N of M (X total) — use --page N to navigate`.
+Human-readable output is a pagination hint (`Page N of M (X total) — use --page N to navigate`) followed by the result as JSON.
+
+`--json` returns `{ workloads, pagination }` (wire field names) inside the usual `{ ok, result }` envelope, the same shape as `search-workloads`. This differs from the earlier MCP-based output in two ways: the `total`, `page`, `per_page` and `total_pages` fields are gone, replaced by `pagination` (`current_page`, `per_page`, `total_count`, `total_pages`, `has_next_page`, `has_prev_page`), and each workload carries more fields (`external_key`, `reporter`, `archived`, `system`, `merged`, `maturity`, `maturity_override`, `archive_suggested`, `template_count`, `draft_template_count`, `log_count`, `last_activity`).
 
 ### search-workloads
 
@@ -210,7 +214,7 @@ coolhand search-workloads [--search TEXT] [--include-archived] [--include-system
 Lists workloads over the REST API, optionally with a cost and performance `metrics` rollup per
 workload (the same numbers the dashboard shows). Requires a **private** key
 (`coolhand login --scope private`) and a backend that carries the cost-report API; an older server
-ignores the new parameters. `list-workloads` uses the MCP path and is unchanged.
+ignores the new parameters. `list-workloads` uses the same endpoint without the metrics options.
 
 Without `--include-metrics`, each workload prints as one line: hashid, name, and template/log counts
 (with `--include-templates`, each template follows as `id  name (status)`; routing patterns are in
@@ -281,7 +285,11 @@ coolhand get-realized-savings --json
 coolhand get-workload --id <id> [--client-id ID] [--json]
 ```
 
-Fetches a single workload by ID.
+Fetches a single workload by ID over the REST API. Requires a **private** key (`coolhand login --scope private`).
+Archived and system workloads are returned too. The result has no `metrics` or `templates`; use
+`search-workloads` for those. An unknown ID, or one that belongs to another client, fails with a
+`WORKLOAD_ERROR` ("Workload not found"). `--json` returns the workload row inside the usual `{ ok, result }`
+envelope; the earlier MCP-based output returned the MCP tool's own payload, so `result` is now the bare row.
 
 | Flag | Description |
 |------|-------------|
@@ -456,11 +464,13 @@ Squishling's exposures has no CLI command: it belongs inside your app (see coolh
 
 ```bash
 coolhand list-experiments [--status running|concluded|cancelled] [--origin VALUE] [--kind VALUE]
-                          [--workload-id ID] [--page N] [--per-page N] [--client-id ID] [--json]
+                          [--workload-id ID] [--search TEXT] [--page N] [--per-page N] [--client-id ID] [--json]
 ```
 
 Lists the resolved client's experiments, newest first, one row each: id, key, status (plus the
-verdict once there is one) and name. The `--json` result is
+verdict once there is one) and name. `--search` keeps the experiments whose key or name contains
+the text (case-insensitive) and combines with the other filters. The list has no per-arm traffic;
+`get-experiment` does. The `--json` result is
 `{ experiments: [...], pagination: {...} }`, the server's body unchanged. In text output, an item
 in `experiments` that isn't an experiment object (such as `null`) is listed as JSON under "Other
 fields" after the rows instead of stopping the command. A `pagination` that is missing, `null` or not
@@ -477,6 +487,7 @@ says when it masks a value that looks like an API key as `REDACTED` (see
 | `--origin VALUE` | `detected`, `bakeoff`, `api`, `admin` or `squishling` |
 | `--kind VALUE` | `model`, `temperature`, `provider`, `mixed`, `prompt`, `custom` or `bakeoff` |
 | `--workload-id ID` | Filter to a single workload, by workload hashid |
+| `--search TEXT` | Case-insensitive substring to match in the experiment key or name |
 | `--page N` | Page number (default: 1) |
 | `--per-page N` | Results per page (default: 25, max: 100) |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
@@ -521,7 +532,14 @@ return that isn't part of a `\r\n` line break), and a required field the server 
 row, arm line or revision line (an id, key, name, status, role, arm type or fingerprint) prints as
 `?`, and a missing optional one (a verdict, arm name, template, traffic share or date) is left out.
 `--json` prints the server's body unchanged as `result`. An arm with no template is scored on the
-logs tagged with it, and the command prints the `declared` value to send on those logs. Quote a
+logs tagged with it, and the command prints the `declared` value to send on those logs. Under each
+arm it prints the arm's `live` traffic so far, counted from its logs the way the next score will
+count them: calls and failures, Squishling's exposures (and their first and latest time) when it
+reported any, and the count, mean, total and coverage of cost and of latency. `n/a` means no
+successful call carried the value, so a gap in what was captured shows there; coverage is the share
+of the arm's successful calls that did. A server older than the `live` field leaves it out, and a
+`live` that isn't an object with both stats is kept as JSON at the end of the arm's line. `--json`
+has the whole `live` object per arm. Quote a
 key that contains `#` or `?`. Each command takes one argument: a second one (such as a flag typed after `--`) is rejected
 as `INVALID_ARGS`, as it is for `update-experiment`. A key with an empty, `.` or `..` path part
 (`a//b`, `exp/`, `a/../b`) can't be looked up by key; use its id. A key no experiment can have
@@ -607,6 +625,40 @@ verdict and recommended arm were still chosen on the old one (every metric is sc
 | `--primary-metric VALUE` | New primary metric (running tests only; re-scores it) |
 | `--evaluate-at TS` | New conclusion time, ISO8601 (running tests only; re-scores it) |
 | `--status VALUE` | End the test: `concluded` or `cancelled` (a test that hasn't started can only be `cancelled`) |
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output |
+
+## Apprentice comparison
+
+A Squishling "apprentice" is an LLM that shadows a Ruby implementation (the champion), which still answers
+every call. This command compares the two using what people did with the champion's answers.
+
+### get-apprentice-comparison
+
+```bash
+coolhand get-apprentice-comparison [--workload-id ID] [--since TS] [--until TS] [--category VALUE]
+                                   [--answer-key KEY] [--page N] [--per N] [--client-id ID] [--json]
+```
+
+Requires a **private** key (`coolhand login --scope private`); a public key is rejected. Text output is a
+short summary (window, calls, agreement rate, and the verdict with the apprentice and champion counts),
+one row per example on the requested page, and a pagination line. The `--json` result is
+`{ summary, examples, pagination }`; `pagination` counts `examples`, not `summary`. A window with no
+apprentice calls is a normal result with `calls` of `0` and no examples. The verdict is the server's sign
+test and is `insufficient_data` until enough calls were settled by a person's action. An unknown flag, a
+stray argument or an unknown `--category` is rejected as `INVALID_ARGS` before any request; a bad
+`--workload-id`, `--since` or `--until` comes back from the server as a `422` with its field errors, and a
+`504` (the comparison timed out) says to shorten the window or pass `--workload-id`.
+
+| Flag | Description |
+|------|-------------|
+| `--workload-id ID` | Only calls of one workload, by workload hashid |
+| `--since TS` | Start of the window, ISO8601 (default: 30 days before `--until`) |
+| `--until TS` | End of the window, ISO8601 (default: now). The window is at most 180 days |
+| `--category VALUE` | Only list examples with this outcome (`summary` is unaffected): `both_right`, `apprentice_right`, `champion_right`, `both_wrong`, `weak_negative`, `unresolved_disagreement` or `agreement_unlabelled` |
+| `--answer-key KEY` | The answer field to compare (default: the first field ending in `_id`) |
+| `--page N` | Page of examples (default: 1) |
+| `--per N` | Examples per page (default: 25, max: 100) |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
 
@@ -719,6 +771,9 @@ coolhand search-optimizations [--status V] [--type V] [--category V] [--query V]
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
 
+`--json` returns each optimization exactly as the server sends it, so the optional lifecycle fields
+below appear on a row when they apply. See [Optimization lifecycle fields](#optimization-lifecycle-fields).
+
 ### get-optimization
 
 ```bash
@@ -746,6 +801,18 @@ include it in either mode.
 | `--full` | Include the internal `orchestrator_messages` transcript (large; contains raw `thoughtSignature` blobs), on both text and `--json` output |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
+
+#### Optimization lifecycle fields
+
+`search-optimizations --json` and `get-optimization --json` pass these through unchanged (the
+text summary of `get-optimization` does not print them). Each is **omitted, never `null`**, when it
+does not apply, so check for the key rather than for a null value.
+
+| Field | Present when | Meaning |
+|-------|--------------|---------|
+| `completion_source` | `status` is `completed` | How it was completed: `detected` (seen in LLM traffic), `fixed_by_client` (an agent or person reported it, or the fix was found already merged in the client's repository), `merged_change_suggestion` (a Coolhand change suggestion was merged) or `manual` |
+| `completed_at` | `status` is `completed` | When it was completed, ISO 8601 UTC |
+| `dismissed_at` | `status` is `dismissed` | When it was dismissed, ISO 8601 UTC |
 
 ### update-optimization
 
@@ -844,19 +911,27 @@ description so the pull request can be traced back to the optimization.
 coolhand close-optimization <id> --reason-code CODE [note] [--repo REMOTE | --repo-auto] [--client-id ID] [--json]
 ```
 
-Dismisses an optimization. `--reason-code` is required: `not_relevant`, `already_done`, `wrong_analysis`,
-`insufficient_context`, `too_risky`, `not_now` or `other`. The positional note is optional free text that
-explains the dismissal (quote it if it contains spaces); it is what the command took as its only reason
-before reason codes existed, so existing `close-optimization <id> "<reason>"` calls now need
+Dismisses an optimization for the whole client. `--reason-code` is required: `not_relevant`, `already_done`,
+`wrong_analysis`, `insufficient_context`, `too_risky`, `not_now` or `other`. The positional note is optional
+free text that explains the dismissal (quote it if it contains spaces); it is what the command took as its
+only reason before reason codes existed, so existing `close-optimization <id> "<reason>"` calls now need
 `--reason-code` added, and fail with `INVALID_ARGS` without it.
+
+The one exception is `--reason-code not_relevant` with `--repo` or `--repo-auto`: that only rejects the
+optimization for that repo. It stays `proposed` for your other repositories, nothing is dismissed, and the
+command prints `Rejected for <repo>; still proposed for your other repositories.` followed by how to close
+it for the whole client (run `close-optimization` without `--repo`/`--repo-auto`, or with another reason
+code). With `--json`, `rejected_for_repo` (the repo the server recorded) is added next to `result`, and
+`result.optimization` has no `reason_code`, `dismissed_by` or `dismissed_at`. A server from before this
+change dismisses client-wide whatever the repo, and the output is the plain dismissal result.
 
 | Flag | Description |
 |------|-------------|
-| `--reason-code CODE` | Why it is dismissed (required). With a repo flag, `not_relevant` marks the optimization rejected for that repo only |
-| `--repo REMOTE` | Your git remote URL (SSH or HTTPS; `user:token@` credentials are removed before it is sent). Lets Coolhand learn which repo this optimization belongs to, so your next triage lists the right ones |
-| `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo` |
+| `--reason-code CODE` | Why it is dismissed (required). With a repo flag, `not_relevant` only rejects the optimization for that repo; every other code dismisses it for the whole client |
+| `--repo REMOTE` | Your git remote URL (SSH or HTTPS; `user:token@` credentials are removed before it is sent). Lets Coolhand learn which repo this optimization belongs to, so your next triage lists the right ones. With `--reason-code not_relevant` it rejects the optimization for this repo only |
+| `--repo-auto` | Use the current directory's `git remote get-url origin` as `--repo` (fails with a clear error if there is no `origin`). Cannot be combined with `--repo`. Same `not_relevant` effect as `--repo` |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
-| `--json` | Emit JSON output; `"repo"` is added with the remote that was sent when a repo flag was used |
+| `--json` | Emit JSON output; `"repo"` is added with the remote that was sent when a repo flag was used, and `"rejected_for_repo"` when the call only rejected it for that repo |
 
 With `--repo` or `--repo-auto` on `claim-optimization`, `complete-optimization` or `close-optimization`, the
 decision is also sent as `repo` and `--json` adds `"repo"` with the remote that was sent (credentials
@@ -986,7 +1061,7 @@ is not a captured agent session, and the key is absent from the result unless th
 ### search-logs
 
 ```bash
-coolhand search-logs [--template-id ID] [--workload-id ID] [--system-prompt-contains TEXT] [--user-prompt-contains TEXT] [--model VALUE] [--source-api VALUE] [--source-api-result VALUE] [--unmatched-only] [--source-application VALUE] [--project-path PATH] [--days-back N] [--since TS] [--until TS] [--min-cost USD] [--order cost_desc] [--include-prompts] [--include-total] [--sort VALUE] [--page N] [--per-page N] [--client-id ID] [--json]
+coolhand search-logs [--template-id ID] [--workload-id ID] [--system-prompt-contains TEXT] [--user-prompt-contains TEXT] [--model VALUE] [--source-api VALUE] [--source-api-result VALUE] [--unmatched-only] [--source-application VALUE] [--project-path PATH] [--experiment-key KEY] [--experiment-arm ARM] [--days-back N] [--since TS] [--until TS] [--min-cost USD] [--order cost_desc] [--include-prompts] [--include-total] [--sort VALUE] [--page N] [--per-page N] [--client-id ID] [--json]
 ```
 
 Searches LLM request logs for the resolved client with flexible filters — useful for
@@ -1018,6 +1093,8 @@ other values are not rejected locally, the server's `422` surfaces instead.
 | `--unmatched-only` | Only return logs with no assigned template |
 | `--source-application VALUE` | Filter by exact `source_application` |
 | `--project-path PATH` | Filter by exact `metadata.project_path` |
+| `--experiment-key KEY` | Only logs tagged into this experiment (`metadata.coolhand_declared.experiment_key`) |
+| `--experiment-arm ARM` | Only logs tagged into this experiment arm (`metadata.coolhand_declared.arm`); without `--experiment-key`, that arm in every experiment |
 | `--days-back N` | Limit to logs created in the last N days (unrestricted if omitted; ignored with `--since`/`--until`) |
 | `--since TS` | Only logs created at or after this ISO8601 timestamp (replaces `--days-back`) |
 | `--until TS` | Only logs created before this ISO8601 timestamp (exclusive; must be after `--since`) |
@@ -1315,7 +1392,7 @@ capture (`monitor`/`claude`/`analyze-claude-sessions`) 401s on `client_files`.
 ### paperclip install
 
 ```bash
-coolhand paperclip install --lead-agent AGENT [--paperclip-url URL] [--company ID|NAME] [--project ID|NAME] [--daily-cap N] [--webhook] [--skill NAME] [--dry-run] [--uninstall] [--adopt] [--allow-untested-version] [--client-id ID] [--json]
+coolhand paperclip install --lead-agent AGENT [--paperclip-url URL] [--company ID|NAME] [--project ID|NAME] [--daily-cap N] [--webhook] [--bind-key-to-lead] [--skill NAME] [--dry-run] [--uninstall] [--adopt] [--allow-untested-version] [--client-id ID] [--json]
 ```
 
 Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret holding the client's private key, a skill import, and a daily routine. Idempotent: a second run creates nothing twice. The routine and secret are marked `Managed-By: coolhand-cli`; install refuses to reuse, and `--uninstall` leaves alone, a same-named routine or secret without the mark (installs made before the mark existed are recognised by their saved ids and adopted). A non-`local_trusted` Paperclip needs a board key in `COOLHAND_PAPERCLIP_BOARD_KEY`. Full details, what gets created and known limits: [paperclip.md](./paperclip.md).
@@ -1328,9 +1405,10 @@ Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret ho
 | `--project ID\|NAME` | Project for the routine and its issues. Default: an open project named "Coolhand optimizations", created if missing. |
 | `--daily-cap N` | Most implementation issues the heartbeat opens per day, saved for it. Default 3. |
 | `--webhook` | Also add a webhook trigger; its URL and secret are shown once. |
+| `--bind-key-to-lead` | Also bind the same secret to the lead agent's environment as `COOLHAND_PRIVATE_KEY`, so the lead's `claim-optimization`, `complete-optimization` and `close-optimization` calls act as this client. Off by default, because the lead is an LLM agent and the private key can read everything for the client; a notice is printed when it is on, and a reminder when it is off. A re-run without the flag removes the binding. See [paperclip.md](./paperclip.md#the-lead-agents-credential). |
 | `--skill NAME` | Skill to import from `Coolhand-Labs/skills` (repeatable; replaces the default, `coolhand-triage`). |
-| `--uninstall` | Remove the agent, routine and secret this command created. Issues, the project and skills are left alone. |
-| `--dry-run` | Print the planned changes and API calls (secrets redacted) without changing anything. |
+| `--uninstall` | Remove the agent, routine and secret this command created, and the lead agent's key binding. Issues, the project and skills are left alone. The terminated agent may remain if Paperclip's delete fails; see [paperclip.md](./paperclip.md#uninstall). |
+| `--dry-run` | Print the planned changes and API calls (secrets redacted), including the write to `~/.coolhand/paperclip.json`, without changing anything. |
 | `--adopt` | Take over the one existing routine and secret with the Coolhand names that this command did not create (the secret value is replaced); both are then marked as managed. Without it, install refuses them. Not allowed with `--uninstall`. |
 | `--allow-untested-version` | Continue on a Paperclip version this CLI was not tested with. |
 | `--client-id ID` | Stored client whose private key is stored in Paperclip. |

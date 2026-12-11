@@ -1,4 +1,4 @@
-import type { ListExperimentsParams, RegisterExperimentParams, UpdateExperimentParams } from 'coolhand-node';
+import type { ApprenticeComparisonCategory, ListExperimentsParams, RegisterExperimentParams, UpdateExperimentParams } from 'coolhand-node';
 import type { HookAgent } from './hooks/types.js';
 
 export interface ClientEntry {
@@ -120,6 +120,10 @@ export interface SearchLogsOptions {
   sourceApplication?: string;
   /** Exact match on `metadata.project_path`. */
   projectPath?: string;
+  /** Exact match on `metadata.coolhand_declared.experiment_key`. */
+  experimentKey?: string;
+  /** Exact match on `metadata.coolhand_declared.arm`; without `experimentKey`, that arm in every experiment. */
+  experimentArm?: string;
   /** ISO8601, passed through untouched — the server validates it. */
   since?: string;
   until?: string;
@@ -211,8 +215,22 @@ export interface ListExperimentsOptions {
   origin?: ListExperimentsParams['origin'];
   kind?: ListExperimentsParams['kind'];
   workloadId?: string;
+  /** Case-insensitive substring of the experiment key or name. */
+  search?: string;
   page?: number;
   perPage?: number;
+  json?: boolean;
+  clientId?: string;
+}
+
+export interface GetApprenticeComparisonOptions {
+  workloadId?: string;
+  since?: string;
+  until?: string;
+  category?: ApprenticeComparisonCategory;
+  answerKey?: string;
+  page?: number;
+  per?: number;
   json?: boolean;
   clientId?: string;
 }
@@ -531,6 +549,8 @@ export interface PaperclipInstallOptions {
   uninstall?: boolean;
   /** Also create a webhook trigger on the routine (its URL and secret are shown once). */
   webhook?: boolean;
+  /** Also bind the Coolhand key to the lead agent's environment (off by default: it can read everything for the client). */
+  bindKeyToLead?: boolean;
   paperclipUrl?: string;
   /** Company id or exact name. */
   company?: string;

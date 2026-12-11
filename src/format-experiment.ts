@@ -1,11 +1,15 @@
 import type {
   ExperimentArm,
+  ExperimentArmLive,
   ExperimentArmScore,
   ExperimentDetail,
+  ExperimentDetailArm,
+  ExperimentLiveStat,
   ExperimentPrimaryMetric,
   ExperimentRevision,
   ExperimentSummary,
 } from 'coolhand-node';
+import { formatCost } from './format-cost.js';
 import { isRecord } from './is-record.js';
 import { redact, stripAnsiEscapes } from './logger.js';
 
@@ -40,7 +44,7 @@ export function experimentListLines(experiments: readonly ExperimentSummary[] | 
   return [...rows, ...otherFields('Other fields', other)];
 }
 
-function armLine(a: ExperimentArm): string {
+function armLine(a: ExperimentDetailArm): string {
   const name = a.name && a.name !== a.key ? ` ${JSON.stringify(a.name)}` : '';
   // An arm with no template is scored on the logs tagged with this value, so the user needs it verbatim.
   const source = a.template_id
@@ -63,7 +67,48 @@ const ARM_FIELDS: FieldChecks = new Map([
   ['arm_type', isScalar],
   ['template_id', (v: unknown) => Boolean(v) && isScalar(v)],
   ['declared', anyValue],
+  // Printed on the lines under the arm, so a `live` that isn't an object with both stats goes to the JSON suffix.
+  ['live', isLive],
 ]);
+
+const NOT_AVAILABLE = 'n/a';
+
+function coverage(stat: ExperimentLiveStat): string {
+  if (typeof stat.coverage !== 'number') {
+    return NOT_AVAILABLE;
+  }
+  // Rounded down below 1, so 99.6% never reads as 100% and hides a gap in what was captured.
+  return `${stat.coverage >= 1 ? 100 : Math.floor(stat.coverage * 100)}%`;
+}
+
+function statLine(label: string, stat: ExperimentLiveStat, money: (n: number | null) => string): string {
+  return `    ${label}: ${field(stat.n)} counted, mean ${money(stat.mean)}, total ${money(stat.total)}, coverage ${coverage(stat)}`;
+}
+
+function milliseconds(n: number | null): string {
+  return typeof n !== 'number' ? NOT_AVAILABLE : `${Math.round(n)} ms`;
+}
+
+/**
+ * An arm's traffic so far. `exposures` is `null` unless Squishling reported them, and a stat is
+ * `n/a` where no successful call carried the value, so a gap in what was captured stays visible.
+ */
+function liveLines(live: ExperimentArmLive): string[] {
+  const exposures = live.exposures === null || live.exposures === undefined ? '' : `, ${field(live.exposures)} exposures`;
+  const seen =
+    typeof live.first_exposure_at === 'string' && typeof live.latest_exposure_at === 'string'
+      ? `, exposed ${printable(live.first_exposure_at)} to ${printable(live.latest_exposure_at)}`
+      : '';
+  return [
+    `    Live as of ${field(live.as_of)}: ${field(live.calls)} calls, ${field(live.failures)} failed${exposures}${seen}`,
+    statLine('Cost', live.cost, formatCost),
+    statLine('Latency', live.latency_ms, milliseconds),
+  ];
+}
+
+function isLive(value: unknown): boolean {
+  return isRecord(value) && isRecord(value.cost) && isRecord(value.latency_ms);
+}
 
 // `logger.info` redacts any run of 40+ hex characters as a possible API key, which would hide a full-length
 // fingerprint, so text mode shows a git-style prefix and `--json` carries the whole value.
@@ -103,7 +148,14 @@ export function experimentLines(e: ExperimentDetail): string[] {
     }
   }
   const arms = recordsOnly(e.arms, 'arms', other);
-  lines.push('', 'Arms', '----', ...arms.map(armLine));
+  lines.push('', 'Arms', '----');
+  for (const arm of arms) {
+    lines.push(armLine(arm));
+    // A server older than the `live` field leaves it out, and the list view never has it.
+    if (isLive(arm.live)) {
+      lines.push(...liveLines(arm.live));
+    }
+  }
   const revisions = recordsOnly(e.revisions, 'revisions', other);
   if (revisions.length > 0) {
     lines.push('', 'Revisions', '---------', ...revisions.map(revisionLine));

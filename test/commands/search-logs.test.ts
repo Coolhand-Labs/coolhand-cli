@@ -65,6 +65,15 @@ describe('search-logs command', () => {
     });
   });
 
+  test('maps the experiment filters to camelCase SDK params, each alone or together', async () => {
+    await run({ experimentKey: 'checkout-copy', experimentArm: 'short' });
+    expect(mockSearchLogs).toHaveBeenLastCalledWith({ experimentKey: 'checkout-copy', experimentArm: 'short' });
+    await run({ experimentArm: 'short' });
+    expect(mockSearchLogs).toHaveBeenLastCalledWith({ experimentArm: 'short' });
+    await run({ experimentKey: 'checkout-copy' });
+    expect(mockSearchLogs).toHaveBeenLastCalledWith({ experimentKey: 'checkout-copy' });
+  });
+
   test('omits unmatchedOnly, includePrompts, and includeTotal when false', async () => {
     await run({ unmatchedOnly: false, includePrompts: false, includeTotal: false });
     expect(mockSearchLogs).toHaveBeenCalledWith({});

@@ -1,11 +1,19 @@
+import type { WorkloadSummary } from 'coolhand-node';
 import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
-import { mcpCall } from './mcp-call.js';
+import { getWorkloadClient, mapWorkloadHttpError } from '../api/workload-client.js';
 import type { GetWorkloadOptions } from '../types.js';
 
 export async function run(opts: GetWorkloadOptions): Promise<number> {
   try {
-    const result = await mcpCall('get_workload', { workload_id: opts.id }, { clientId: opts.clientId });
+    const coolhand = await getWorkloadClient({ clientId: opts.clientId });
+
+    let result: WorkloadSummary;
+    try {
+      result = await coolhand.getWorkload(opts.id);
+    } catch (err) {
+      throw mapWorkloadHttpError(err);
+    }
 
     if (opts.json) {
       logger.json({ ok: true, result });

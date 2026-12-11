@@ -24,6 +24,9 @@ export async function run(opts: ListExperimentsOptions): Promise<number> {
     if (opts.workloadId !== undefined) {
       params.workloadId = opts.workloadId;
     }
+    if (opts.search !== undefined) {
+      params.q = opts.search;
+    }
     if (opts.page !== undefined) {
       params.page = opts.page;
     }
