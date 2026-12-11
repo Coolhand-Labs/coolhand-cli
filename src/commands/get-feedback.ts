@@ -2,6 +2,7 @@ import type { LLMRequestLogFeedbackDetail } from 'coolhand-node';
 import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
 import { getFeedbackClient, mapFeedbackHttpError } from '../api/feedback-client.js';
+import { printable, prose } from '../printable.js';
 import type { GetFeedbackOptions } from '../types.js';
 
 const SUMMARY_FIELDS: Array<{ key: keyof LLMRequestLogFeedbackDetail; label: string }> = [
@@ -20,23 +21,25 @@ function printSummary(f: LLMRequestLogFeedbackDetail): void {
   for (const { key, label } of SUMMARY_FIELDS) {
     const v = f[key];
     if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
-      logger.info(`${label}: ${v}`);
+      logger.info(`${label}: ${printable(String(v))}`);
     }
   }
+  // The explanation and outputs are end-user and model text, so they keep their line breaks (`prose`).
   if (f.explanation) {
-    logger.info(`\nExplanation\n-----------\n${f.explanation}`);
+    logger.info(`\nExplanation\n-----------\n${prose(f.explanation)}`);
   }
   if (f.original_output) {
-    logger.info(`\nOriginal Output\n---------------\n${f.original_output}`);
+    logger.info(`\nOriginal Output\n---------------\n${prose(f.original_output)}`);
   }
   if (f.revised_output) {
-    logger.info(`\nRevised Output\n--------------\n${f.revised_output}`);
+    logger.info(`\nRevised Output\n--------------\n${prose(f.revised_output)}`);
   }
   if (f.feedback_partials && f.feedback_partials.length > 0) {
     logger.info(`\nFeedback Partials (${f.feedback_partials.length})\n------------------`);
     for (const p of f.feedback_partials) {
-      const label = [p.sentiment ?? 'N/A', p.focus_section].filter(Boolean).join(' — ');
-      logger.info(`  [${p.id}] ${label}${p.explanation ? `: ${p.explanation}` : ''}`);
+      const label = [p.sentiment ?? 'N/A', p.focus_section].filter(Boolean).map((v) => printable(String(v))).join(' — ');
+      // A partial prints on one line, so its explanation is quoted rather than kept multi-line.
+      logger.info(`  [${printable(String(p.id))}] ${label}${p.explanation ? `: ${printable(p.explanation)}` : ''}`);
     }
   }
 }

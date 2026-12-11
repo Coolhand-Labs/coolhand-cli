@@ -1,5 +1,6 @@
 import { CliError } from '../errors.js';
 import { logger, redact } from '../logger.js';
+import { printable } from '../printable.js';
 
 export const STALE_ASSIGNMENT_GUIDANCE =
   'Review stale assignments first: an assignment is only a hint that someone said they would work on it. ' +
@@ -40,7 +41,7 @@ export function isStale(optimization: unknown): boolean {
 }
 
 export function describeAssignment(assignment: Assignment): string {
-  const who = typeof assignment.assigned_to?.name === 'string' ? assignment.assigned_to.name : 'someone';
+  const who = typeof assignment.assigned_to?.name === 'string' ? printable(assignment.assigned_to.name) : 'someone';
   const days = typeof assignment.days_ago === 'number' ? assignment.days_ago : undefined;
   let when = '';
   if (days === 0) {
@@ -49,7 +50,7 @@ export function describeAssignment(assignment: Assignment): string {
     when = ` ${days} ${days === 1 ? 'day' : 'days'} ago`;
   }
   const stale = assignment.stale === true ? ' [STALE]' : '';
-  const url = typeof assignment.work_item_url === 'string' ? ` (work item: ${assignment.work_item_url})` : '';
+  const url = typeof assignment.work_item_url === 'string' ? ` (work item: ${printable(assignment.work_item_url)})` : '';
   return `assigned to ${who}${when}${stale}${url}`;
 }
 

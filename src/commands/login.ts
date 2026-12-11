@@ -2,6 +2,7 @@ import { CliError, ExitCode } from '../errors.js';
 import { isAllowedBaseUrlScheme } from '../base-url.js';
 import { logger, redact } from '../logger.js';
 import { maskToken } from '../mask.js';
+import { printable } from '../printable.js';
 import { upsertClient, configPath } from '../config.js';
 import { writeEnvKey } from '../env-file.js';
 import { startCallbackServer } from '../auth/callback-server.js';
@@ -159,7 +160,7 @@ export async function run(opts: LoginOptions): Promise<number> {
           : null,
       });
     } else {
-      logger.info(`Logged in as "${callback.clientName}" (${callback.clientId}).`);
+      logger.info(`Logged in as "${printable(callback.clientName)}" (${callback.clientId}).`);
       logger.info(`Saved to ${configPath()}.`);
       if (envResult) {
         const action = envResult.created ? 'created' : envResult.replaced ? 'updated' : 'appended to';

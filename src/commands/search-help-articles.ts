@@ -4,6 +4,7 @@ import { logger, redact } from '../logger.js';
 import { getHelpCenterClient, mapHelpCenterHttpError } from '../api/help-center-client.js';
 import type { SearchHelpArticlesOptions } from '../types.js';
 import { paginationLine } from '../format-pagination.js';
+import { printable } from '../printable.js';
 
 const MAX_PASSAGE_CHARS = 160;
 
@@ -13,14 +14,14 @@ function passage(headline: string): string {
 }
 
 function printArticle(a: HelpArticleSummary, hasQuery: boolean): void {
-  logger.info(`${a.slug} — ${a.title} [${a.article_kind}, ${a.category}]`);
+  logger.info(`${printable(a.slug)} — ${printable(a.title)} [${printable(a.article_kind)}, ${printable(a.category)}]`);
   if (a.answer) {
-    logger.info(`  ${a.answer}`);
+    logger.info(`  ${printable(a.answer)}`);
   }
   if (hasQuery && a.search_headline) {
     logger.info(`  …${passage(a.search_headline)}`);
   }
-  logger.info(`  ${a.url}`);
+  logger.info(`  ${printable(a.url)}`);
 }
 
 export async function run(opts: SearchHelpArticlesOptions): Promise<number> {

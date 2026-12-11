@@ -3,14 +3,15 @@ import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
 import { getHelpCenterClient, mapHelpCenterHttpError } from '../api/help-center-client.js';
 import type { ListHelpCategoriesOptions } from '../types.js';
+import { printable } from '../printable.js';
 
 function printCategory(c: HelpCategory): void {
-  logger.info(`${c.slug} — ${c.name} (${c.url_prefix})`);
+  logger.info(`${printable(c.slug)} — ${printable(c.name)} (${printable(c.url_prefix)})`);
   if (c.description) {
-    logger.info(`  ${c.description}`);
+    logger.info(`  ${printable(c.description)}`);
   }
   if (c.allowed_tags) {
-    logger.info(`  Allowed tags: ${c.allowed_tags.join(', ')}`);
+    logger.info(`  Allowed tags: ${c.allowed_tags.map((t) => printable(t)).join(', ')}`);
   }
 }
 

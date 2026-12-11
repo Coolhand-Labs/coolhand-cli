@@ -2,21 +2,22 @@ import type { HelpArticle } from 'coolhand-node';
 import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
 import { getHelpCenterClient, mapHelpCenterHttpError } from '../api/help-center-client.js';
+import { printable, prose } from '../printable.js';
 import type { GetHelpArticleOptions } from '../types.js';
 
 function printArticle(a: HelpArticle): void {
-  logger.info(`Title: ${a.title}`);
-  logger.info(`Slug: ${a.slug}`);
-  logger.info(`Section: ${a.category}`);
-  logger.info(`Kind: ${a.article_kind}`);
+  logger.info(`Title: ${printable(a.title)}`);
+  logger.info(`Slug: ${printable(a.slug)}`);
+  logger.info(`Section: ${printable(a.category)}`);
+  logger.info(`Kind: ${printable(a.article_kind)}`);
   if (a.tags.length > 0) {
-    logger.info(`Tags: ${a.tags.join(', ')}`);
+    logger.info(`Tags: ${a.tags.map(printable).join(', ')}`);
   }
-  logger.info(`URL: ${a.url}`);
+  logger.info(`URL: ${printable(a.url)}`);
   if (a.updated_content_at) {
-    logger.info(`Updated: ${a.updated_content_at}`);
+    logger.info(`Updated: ${printable(a.updated_content_at)}`);
   }
-  logger.info(`\n${a.body}`);
+  logger.info(`\n${prose(a.body)}`);
 }
 
 export async function run(opts: GetHelpArticleOptions): Promise<number> {

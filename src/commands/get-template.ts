@@ -4,6 +4,7 @@ import { logger, redact } from '../logger.js';
 import { getTemplateClient, mapTemplateHttpError } from '../api/template-client.js';
 import { metricsLines } from '../format-cost.js';
 import type { GetTemplateOptions } from '../types.js';
+import { printable, prose } from '../printable.js';
 
 const TIMEOUT_HINT = 'It is retryable — try again shortly.';
 
@@ -26,16 +27,17 @@ function printSummary(t: LlmRequestTemplateDetail): void {
   for (const { key, label } of SUMMARY_FIELDS) {
     const v = t[key];
     if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
-      logger.info(`${label}: ${v}`);
+      logger.info(`${label}: ${printable(String(v))}`);
     }
   }
   // Printed in full rather than truncated: a partial regex is misleading, and `logger.info`
   // already strips ANSI escapes from server-supplied text before it reaches the terminal.
+  // `prose` keeps the line breaks but quotes a lone `\r`, which would overwrite the line.
   if (t.user_prompt_pattern) {
-    logger.info(`\nUser Prompt Pattern\n-------------------\n${t.user_prompt_pattern}`);
+    logger.info(`\nUser Prompt Pattern\n-------------------\n${prose(t.user_prompt_pattern)}`);
   }
   if (t.system_prompt_pattern) {
-    logger.info(`\nSystem Prompt Pattern\n---------------------\n${t.system_prompt_pattern}`);
+    logger.info(`\nSystem Prompt Pattern\n---------------------\n${prose(t.system_prompt_pattern)}`);
   }
   if (t.metrics) {
     logger.info(`\nMetrics\n-------\n${metricsLines(t.metrics).join('\n')}`);

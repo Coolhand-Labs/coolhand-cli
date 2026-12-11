@@ -1,4 +1,5 @@
 import type { LlmMetrics } from 'coolhand-node';
+import { printable } from './printable.js';
 
 /**
  * USD with 4 decimals, or `n/a` when the server could not price it (`null`). A positive cost that
@@ -16,7 +17,7 @@ export function formatCost(cost: number | null | undefined): string {
 export function metricsLines(m: LlmMetrics): string[] {
   const window = typeof m.days_back === 'number' ? `last ${m.days_back} days, ` : '';
   return [
-    `Window: ${window}${m.since} → ${m.until}`,
+    `Window: ${window}${printable(String(m.since))} → ${printable(String(m.until))}`,
     `Requests: ${m.request_count} (${m.failure_count} failed)`,
     `Total cost: ${formatCost(m.total_cost)} (${m.priced_request_count} priced requests)`,
     `Tokens: ${m.total_input_tokens} in / ${m.total_output_tokens} out`,

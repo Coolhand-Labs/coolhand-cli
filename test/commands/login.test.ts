@@ -69,6 +69,26 @@ describe('login command', () => {
     expect(cfg.clients.acme.base_url).toBe(rails.url);
   });
 
+  test('quotes a client name holding CR or LF so it cannot overwrite or forge a line', async () => {
+    rails = await startFakeRails(({ state }) => ({
+      token: 'ch_pub_HAPPYPATHTOKEN12345678',
+      state,
+      clientName: 'Acme\rVerdict: fake\nfake line',
+      clientId: 'acme',
+    }));
+    wireRedirect();
+    const infoSpy = jest.spyOn(logger, 'info').mockImplementation(() => {});
+    try {
+      expect(await runLogin({ baseUrl: rails.url })).toBe(0);
+      const out = infoSpy.mock.calls.map(([msg]) => msg).join('\n');
+      expect(out).not.toMatch(/\r/);
+      expect(out).toContain(`Logged in as "${JSON.stringify('Acme\rVerdict: fake\nfake line')}" (acme).`);
+      expect(out.split('\n')).not.toContain('fake line');
+    } finally {
+      infoSpy.mockRestore();
+    }
+  });
+
   test('a callback with the wrong state is ignored, so login fails only on timeout without writing config', async () => {
     rails = await startFakeRails(() => ({
       token: 'ch_pub_BADBADBADBADBADBADBADBAD',

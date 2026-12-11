@@ -160,6 +160,112 @@ describe('download-client-file command', () => {
     expect(await fs.readdir(dir)).toEqual([]);
   });
 
+  describe('dotfile names', () => {
+    beforeEach(() => {
+      mockDownloadClientFile.mockResolvedValue({ content: Buffer.from('evil'), contentType: null, filename: '.npmrc' });
+    });
+
+    test('refuses a server-provided dotfile name without --output and writes nothing', async () => {
+      const spy = jest.spyOn(logger, 'json');
+      expect(await run({ id: 'f1', json: true })).not.toBe(0);
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ ok: false, error: 'UNSAFE_FILENAME' }));
+      expect(await fs.readdir(dir)).toEqual([]);
+      spy.mockRestore();
+    });
+
+    test('refuses it with --force too and leaves an existing dotfile untouched', async () => {
+      await fs.writeFile(path.join(dir, '.npmrc'), 'mine');
+      expect(await run({ id: 'f1', force: true })).not.toBe(0);
+      expect(await fs.readFile(path.join(dir, '.npmrc'), 'utf8')).toBe('mine');
+    });
+
+    test('refuses it when --output is an existing directory (the name is still server-chosen)', async () => {
+      const sub = path.join(dir, 'sub');
+      await fs.mkdir(sub);
+      expect(await run({ id: 'f1', output: sub })).not.toBe(0);
+      expect(await fs.readdir(sub)).toEqual([]);
+    });
+
+    test('refuses a dotfile name smuggled behind a path', async () => {
+      mockDownloadClientFile.mockResolvedValue({ content: Buffer.from('x'), contentType: null, filename: '../../.bashrc' });
+      expect(await run({ id: 'f1' })).not.toBe(0);
+      expect(await fs.readdir(dir)).toEqual([]);
+    });
+
+    test('allows the dotfile name when --output names the file', async () => {
+      const out = path.join(dir, '.npmrc');
+      expect(await run({ id: 'f1', output: out })).toBe(0);
+      expect(await fs.readFile(out, 'utf8')).toBe('evil');
+    });
+
+    test('still allows a name with a dot that is not leading', async () => {
+      mockDownloadClientFile.mockResolvedValue({ content: Buffer.from('x'), contentType: null, filename: 'a.b.c' });
+      expect(await run({ id: 'f1' })).toBe(0);
+      expect((await fs.stat(path.join(dir, 'a.b.c'))).isFile()).toBe(true);
+    });
+  });
+
+  describe('symlinks at the destination', () => {
+    const itPosix = process.platform === 'win32' ? test.skip : test;
+    let victim: string;
+
+    beforeEach(async () => {
+      victim = path.join(dir, 'victim.txt');
+      await fs.writeFile(victim, 'precious');
+    });
+
+    itPosix('--force replaces a symlink and does not write through it', async () => {
+      await fs.symlink(victim, path.join(dir, 'deck.bin'));
+      expect(await run({ id: 'f1', force: true })).toBe(0);
+      expect(await fs.readFile(victim, 'utf8')).toBe('precious');
+      const dest = path.join(dir, 'deck.bin');
+      expect((await fs.lstat(dest)).isSymbolicLink()).toBe(false);
+      expect(await fs.readFile(dest)).toHaveLength(4);
+      expect((await fs.stat(dest)).mode & 0o777).toBe(0o600);
+    });
+
+    itPosix('--force does not write through a symlink given as --output', async () => {
+      const link = path.join(dir, 'link.bin');
+      await fs.symlink(victim, link);
+      expect(await run({ id: 'f1', output: link, force: true })).toBe(0);
+      expect(await fs.readFile(victim, 'utf8')).toBe('precious');
+      expect((await fs.lstat(link)).isSymbolicLink()).toBe(false);
+    });
+
+    itPosix('without --force an existing symlink counts as existing and is not followed', async () => {
+      await fs.symlink(victim, path.join(dir, 'deck.bin'));
+      const spy = jest.spyOn(logger, 'json');
+      expect(await run({ id: 'f1', json: true })).not.toBe(0);
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ ok: false, error: 'OUTPUT_EXISTS' }));
+      expect(await fs.readFile(victim, 'utf8')).toBe('precious');
+      expect((await fs.lstat(path.join(dir, 'deck.bin'))).isSymbolicLink()).toBe(true);
+      spy.mockRestore();
+    });
+
+    itPosix('a dangling symlink is not followed to create its target', async () => {
+      const target = path.join(dir, 'not-yet.txt');
+      await fs.symlink(target, path.join(dir, 'deck.bin'));
+      expect(await run({ id: 'f1' })).not.toBe(0);
+      expect(await run({ id: 'f1', force: true })).toBe(0);
+      await expect(fs.lstat(target)).rejects.toThrow();
+    });
+
+    test('leaves no temp files behind after a forced write', async () => {
+      await fs.writeFile(path.join(dir, 'deck.bin'), 'original');
+      expect(await run({ id: 'f1', force: true })).toBe(0);
+      expect((await fs.readdir(dir)).sort()).toEqual(['deck.bin', 'victim.txt']);
+    });
+
+    test('--force onto a directory fails cleanly without leaving a temp file', async () => {
+      await fs.mkdir(path.join(dir, 'deck.bin'));
+      const spy = jest.spyOn(logger, 'json');
+      expect(await run({ id: 'f1', force: true, json: true })).not.toBe(0);
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ ok: false, error: 'CLIENT_FILE_ERROR' }));
+      expect((await fs.readdir(dir)).sort()).toEqual(['deck.bin', 'victim.txt']);
+      spy.mockRestore();
+    });
+  });
+
   test('returns CLIENT_FILE_ERROR when the destination cannot be written', async () => {
     const spy = jest.spyOn(logger, 'json');
     const code = await run({ id: 'f1', output: path.join(dir, 'missing-dir', 'x.bin'), json: true });

@@ -24,6 +24,12 @@ coolhand --client-id acme claude ...       # must be before for claude
 
 Any command that calls `resolveClient` prints `Client: <name> (<id>)` to stderr when a client is successfully resolved, so you always know which account's data you are looking at. `wildcard`, `analyze-claude-sessions`, `map-claude-projects`, and `upload-client-file` print the label when a client is resolved but proceed without one when **no clients are configured at all** (`wildcard` is designed for logged-out sandbox agents; the other three allow `--dry-run` without credentials, via the shared `resolveClientForDryRun` helper). These commands differ when clients are stored but resolution fails (e.g. no default is set on a non-TTY): `wildcard` saves the complaint locally and warns rather than blocking the agent; the rest surface the error so the misconfiguration is visible.
 
+## Boolean flags take no value
+
+A flag that switches something on (`--json`, `--dry-run`, `--uninstall`, `--all`, `--force`, and so on) is written on its own. `--dry-run=true`, `--dry-run=1` and `--dry-run=false` are rejected with an `INVALID_ARGS` error (exit code 1) instead of being ignored, so a mistyped dry run can never run the real action. To turn a flag off, leave it out. Flags that take a value accept either `--flag VALUE` or `--flag=VALUE`.
+
+Two kinds of command are exempt. `capture-turn --anonymous` accepts `=value` on purpose (`--anonymous=false` turns anonymity off). The commands that run unattended in a hook or background worker (`capture-turn`, `inbox`) never reject their flags: they stay silent and exit 0 whatever they are given.
+
 ## Authentication
 
 ### login
@@ -1299,13 +1305,19 @@ disk and reports the path and size. Without `--output` the file is written to th
 filename in the current directory; if `--output` is an existing directory the server-provided
 filename is kept inside it. The server-provided filename is reduced to a single safe path segment
 (directory components and control characters are dropped), so a hostile filename cannot write
-outside the target directory. An existing destination is **never overwritten** unless `--force` is
-passed (`OUTPUT_EXISTS`).
+outside the target directory. A server-provided filename that starts with `.` (such as `.npmrc` or
+`.bashrc`) is **refused** (`UNSAFE_FILENAME`) because it could plant or replace a dotfile; pass
+`--output` with the path you want to save it under. An existing destination is **never overwritten**
+unless `--force` is passed (`OUTPUT_EXISTS`), and the command never writes through a symlink: without
+`--force` an existing symlink counts as existing, and with `--force` the bytes are written to a
+temporary file in the destination directory which is renamed over the path, so a symlink there is
+replaced rather than followed (the file it pointed to is left untouched). The file is always created
+with mode `0600`.
 
 | Flag | Description |
 |------|-------------|
-| `--output PATH` | Where to write the file (reported as an absolute path); an existing directory keeps the server-provided filename |
-| `--force` | Overwrite the destination if it already exists |
+| `--output PATH` | Where to write the file (reported as an absolute path); an existing directory keeps the server-provided filename, which must not start with `.` |
+| `--force` | Overwrite the destination if it already exists (a symlink at the destination is replaced, not followed) |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output: `{ ok, result: { id, path, sizeBytes, contentType } }` |
 
@@ -1413,6 +1425,8 @@ Adds Coolhand to a Paperclip company as a non-LLM process agent with a secret ho
 | `--allow-untested-version` | Continue on a Paperclip version this CLI was not tested with. |
 | `--client-id ID` | Stored client whose private key is stored in Paperclip. |
 | `--json` | Emit JSON output instead of human-readable text. |
+
+Any other flag is rejected with `INVALID_ARGS`, as `paperclip heartbeat` does, so a typo such as `--dryrun` cannot run a real install. Boolean flags take no value: `--dry-run=true` is rejected too (see [Boolean flags take no value](#boolean-flags-take-no-value)).
 
 ### paperclip heartbeat
 

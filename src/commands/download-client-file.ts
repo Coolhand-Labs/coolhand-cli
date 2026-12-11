@@ -1,5 +1,6 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
+import { randomBytes } from 'crypto';
 import type { DownloadedClientFile } from 'coolhand-node';
 import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
@@ -20,11 +21,41 @@ export function safeFilename(raw: string | null, fallback: string): string {
 
 async function resolveDestination(opts: DownloadClientFileOptions, downloaded: DownloadedClientFile): Promise<string> {
   const filename = safeFilename(downloaded.filename, safeFilename(`client-file-${opts.id}`, 'client-file'));
-  if (opts.output === undefined) {
-    return path.resolve(filename);
+  const output = opts.output;
+  const existing = output === undefined ? null : await fs.stat(output).catch(() => null);
+  if (output !== undefined && !existing?.isDirectory()) {
+    return path.resolve(process.cwd(), output);
   }
-  const existing = await fs.stat(opts.output).catch(() => null);
-  return path.resolve(existing?.isDirectory() ? path.join(opts.output, filename) : opts.output);
+  // The name is server-chosen here (cwd, or inside an --output directory). A leading dot would let
+  // one client admin plant or replace `.npmrc`, `.bashrc`, `.envrc` and the like for another.
+  if (filename.startsWith('.')) {
+    throw new CliError(
+      'UNSAFE_FILENAME',
+      `Refusing to write the server-provided filename "${filename}": names starting with "." are not allowed. Use --output to choose the path.`
+    );
+  }
+  return path.resolve(process.cwd(), output === undefined ? filename : path.join(output, filename));
+}
+
+/**
+ * Writes `content` to `destination` without ever following a symlink at that path. Without `force`,
+ * `wx` (O_CREAT|O_EXCL) fails with EEXIST on any existing entry, including a symlink. With `force`,
+ * the bytes go to a temp file in the same directory which is renamed over the destination, so an
+ * existing symlink is replaced rather than written through (the same approach as `writeEnvKey`).
+ */
+async function writeNoFollow(destination: string, content: Buffer, force: boolean): Promise<void> {
+  if (!force) {
+    await fs.writeFile(destination, content, { flag: 'wx', mode: 0o600 });
+    return;
+  }
+  const tmpPath = path.join(path.dirname(destination), `.${path.basename(destination)}.${randomBytes(6).toString('hex')}.tmp`);
+  try {
+    await fs.writeFile(tmpPath, content, { flag: 'wx', mode: 0o600 });
+    await fs.rename(tmpPath, destination);
+  } catch (err) {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
 }
 
 export async function run(opts: DownloadClientFileOptions): Promise<number> {
@@ -40,8 +71,7 @@ export async function run(opts: DownloadClientFileOptions): Promise<number> {
 
     const destination = await resolveDestination(opts, downloaded);
     try {
-      // 'wx' fails atomically if the path exists, so a concurrent file is never clobbered without --force.
-      await fs.writeFile(destination, downloaded.content, { flag: opts.force ? 'w' : 'wx', mode: 0o600 });
+      await writeNoFollow(destination, downloaded.content, opts.force === true);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
         throw new CliError(
