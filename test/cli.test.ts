@@ -56,6 +56,9 @@ jest.mock('../src/commands/get-step-template.js', () => ({
 jest.mock('../src/commands/list-experiments.js', () => ({
   run: jest.fn().mockResolvedValue(0),
 }));
+jest.mock('../src/commands/get-apprentice-comparison.js', () => ({
+  run: jest.fn().mockResolvedValue(0),
+}));
 jest.mock('../src/commands/get-experiment.js', () => ({
   run: jest.fn().mockResolvedValue(0),
   runByKey: jest.fn().mockResolvedValue(0),
@@ -140,6 +143,7 @@ import { run as runGetTemplateCommand } from '../src/commands/get-template.js';
 import { run as runListStepTemplatesCommand } from '../src/commands/list-step-templates.js';
 import { run as runGetStepTemplateCommand } from '../src/commands/get-step-template.js';
 import { run as runListExperimentsCommand } from '../src/commands/list-experiments.js';
+import { run as runGetApprenticeComparisonCommand } from '../src/commands/get-apprentice-comparison.js';
 import {
   run as runGetExperimentCommand,
   runByKey as runGetExperimentByKeyCommand,
@@ -901,6 +905,52 @@ describe('run', () => {
     (runListExperimentsCommand as jest.Mock).mockClear();
     expect(await run(['list-experiments', flag, value])).toBe(1);
     expect(runListExperimentsCommand).not.toHaveBeenCalled();
+  });
+
+  test('get-apprentice-comparison forwards its flags to the command, --per as `per`', async () => {
+    const code = await run([
+      'get-apprentice-comparison',
+      '--workload-id', 'wl_1',
+      '--since', '2026-12-01T00:00:00+02:00',
+      '--until', '2026-12-08T00:00:00Z',
+      '--category', 'both_wrong',
+      '--answer-key', 'category_id',
+      '--page', '2',
+      '--per', '50',
+      '--client-id', 'c1',
+      '--json',
+    ]);
+    expect(code).toBe(0);
+    expect(runGetApprenticeComparisonCommand).toHaveBeenCalledWith({
+      workloadId: 'wl_1',
+      since: '2026-12-01T00:00:00+02:00',
+      until: '2026-12-08T00:00:00Z',
+      category: 'both_wrong',
+      answerKey: 'category_id',
+      page: 2,
+      per: 50,
+      clientId: 'c1',
+      json: true,
+    });
+  });
+
+  test('get-apprentice-comparison with no flags sends no options', async () => {
+    await run(['get-apprentice-comparison']);
+    expect(runGetApprenticeComparisonCommand).toHaveBeenLastCalledWith({});
+  });
+
+  test.each([
+    [['extra']],
+    [['--category', 'bogus']],
+    [['--per', '101']],
+    [['--per', '0']],
+    [['--page', '0']],
+    [['--per-page', '10']],
+    [['--since']],
+  ])('get-apprentice-comparison rejects %j with exit 1', async (args) => {
+    (runGetApprenticeComparisonCommand as jest.Mock).mockClear();
+    expect(await run(['get-apprentice-comparison', ...args])).toBe(1);
+    expect(runGetApprenticeComparisonCommand).not.toHaveBeenCalled();
   });
 
   test('get-experiment forwards the id', async () => {

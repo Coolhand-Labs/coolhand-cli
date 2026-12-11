@@ -588,6 +588,40 @@ can't be reopened. Works on detected tests too. An unknown or mistyped flag is r
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
 
+## Apprentice comparison
+
+A Squishling "apprentice" is an LLM that shadows a Ruby implementation (the champion), which still answers
+every call. This command compares the two using what people did with the champion's answers.
+
+### get-apprentice-comparison
+
+```bash
+coolhand get-apprentice-comparison [--workload-id ID] [--since TS] [--until TS] [--category VALUE]
+                                   [--answer-key KEY] [--page N] [--per N] [--client-id ID] [--json]
+```
+
+Requires a **private** key (`coolhand login --scope private`); a public key is rejected. Text output is a
+short summary (window, calls, agreement rate, and the verdict with the apprentice and champion counts),
+one row per example on the requested page, and a pagination line. The `--json` result is
+`{ summary, examples, pagination }`; `pagination` counts `examples`, not `summary`. A window with no
+apprentice calls is a normal result with `calls` of `0` and no examples. The verdict is the server's sign
+test and is `insufficient_data` until enough calls were settled by a person's action. An unknown flag, a
+stray argument or an unknown `--category` is rejected as `INVALID_ARGS` before any request; a bad
+`--workload-id`, `--since` or `--until` comes back from the server as a `422` with its field errors, and a
+`504` (the comparison timed out) says to shorten the window or pass `--workload-id`.
+
+| Flag | Description |
+|------|-------------|
+| `--workload-id ID` | Only calls of one workload, by workload hashid |
+| `--since TS` | Start of the window, ISO8601 (default: 30 days before `--until`) |
+| `--until TS` | End of the window, ISO8601 (default: now). The window is at most 180 days |
+| `--category VALUE` | Only list examples with this outcome (`summary` is unaffected): `both_right`, `apprentice_right`, `champion_right`, `both_wrong`, `weak_negative`, `unresolved_disagreement` or `agreement_unlabelled` |
+| `--answer-key KEY` | The answer field to compare (default: the first field ending in `_id`) |
+| `--page N` | Page of examples (default: 1) |
+| `--per N` | Examples per page (default: 25, max: 100) |
+| `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
+| `--json` | Emit JSON output |
+
 ## Help center
 
 Read the Coolhand help center (the same pages served at `/help` and `/updates`) from the terminal.
