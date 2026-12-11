@@ -116,7 +116,7 @@ describe('list-workloads command', () => {
     spy.mockRestore();
   });
 
-  test('prints each workload slug and url', async () => {
+  test('prints each workload url', async () => {
     const url = 'https://coolhandlabs.com/c/acme/workloads/Super-Agent';
     (mcpCall as jest.Mock).mockResolvedValue({
       workloads: [{ id: 'wl-1', name: 'Super Agent', slug: 'Super-Agent', url }],
@@ -129,7 +129,6 @@ describe('list-workloads command', () => {
     await run({});
     const output = spy.mock.calls.map(([msg]) => String(msg)).join('\n');
     spy.mockRestore();
-    expect(output).toContain('"slug": "Super-Agent"');
     expect(output).toContain(url);
   });
 

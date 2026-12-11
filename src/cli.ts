@@ -516,7 +516,7 @@ const COMMANDS: CommandMeta[] = [
   },
   {
     name: 'list-workloads',
-    oneLiner: 'List workloads, with their slug and dashboard url, with optional name search and pagination',
+    oneLiner: 'List workloads (with slug and dashboard url), optionally filtered by name and paginated',
     usage: 'coolhand list-workloads [options]',
     options: [
       { flag: '--search TEXT', description: 'Filter by name substring (case-insensitive)' },
@@ -544,7 +544,7 @@ const COMMANDS: CommandMeta[] = [
     oneLiner: 'Update an existing workload',
     usage: 'coolhand update-workload --id <id> [options]',
     options: [
-      { flag: '--id ID', description: 'Workload ID (required)' },
+      { flag: '--id ID', description: 'Workload hashid (required); a slug is not accepted here' },
       { flag: '--name VALUE', description: 'New name (not allowed for system workloads)' },
       { flag: '--description VALUE', description: 'New description' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },

@@ -118,7 +118,7 @@ describe('search-workloads command', () => {
     });
     const output = await captureInfo(() => run({}));
     expect(output).toContain('    url https://coolhandlabs.com/c/acme/workloads/Agent-Engineering');
-    expect(output.match(/url /g)).toHaveLength(1);
+    expect(output.match(/^ {4}url /gm)).toHaveLength(1);
   });
 
   test('prints the metrics summary under each workload with --include-metrics', async () => {

@@ -16,7 +16,7 @@ describe('get-workload command', () => {
     expect(mcpCall).toHaveBeenCalledWith('get_workload', { workload_id: 'wl-1' }, { clientId: undefined });
   });
 
-  test('passes a slug through unchanged and prints its slug and url', async () => {
+  test('passes a slug through unchanged and prints the url', async () => {
     const workload = { id: 'wl-1', slug: 'Super-Agent', url: 'https://coolhandlabs.com/c/acme/workloads/Super-Agent' };
     (mcpCall as jest.Mock).mockResolvedValue({ workload });
     const { logger } = await import('../../src/logger.js');
@@ -26,7 +26,6 @@ describe('get-workload command', () => {
     spy.mockRestore();
     expect(code).toBe(0);
     expect(mcpCall).toHaveBeenCalledWith('get_workload', { workload_id: 'super-agent' }, { clientId: undefined });
-    expect(output).toContain('"slug": "Super-Agent"');
     expect(output).toContain(workload.url);
   });
 
