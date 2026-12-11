@@ -59,6 +59,9 @@ export async function run(opts: SearchWorkloadsOptions): Promise<number> {
         logger.info(
           `${w.id}  ${w.name}  (${w.template_count} templates, ${w.log_count} logs)`
         );
+        if (w.url) {
+          logger.info(`    url ${w.url}`);
+        }
         for (const t of w.templates ?? []) {
           logger.info(`    template ${t.id}  ${t.name}${t.status ? ` (${t.status})` : ''}`);
         }

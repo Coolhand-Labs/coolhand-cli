@@ -164,7 +164,7 @@ coolhand list-workloads [--search TEXT] [--page N] [--per-page N]
                         [--include-templates] [--client-id ID] [--json]
 ```
 
-Lists workloads with optional filtering and pagination.
+Lists workloads with optional filtering and pagination. Each workload carries a `slug` and a canonical dashboard `url` (for example `https://coolhandlabs.com/c/<client>/workloads/Super-Agent`). Both can be absent on a server that predates slugs, and `slug` is `null` on a workload the server has not backfilled yet.
 
 | Flag | Description |
 |------|-------------|
@@ -212,9 +212,9 @@ workload (the same numbers the dashboard shows). Requires a **private** key
 (`coolhand login --scope private`) and a backend that carries the cost-report API; an older server
 ignores the new parameters. `list-workloads` uses the MCP path and is unchanged.
 
-Without `--include-metrics`, each workload prints as one line: hashid, name, and template/log counts
-(with `--include-templates`, each template follows as `id  name (status)`; routing patterns are in
-`--json`). With `--include-metrics`, the metrics window, request count, failures, total cost (4 decimals, `n/a` when nothing in the
+Without `--include-metrics`, each workload prints as one line: hashid, name, and template/log counts,
+followed by its dashboard `url` line when the server returns one (with `--include-templates`, each
+template follows as `id  name (status)`; routing patterns are in `--json`). With `--include-metrics`, the metrics window, request count, failures, total cost (4 decimals, `n/a` when nothing in the
 window could be priced), priced requests, and input/output tokens follow. `--json` returns the SDK result
 (`{ workloads, pagination }`, wire field names) unchanged inside the usual `{ ok, result }` envelope.
 
@@ -278,14 +278,17 @@ coolhand get-realized-savings --json
 ### get-workload
 
 ```bash
-coolhand get-workload --id <id> [--client-id ID] [--json]
+coolhand get-workload --id <id-or-slug> [--client-id ID] [--json]
 ```
 
-Fetches a single workload by ID.
+Fetches a single workload by hashid **or slug**. The slug is the last segment of the workload's dashboard
+`url` and is matched case-insensitively, so `coolhand get-workload --id Super-Agent` works. The output
+includes the workload's `slug` and `url`. A slug changes when the workload is renamed, so keep the `id`
+hashid for anything you store. `update-workload` still takes the hashid only, never a slug.
 
 | Flag | Description |
 |------|-------------|
-| `--id ID` | Workload ID (required) |
+| `--id ID` | Workload hashid or slug (required) |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
 

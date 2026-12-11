@@ -116,6 +116,23 @@ describe('list-workloads command', () => {
     spy.mockRestore();
   });
 
+  test('prints each workload slug and url', async () => {
+    const url = 'https://coolhandlabs.com/c/acme/workloads/Super-Agent';
+    (mcpCall as jest.Mock).mockResolvedValue({
+      workloads: [{ id: 'wl-1', name: 'Super Agent', slug: 'Super-Agent', url }],
+      total: 1,
+      page: 1,
+      per_page: 25,
+    });
+    const { logger } = await import('../../src/logger.js');
+    const spy = jest.spyOn(logger, 'info');
+    await run({});
+    const output = spy.mock.calls.map(([msg]) => String(msg)).join('\n');
+    spy.mockRestore();
+    expect(output).toContain('"slug": "Super-Agent"');
+    expect(output).toContain(url);
+  });
+
   test('returns non-zero exit and emits JSON error when json flag set on CliError', async () => {
     const { CliError } = await import('../../src/errors.js');
     (mcpCall as jest.Mock).mockRejectedValue(new CliError('MCP_ERROR', 'something failed'));

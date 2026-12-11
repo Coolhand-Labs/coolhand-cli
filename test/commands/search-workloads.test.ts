@@ -108,6 +108,19 @@ describe('search-workloads command', () => {
     expect(output).not.toContain('Requests:');
   });
 
+  test('prints the dashboard url under each workload, and nothing when the server omits it', async () => {
+    mockSearchWorkloads.mockResolvedValue({
+      workloads: [
+        { ...workload, slug: 'Agent-Engineering', url: 'https://coolhandlabs.com/c/acme/workloads/Agent-Engineering' },
+        { ...workload, id: 'k8z184s5lox7', name: 'Old', slug: null },
+      ],
+      pagination,
+    });
+    const output = await captureInfo(() => run({}));
+    expect(output).toContain('    url https://coolhandlabs.com/c/acme/workloads/Agent-Engineering');
+    expect(output.match(/url /g)).toHaveLength(1);
+  });
+
   test('prints the metrics summary under each workload with --include-metrics', async () => {
     mockSearchWorkloads.mockResolvedValue({ workloads: [{ ...workload, metrics }], pagination });
     const output = await captureInfo(() => run({ includeMetrics: true }));
