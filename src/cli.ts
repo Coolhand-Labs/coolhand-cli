@@ -315,7 +315,7 @@ const COMMANDS: CommandMeta[] = [
       { flag: '--daily-cap N', description: 'Most implementation issues the heartbeat opens per day, saved for it (default: 3)' },
       { flag: '--webhook', description: 'Also add a webhook trigger; its URL and secret are shown once' },
       { flag: '--skill NAME', description: 'Skill to import from Coolhand-Labs/skills (repeatable; default: coolhand-triage)' },
-      { flag: '--uninstall', description: 'Remove the agent, routine and secret; issues are left alone' },
+      { flag: '--uninstall', description: 'Remove the agent, routine and secret; issues are left alone (a terminated agent may remain)' },
       { flag: '--adopt', description: 'Take over the one existing routine and secret with the Coolhand names that were not created by this command (the secret value is replaced); they are then marked as managed' },
       { flag: '--dry-run', description: 'Print the planned changes and API calls without changing anything' },
       { flag: '--allow-untested-version', description: 'Continue on a Paperclip version this CLI was not tested with' },
