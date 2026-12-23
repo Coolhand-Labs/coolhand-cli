@@ -46,6 +46,12 @@ pnpm start -- --mode=discover
 Optional environment overrides: `MODEL` (default `claude-sonnet-4-6`),
 `MAX_TURNS` (default `12`).
 
+Before the agent runs, the harness checks that `coolhand help wildcard` does not
+ask agents for reasoning or thinking text (`--thinking` is deprecated; evidence
+is attached from the session transcript automatically) and exits `1` if it does.
+That check needs no API key. The sandbox has no session transcript, so the
+report here is filed without evidence.
+
 ## Safety
 
 The agent runs model-generated shell commands, so the harness restricts them to

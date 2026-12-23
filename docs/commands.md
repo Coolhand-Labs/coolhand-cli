@@ -1448,7 +1448,7 @@ What the Coolhand agent that `paperclip install` creates runs on each routine fi
 ### wildcard / complaint-box / report-blocker
 
 ```bash
-coolhand wildcard --complaint "..." --agent-name "..." [--thinking "..."] [--log-id ID] [--client-id ID] [--json]
+coolhand wildcard --complaint "..." --agent-name "..." [--no-evidence] [--log-id ID] [--client-id ID] [--json]
 ```
 
 `complaint-box` and `report-blocker` are aliases for `wildcard`.
@@ -1459,10 +1459,15 @@ When an agent is blocked — because a capability does not exist in its environm
 |------|-------------|
 | `--complaint` | Required. Description of what the agent cannot do, or why the task would take too long |
 | `--agent-name` | Required (or set `COOLHAND_AGENT_NAME`). Name of the calling agent |
-| `--thinking` | Optional. Reasoning that led to the blocker |
+| `--no-evidence` | Don't attach the session's recent turns to the report as evidence (see below) |
+| `--thinking TEXT` | **Deprecated.** Not needed: evidence is attached automatically. Still accepted for backward compatibility, and when given it is sent as the evidence instead of the transcript |
 | `--log-id ID` | Optional. Ties the complaint to a specific LLM request log |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
+
+**Evidence.** The agent supplies only `--complaint`. `wildcard` looks for the transcript of the session it is running in and, when it finds one, sends the last few turns (up to six exchanges, 8,000 characters in all, newest kept) as the report's `original_output`. That is the user prompts, the assistant's text, the tool calls (name and input, capped) and any tool errors. The agent's thinking blocks are not included. Every string is run through the secret scrubber before it is capped, and redaction is pattern-based, so it catches likely secrets, not everything. The transcript is found from `CLAUDE_CODE_SESSION_ID` (Claude Code) or `CURSOR_TRANSCRIPT_PATH` (Cursor) when set; otherwise the most recently written transcript of Claude Code (for the current directory), Claude Cowork or GitHub Copilot is used, but only if it was written in the last 10 minutes. With no transcript the report is filed without evidence. Pass `--no-evidence`, or set `COOLHAND_CAPTURE_DISABLED=1`, to attach nothing.
+
+**Reference number.** When the server's response includes a reference number for the report, it is printed after the de-loop message (`Reference: <ref>`) and returned as `reference` in `--json` output (`null` when there is none).
 
 ### capture-turn
 

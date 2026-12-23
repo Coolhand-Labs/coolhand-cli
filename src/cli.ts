@@ -139,7 +139,7 @@ interface CommandMeta {
   notes?: string;
 }
 
-const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version', 'repo-auto', 'adopt', 'bind-key-to-lead']);
+const BOOLEAN_FLAGS = new Set(['all', 'help', 'h', 'json', 'version', 'v', 'dry-run', 'include-archived', 'include-system', 'include-templates', 'full', 'matched', 'unmatched', 'include-thinking', 'include-turn-metrics', 'unmatched-only', 'include-prompts', 'include-total', 'include-metrics', 'no-metrics', 'include-deprecated', 'force', 'check', 'anonymous', 'no-declare', 'webhook', 'uninstall', 'allow-untested-version', 'repo-auto', 'adopt', 'bind-key-to-lead', 'no-evidence']);
 
 /**
  * Boolean flags that accept `--flag=value` on purpose. `capture-turn --anonymous=false` is how a
@@ -347,7 +347,8 @@ const COMMANDS: CommandMeta[] = [
         description: 'What capability is missing, or why the task would take too long (required)',
       },
       { flag: '--agent-name NAME', description: 'Identifier for the calling agent (or set COOLHAND_AGENT_NAME)' },
-      { flag: '--thinking TEXT', description: 'Optional reasoning/context that led to the blocker' },
+      { flag: '--no-evidence', description: "Don't attach the session's recent turns to the report as evidence" },
+      { flag: '--thinking TEXT', description: 'Deprecated: not needed, evidence is attached automatically. Still accepted' },
       { flag: '--log-id N', description: 'Optional LLM request log id this blocker relates to' },
       { flag: '--client-id ID', description: 'Use a specific stored client' },
       { flag: '--json', description: 'Emit JSON output instead of human-readable text' },
@@ -2693,6 +2694,9 @@ function wildcardOptions(parsed: ParsedArgs): ComplaintBoxOptions {
   const opts: ComplaintBoxOptions = { complaint, agentName };
   if (typeof parsed.flags.thinking === 'string') {
     opts.thinking = parsed.flags.thinking;
+  }
+  if (parsed.flags['no-evidence'] === true) {
+    opts.noEvidence = true;
   }
   if (typeof parsed.flags['log-id'] === 'string') {
     const n = parseInt(parsed.flags['log-id'], 10);
