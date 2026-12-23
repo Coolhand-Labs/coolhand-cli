@@ -1,9 +1,9 @@
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { readEvents } from '../hooks/adapters/copilot.js';
-import { readTail, TRANSCRIPT_TAIL_BYTES } from '../hooks/adapters/shared.js';
-import { cleanText } from './blocks.js';
+import { readTail } from '../hooks/adapters/shared.js';
+import { cleanText, sanitizeInput } from './blocks.js';
+import { redactSecrets } from './redact-secrets.js';
 import { defaultProjectsDir, parseExchanges, type Exchange } from './claude-scanner.js';
 import { defaultCoworkSessionsDir } from './cowork-scanner.js';
 import { parseCopilotExchanges } from './copilot-scanner.js';
@@ -34,6 +34,7 @@ export interface LocateOptions {
   /** A transcript last written longer ago than this is not a live session. */
   maxAgeMs?: number;
   claudeDir?: string;
+  cursorDir?: string;
   coworkDir?: string;
   copilotDir?: string;
 }
@@ -45,10 +46,14 @@ export const LIVE_WINDOW_MS = 10 * 60 * 1000;
 export const EVIDENCE_EXCHANGES = 6;
 export const EVIDENCE_MAX_CHARS = 8000;
 
+/** Only the last few exchanges are used, so only the end of the transcript is read. */
+const EVIDENCE_TAIL_BYTES = 1024 * 1024;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const USER_CHARS = 1500;
 const ASSISTANT_CHARS = 2000;
 const TOOL_CHARS = 300;
+/** Extra characters redacted before a long text is cut, so a cut never lands inside a secret. */
+const REDACT_MARGIN_CHARS = 20_000;
 
 export function defaultCopilotSessionsDir(): string {
   return path.join(os.homedir(), '.copilot', 'session-state');
@@ -56,7 +61,8 @@ export function defaultCopilotSessionsDir(): string {
 
 async function mtimeOf(file: string): Promise<number | undefined> {
   try {
-    const stat = await fs.stat(file);
+    // lstat, so a symlink is never followed: only a regular file counts as a transcript.
+    const stat = await fs.lstat(file);
     return stat.isFile() ? stat.mtimeMs : undefined;
   } catch {
     return undefined;
@@ -79,8 +85,9 @@ function claudeProjectFolder(cwd: string): string {
 /** Newest file among `candidates` that was written within the live window. */
 async function newest(candidates: Array<{ agent: LiveAgent; path: string }>, now: number, maxAgeMs: number): Promise<LiveTranscript | undefined> {
   let best: (LiveTranscript & { mtime: number }) | undefined;
-  for (const candidate of candidates) {
-    const mtime = await mtimeOf(candidate.path);
+  const mtimes = await Promise.all(candidates.map((candidate) => mtimeOf(candidate.path)));
+  for (const [i, candidate] of candidates.entries()) {
+    const mtime = mtimes[i];
     if (mtime === undefined || now - mtime > maxAgeMs) {
       continue;
     }
@@ -94,9 +101,9 @@ async function newest(candidates: Array<{ agent: LiveAgent; path: string }>, now
 /**
  * Find the transcript of the session this process is running inside. An exact answer wins: Claude
  * Code's session id in the environment (`CLAUDE_CODE_SESSION_ID`), or Cursor's transcript path
- * (`CURSOR_TRANSCRIPT_PATH`). Otherwise the most recently written transcript of any supported agent
- * is used, but only if it changed within the last few minutes; Claude Code's are limited to the
- * current directory's project. Never throws.
+ * (`CURSOR_TRANSCRIPT_PATH`). Otherwise the most recently written transcript of the current
+ * directory's Claude Code project is used, and failing that the newest Copilot or Cowork one; in
+ * either case only if it changed within the last few minutes. Never throws.
  */
 export async function findLiveTranscript(options: LocateOptions = {}): Promise<LiveTranscript | undefined> {
   try {
@@ -110,52 +117,70 @@ export async function findLiveTranscript(options: LocateOptions = {}): Promise<L
 
     const sessionId = env.CLAUDE_CODE_SESSION_ID?.trim();
     if (sessionId && SAFE_ID.test(sessionId)) {
-      for (const project of await listDir(claudeDir)) {
-        const file = path.join(claudeDir, project, `${sessionId}.jsonl`);
-        if ((await mtimeOf(file)) !== undefined) {
-          return { agent: 'claude', path: file };
-        }
+      const files = (await listDir(claudeDir)).map((project) => path.join(claudeDir, project, `${sessionId}.jsonl`));
+      const found = (await Promise.all(files.map((file) => mtimeOf(file)))).findIndex((mtime) => mtime !== undefined);
+      if (found >= 0) {
+        return { agent: 'claude', path: files[found] };
       }
+      // Claude Code told us exactly which session this is and it isn't on disk where expected: guessing
+      // could upload some other session's conversation, so no evidence is the safe answer.
+      return undefined;
     }
 
     const cursorPath = env.CURSOR_TRANSCRIPT_PATH?.trim();
-    if (cursorPath && path.isAbsolute(cursorPath) && (await mtimeOf(cursorPath)) !== undefined) {
-      return { agent: 'cursor', path: cursorPath };
+    if (cursorPath) {
+      // Whatever this file holds is uploaded, so it must look like a transcript: an absolute path to a
+      // regular `.jsonl` file under ~/.cursor. Real paths are compared, so a symlinked directory can't lead
+      // out of it, and mtimeOf refuses a symlinked file.
+      if (!path.isAbsolute(cursorPath) || !/\.jsonl$/i.test(cursorPath)) {
+        return undefined;
+      }
+      try {
+        const root = path.join(await fs.realpath(options.cursorDir ?? path.join(os.homedir(), '.cursor')), path.sep);
+        const real = path.join(await fs.realpath(path.dirname(cursorPath)), path.basename(cursorPath));
+        return real.startsWith(root) && (await mtimeOf(real)) !== undefined ? { agent: 'cursor', path: real } : undefined;
+      } catch {
+        return undefined;
+      }
     }
 
-    const candidates: Array<{ agent: LiveAgent; path: string }> = [];
+    // A Claude Code transcript of this directory's project is the best guess and wins over the agents whose
+    // transcripts can't be tied to a directory (Copilot, Cowork): those are only tried when it finds nothing.
     const projectDir = path.join(claudeDir, claudeProjectFolder(cwd));
-    for (const name of await listDir(projectDir)) {
-      if (name.endsWith('.jsonl')) {
-        candidates.push({ agent: 'claude', path: path.join(projectDir, name) });
-      }
+    const claude = (await listDir(projectDir)).filter((name) => name.endsWith('.jsonl')).map((name) => ({ agent: 'claude' as const, path: path.join(projectDir, name) }));
+    const fromClaude = await newest(claude, now, maxAgeMs);
+    if (fromClaude) {
+      return fromClaude;
     }
-    for (const id of await listDir(copilotDir)) {
-      candidates.push({ agent: 'copilot', path: path.join(copilotDir, id, 'events.jsonl') });
-    }
-    // Cowork keeps <workspace>/<session>/local_<id>/audit.jsonl; the folder is only walked when it exists.
-    try {
-      const names = await fs.readdir(coworkDir, { recursive: true });
-      for (const name of names) {
-        if (/(^|[/\\])local_[^/\\]+[/\\]audit\.jsonl$/.test(name)) {
-          candidates.push({ agent: 'cowork', path: path.join(coworkDir, name) });
-        }
-      }
-    } catch {
-      // No Cowork sessions on this machine.
-    }
-    return await newest(candidates, now, maxAgeMs);
+
+    const copilot = (await listDir(copilotDir)).map((id) => ({ agent: 'copilot' as const, path: path.join(copilotDir, id, 'events.jsonl') }));
+    // Cowork keeps <workspace>/<session>/local_<id>/audit.jsonl: walked to exactly that depth, not recursively.
+    const cowork: Array<{ agent: LiveAgent; path: string }> = [];
+    await Promise.all(
+      (await listDir(coworkDir)).map(async (workspace) => {
+        await Promise.all(
+          (await listDir(path.join(coworkDir, workspace))).map(async (session) => {
+            for (const run of await listDir(path.join(coworkDir, workspace, session))) {
+              if (run.startsWith('local_')) {
+                cowork.push({ agent: 'cowork', path: path.join(coworkDir, workspace, session, run, 'audit.jsonl') });
+              }
+            }
+          })
+        );
+      })
+    );
+    return await newest([...copilot, ...cowork], now, maxAgeMs);
   } catch {
     return undefined;
   }
 }
 
 async function exchangesOf(transcript: LiveTranscript): Promise<Exchange[]> {
-  if (transcript.agent === 'copilot') {
-    return parseCopilotExchanges(await readEvents(transcript.path)).exchanges;
-  }
-  const text = (await readTail(transcript.path, TRANSCRIPT_TAIL_BYTES)).toString('utf8');
-  return (transcript.agent === 'cursor' ? parseCursorExchanges(text) : parseExchanges(text)).exchanges;
+  // Copilot rewrites a snapshot of the whole conversation on every model call, so its file can be huge: like the
+  // others, only the tail is read (a cut first line is skipped by the parsers).
+  const text = (await readTail(transcript.path, EVIDENCE_TAIL_BYTES)).toString('utf8');
+  const parsed = transcript.agent === 'copilot' ? parseCopilotExchanges(text) : transcript.agent === 'cursor' ? parseCursorExchanges(text) : parseExchanges(text);
+  return parsed.exchanges;
 }
 
 function blockText(block: unknown): string | undefined {
@@ -169,7 +194,8 @@ function blockText(block: unknown): string | undefined {
   if (b.type === 'tool_use') {
     let input = '';
     try {
-      input = b.input === undefined ? '' : ` ${JSON.stringify(b.input)}`;
+      // sanitizeInput redacts by field name too (`{"password": ...}`, `--token X`), which scanning text can't.
+      input = b.input === undefined ? '' : ` ${JSON.stringify(sanitizeInput(b.input))}`;
     } catch {
       // An input that can't be serialised is shown by name only.
     }
@@ -181,6 +207,24 @@ function blockText(block: unknown): string | undefined {
     return cleanText(`[tool error] ${content}`, TOOL_CHARS);
   }
   return undefined;
+}
+
+/**
+ * The last `max` characters of `text`, redacted. A long text is cut from its start (the end is the part
+ * nearest the blocker), but never before redaction: a cut can land inside a secret and leave a fragment no
+ * pattern recognises. So a window `REDACT_MARGIN_CHARS` wider than the result is redacted first, and only
+ * its last `max` characters are kept: whatever the window's cut start left behind is far from the kept end.
+ * The window's first, possibly cut, word is dropped as well.
+ */
+function tailOf(text: string, max: number): string {
+  if (text.length <= max + REDACT_MARGIN_CHARS) {
+    const cleaned = redactSecrets(text).trim();
+    return cleaned.length > max ? `…${cleaned.slice(-max)}` : cleaned;
+  }
+  const window = text.slice(-(max + REDACT_MARGIN_CHARS));
+  const firstBreak = window.search(/\s/);
+  const whole = firstBreak < 0 ? window : window.slice(firstBreak);
+  return `…${redactSecrets(whole).trim().slice(-max)}`;
 }
 
 function renderExchange(exchange: Exchange): string {
@@ -199,9 +243,7 @@ function renderExchange(exchange: Exchange): string {
   }
   const body = assistant.join('\n') || exchange.assistantText?.trim() || '';
   if (body) {
-    // Keep the end of a long turn: that is the part nearest the blocker.
-    const cleaned = cleanText(body);
-    lines.push(`Assistant: ${cleaned.length > ASSISTANT_CHARS ? `…${cleaned.slice(-ASSISTANT_CHARS)}` : cleaned}`);
+    lines.push(`Assistant: ${tailOf(body, ASSISTANT_CHARS)}`);
   }
   return lines.join('\n');
 }

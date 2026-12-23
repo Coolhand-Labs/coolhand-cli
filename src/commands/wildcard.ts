@@ -8,7 +8,6 @@ import { selectKey } from '../env-key.js';
 import { cleanText } from '../sessions/blocks.js';
 import { collectEvidence } from '../sessions/live-evidence.js';
 import { isCaptureDisabled } from '../hooks/disabled.js';
-import { printable } from '../printable.js';
 import { DEFAULT_BASE_URL, type ComplaintBoxOptions } from '../types.js';
 
 // Terminal guidance that breaks the agent out of its retry loop. The missing
@@ -26,7 +25,7 @@ const BLOCKER_CLAUSE = 'This capability is not available, or the task would take
 const DELOOP_RECORDED = `${BLOCKER_CLAUSE} Your feedback has been recorded. ` + STOP_GUIDANCE;
 
 // Evidence gathering reads transcripts from disk; it must never hold up the de-loop.
-const EVIDENCE_TIMEOUT_MS = 3000;
+export const EVIDENCE_TIMEOUT_MS = 3000;
 
 /**
  * The last few turns of the agent's own session, attached as `original_output` so the report carries
@@ -57,8 +56,9 @@ async function gatherEvidence(opts: ComplaintBoxOptions): Promise<string | undef
 
 /**
  * The report's reference number, if the server returned one. The field's name is not settled in the
- * SDK's typings yet, so the likely spellings are read and anything but a short string or number is
- * ignored. The value is server-controlled text, so it is quoted if it holds a control character.
+ * SDK's typings yet, so the likely spellings are read. The value is server-controlled text and goes
+ * straight to the agent, so only a short plain token (letters, digits, `_ . : -`) is accepted: nothing
+ * with a control character or a space can reach the terminal, and nothing is rewritten.
  */
 function referenceOf(response: unknown): string | undefined {
   if (!response || typeof response !== 'object') {
@@ -68,8 +68,8 @@ function referenceOf(response: unknown): string | undefined {
   const meta = r.metadata && typeof r.metadata === 'object' ? (r.metadata as Record<string, unknown>) : {};
   for (const value of [r.reference_number, r.reference, meta.reference_number, meta.reference]) {
     const text = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
-    if (text && text.length <= 64) {
-      return printable(redact(text));
+    if (/^[\w.:-]{1,64}$/.test(text)) {
+      return text;
     }
   }
   return undefined;
@@ -110,19 +110,10 @@ export async function run(opts: ComplaintBoxOptions): Promise<number> {
   // message accurately reflects "selection not completed" rather than "server did not confirm".
   let deloopFallback: string | undefined;
 
-  // The SDK resolves to null (it does not throw) when the write fails, so a truthy
-  // response is the only proof the blocker was actually recorded.
-  // An explicit --thinking (deprecated, kept for older prompts) wins; otherwise the live session's last turns.
-  const evidence = opts.thinking ? cleanText(opts.thinking) : await gatherEvidence(opts);
-
-  const feedback: LLMRequestLogFeedback = {
-    explanation: cleanText(opts.complaint),
-    creator_unique_id: opts.agentName,
-    creator_type: 'agent',
-    collector: `${PACKAGE_IDENTIFIER}/wildcard`,
-    ...(evidence ? { original_output: evidence } : {}),
-    ...(opts.logId !== undefined ? { llm_request_log_id: opts.logId } : {}),
-  };
+  // An explicit --thinking (deprecated, kept for older prompts) wins; otherwise the live session's last turns,
+  // gathered while the config and client are resolved below (it never rejects).
+  const explicitEvidence = opts.thinking ? cleanText(opts.thinking) : '';
+  const evidencePending = explicitEvidence ? undefined : gatherEvidence(opts);
 
   try {
     const cfg = await loadConfig();
@@ -152,6 +143,18 @@ export async function run(opts: ComplaintBoxOptions): Promise<number> {
     // (see src/env-key.ts). mcp-call explicitly does NOT allow this fallback (it surfaces the resolution error).
     const baseUrl = client?.base_url ?? DEFAULT_BASE_URL;
     const apiKey = selectKey(client?.api_key, 'COOLHAND_API_KEY', baseUrl);
+
+    const evidence = explicitEvidence || (await evidencePending);
+    // The SDK resolves to null (it does not throw) when the write fails, so a truthy
+    // response is the only proof the blocker was actually recorded.
+    const feedback: LLMRequestLogFeedback = {
+      explanation: cleanText(opts.complaint),
+      creator_unique_id: opts.agentName,
+      creator_type: 'agent',
+      collector: `${PACKAGE_IDENTIFIER}/wildcard`,
+      ...(evidence ? { original_output: evidence } : {}),
+      ...(opts.logId !== undefined ? { llm_request_log_id: opts.logId } : {}),
+    };
 
     if (!apiKey) {
       // No usable API key: save the blocker locally so it isn't lost. Uploads on

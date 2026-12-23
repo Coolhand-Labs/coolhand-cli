@@ -16,7 +16,7 @@ const LAG_RETRIES = 4;
  * The lines of the transcript that matter. Copilot snapshots the whole conversation into the file on
  * every model call, so it is streamed and filtered rather than read whole.
  */
-export async function readEvents(filePath: string): Promise<string> {
+async function readEvents(filePath: string): Promise<string> {
   // `parseCopilotExchanges` applies the same filter, so it stays safe when called on a whole file; this pass only keeps memory small.
   const kept: string[] = [];
   const lines = createInterface({ input: createReadStream(filePath, { encoding: 'utf8' }), crlfDelay: Infinity });

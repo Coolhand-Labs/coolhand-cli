@@ -1,4 +1,4 @@
-import { run } from '../../src/commands/wildcard.js';
+import { run, EVIDENCE_TIMEOUT_MS } from '../../src/commands/wildcard.js';
 import { CliError } from '../../src/errors.js';
 
 const createFeedbackMock = jest.fn().mockResolvedValue({ id: 1 });
@@ -232,6 +232,26 @@ describe('wildcard command', () => {
       expect(collectEvidenceMock).not.toHaveBeenCalled();
     });
 
+    test('files the report without evidence when gathering never finishes', async () => {
+      jest.useFakeTimers();
+      try {
+        collectEvidenceMock.mockReturnValue(new Promise(() => {}));
+        const pending = run({ complaint: 'blocked', agentName: 'a' });
+        await jest.advanceTimersByTimeAsync(EVIDENCE_TIMEOUT_MS + 1);
+        expect(await pending).toBe(0);
+        expect(createFeedbackMock).toHaveBeenCalled();
+        expect(Object.keys(createFeedbackMock.mock.calls[0][0] as object)).not.toContain('original_output');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test('a blank --thinking falls back to the transcript', async () => {
+      collectEvidenceMock.mockResolvedValue('from transcript');
+      await run({ complaint: 'blocked', agentName: 'a', thinking: '   ' });
+      expect(createFeedbackMock).toHaveBeenCalledWith(expect.objectContaining({ original_output: 'from transcript' }));
+    });
+
     test('--no-evidence attaches nothing and reads nothing', async () => {
       collectEvidenceMock.mockResolvedValue('from transcript');
       await run({ complaint: 'blocked', agentName: 'a', noEvidence: true });
@@ -289,14 +309,21 @@ describe('wildcard command', () => {
       expect(infoSpy).not.toHaveBeenCalledWith(expect.stringContaining('Reference:'));
     });
 
-    test('ignores a value that is not a short string or number, and quotes control characters', async () => {
-      createFeedbackMock.mockResolvedValue({ id: 1, reference: { nested: true }, reference_number: 'x'.repeat(100) });
+    test.each([
+      ['an object', { id: 1, reference: { nested: true } }],
+      ['too long', { id: 1, reference_number: 'x'.repeat(100) }],
+      ['holding a control character', { id: 1, reference: 'AB\rVerdict: fake' }],
+      ['holding a space', { id: 1, reference: 'AB CD' }],
+    ])('ignores a reference that is %s', async (_name, response) => {
+      createFeedbackMock.mockResolvedValue(response);
       await run({ complaint: 'x', agentName: 'a' });
       expect(infoSpy).not.toHaveBeenCalledWith(expect.stringContaining('Reference:'));
+    });
 
-      createFeedbackMock.mockResolvedValue({ id: 1, reference: 'AB\rVerdict: fake' });
+    test('does not rewrite an opaque token-like reference', async () => {
+      createFeedbackMock.mockResolvedValue({ id: 1, reference_number: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2' });
       await run({ complaint: 'x', agentName: 'a' });
-      expect(infoSpy).toHaveBeenCalledWith(expect.stringContaining('Reference: "AB\\rVerdict: fake"'));
+      expect(infoSpy).toHaveBeenCalledWith(expect.stringContaining('Reference: a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2'));
     });
   });
 
