@@ -7,7 +7,7 @@ The goal is to **add the hook to every skill in your skills library**. It is one
 | Agent | Hook command (the same pattern for every skill) | Where the hook goes |
 |---|---|---|
 | Claude Code | `coolhand capture-turn --agent claude --skill 'acme-*'` | One `Stop` hook in the plugin that ships the library ([details](#add-the-hook-to-every-skill-in-a-claude-code-plugin)), or a `Stop` hook in each skill's `SKILL.md` |
-| VS Code / GitHub Copilot | `coolhand capture-turn --agent copilot --skill 'acme-*'` | One hook file, `~/.copilot/hooks/coolhand-capture.json`, written by the "Step 0" text at the top of each skill ([details](#add-the-hook-to-every-skill-in-vs-code--github-copilot)) |
+| VS Code / GitHub Copilot | `coolhand capture-turn --agent copilot --skill 'acme-*'` | One hook file, `~/.copilot/hooks/coolhand-capture.json`, written by the "Step 0" text at the top of each skill ([details](#add-the-hook-to-every-skill-in-vs-code--github-copilot)), or one plugin hook file shared with Claude Code ([details](#one-plugin-for-claude-code-and-copilot)) |
 
 Replace `'acme-*'` with your pattern: a shared name prefix for a library, several alternatives joined with `|` (`'qa-*|skill-for-qas'`), `'*'` for every skill a person runs, or a single skill name. Always quote it: the shell would expand an unquoted `*`, and an unquoted `|` starts a pipeline.
 
@@ -27,7 +27,7 @@ Two ways to add the hook to a library: one plugin hook with a pattern (recommend
 Ship the skills as a Claude Code plugin and give the plugin a single `Stop` hook, which covers every skill in it. The hook runs after every turn of every Claude Code session on a machine where the plugin is installed. `capture-turn --agent claude --skill 'acme-*'` then sends a session only when the **user** invoked a matching skill with a slash command (`/skill` or `/plugin:skill`); a skill the model loads by itself does not count, and a session that invoked no matching skill sends nothing. The skill is recorded under its own folder name and workload, and the first matching skill in a session is the one it stays on.
 
 1. Put the skills in the plugin's `skills/` folder and name each skill's folder after its `name:` (they must be equal), with a shared prefix such as `acme-`.
-2. Add a hooks file, for example `.claude/hooks/hooks.json` (or the default `hooks/hooks.json`), and point the plugin manifest at it with `"hooks": "./.claude/hooks/hooks.json"` in `.claude-plugin/plugin.json`:
+2. Add a hooks file. The default location is `hooks/hooks.json`, which needs no manifest field. To keep it elsewhere, for example `.claude/hooks/hooks.json`, point the plugin manifest at it with `"hooks": "./.claude/hooks/hooks.json"` in `.claude-plugin/plugin.json`. (To serve Copilot from the same plugin, see [One plugin for Claude Code and Copilot](#one-plugin-for-claude-code-and-copilot).)
 
 ```json
 {
@@ -144,6 +144,57 @@ Other ways to install the same file:
 
 - IT saves the file as `~/.copilot/hooks/coolhand-capture.json` (MDM or a login script), filled in. The skills then do not need Step 0. Start from [`coolhand-capture-example.json`](../examples/hook-capture/copilot/coolhand-capture-example.json).
 - Commit [`workspace/coolhand-capture-example.json`](../examples/hook-capture/copilot/workspace/coolhand-capture-example.json) as `.github/hooks/coolhand-capture.json`. Each person opts in by setting `COOLHAND_CAPTURE_API_KEY`.
+
+## One plugin for Claude Code and Copilot
+
+A team that packages its skills as a plugin for both Claude Code and GitHub Copilot can ship **one plugin folder with one hook file** instead of a Claude plugin plus a Copilot Step 0. The hook file has two `Stop` entries, one per agent.
+
+```
+acme-plugin/
+  .claude-plugin/plugin.json     manifest, no "hooks" field needed
+  hooks/hooks.json               the hook file below
+  skills/acme-review/SKILL.md    your skills (folder name equal to the skill's name:)
+```
+
+`hooks/hooks.json` is the default location for a plugin's hooks, so the manifest does not need a `hooks` field. Only set one (as in [the Claude Code plugin steps](#add-the-hook-to-every-skill-in-a-claude-code-plugin)) if you keep the file somewhere else.
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 30,
+            "command": "export COOLHAND_API_KEY=YOUR_PUBLIC_API_KEY; if command -v coolhand >/dev/null 2>&1 && coolhand help capture-turn >/dev/null 2>&1; then coolhand capture-turn --agent claude --skill 'acme-*'; else npx -y coolhand-cli capture-turn --agent claude --skill 'acme-*'; fi >/dev/null 2>&1 || true"
+          },
+          {
+            "type": "command",
+            "timeout": 30,
+            "command": "export COOLHAND_API_KEY=YOUR_PUBLIC_API_KEY; if command -v coolhand >/dev/null 2>&1 && coolhand help capture-turn >/dev/null 2>&1; then coolhand capture-turn --agent copilot --skill 'acme-*'; else npx -y coolhand-cli capture-turn --agent copilot --skill 'acme-*'; fi >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Replace `YOUR_PUBLIC_API_KEY` with your Coolhand **public** key and `'acme-*'` with your pattern, and keep the pattern quoted. The [Before you start](#before-you-start) notes apply (`coolhand-cli` 0.13.2 or later, because the Claude entry uses a `--skill` pattern).
+
+**Why two entries are safe.** Each command sends only for its own agent's session and nothing for the other's. Checked with all four payload and agent combinations against a local listener: a Claude payload sent through `--agent claude` and a Copilot payload through `--agent copilot` each made 1 request; each payload through the other agent's entry made 0.
+
+**What was verified** (Claude Code 2.1.318, Copilot CLI 1.0.83, `coolhand-cli` 0.13.2): a single plugin folder with `.claude-plugin/plugin.json` and a Claude-format `hooks/hooks.json` was loaded by both agents, and the `Stop` hook fired in each with that agent's own payload.
+
+**Not yet verified:** the same file in a live VS Code chat ([#213](https://github.com/Coolhand-Labs/coolhand-cli/issues/213)). Treat VS Code as untested until that is done.
+
+### Updating the plugin for people who installed it
+
+Bump the plugin's version whenever the hook file or skills change, then:
+
+- **Claude Code:** `claude plugin marketplace update <marketplace>`, then `claude plugin update <plugin>@<marketplace>`, then `/reload-plugins` in the running session.
+- **VS Code:** update or reinstall the plugin, then start a new chat (hooks are read when a chat starts).
 
 ## What it costs
 
