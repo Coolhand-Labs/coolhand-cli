@@ -505,7 +505,10 @@ export interface ListReferencedFileSessionsOptions {
 export interface ComplaintBoxOptions {
   complaint: string;
   agentName: string;
+  /** @deprecated Evidence is attached automatically from the session transcript. Still accepted, and wins over it. */
   thinking?: string;
+  /** Don't attach the session's recent turns as evidence. */
+  noEvidence?: boolean;
   logId?: number;
   json?: boolean;
   clientId?: string;

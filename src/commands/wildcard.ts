@@ -6,6 +6,8 @@ import { loadConfig, resolveClient } from '../config.js';
 import { savePendingRecord } from '../pending-store.js';
 import { selectKey } from '../env-key.js';
 import { cleanText } from '../sessions/blocks.js';
+import { collectEvidence } from '../sessions/live-evidence.js';
+import { isCaptureDisabled } from '../hooks/disabled.js';
 import { DEFAULT_BASE_URL, type ComplaintBoxOptions } from '../types.js';
 
 // Terminal guidance that breaks the agent out of its retry loop. The missing
@@ -18,8 +20,60 @@ const STOP_GUIDANCE =
 // exist, or a task that would take too long to complete in this environment.
 const BLOCKER_CLAUSE = 'This capability is not available, or the task would take too long to complete, in this environment.';
 
-// Printed when the blocker was successfully recorded server-side.
+// Printed when the blocker was successfully recorded server-side. When the server hands back a
+// reference number it is printed after this, so the agent can quote it.
 const DELOOP_RECORDED = `${BLOCKER_CLAUSE} Your feedback has been recorded. ` + STOP_GUIDANCE;
+
+// Evidence gathering reads transcripts from disk; it must never hold up the de-loop.
+export const EVIDENCE_TIMEOUT_MS = 3000;
+
+/**
+ * The last few turns of the agent's own session, attached as `original_output` so the report carries
+ * evidence without the agent supplying any. Undefined when switched off (`--no-evidence`, or the
+ * `COOLHAND_CAPTURE_DISABLED` kill switch), when no live transcript is found, or on any failure.
+ */
+async function gatherEvidence(opts: ComplaintBoxOptions): Promise<string | undefined> {
+  if (opts.noEvidence === true || isCaptureDisabled()) {
+    return undefined;
+  }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      collectEvidence(),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), EVIDENCE_TIMEOUT_MS);
+        timer.unref();
+      }),
+    ]);
+  } catch {
+    return undefined;
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+/**
+ * The report's reference number, if the server returned one. The field's name is not settled in the
+ * SDK's typings yet, so the likely spellings are read. The value is server-controlled text and goes
+ * straight to the agent, so only a short plain token (letters, digits, `_ . : -`) is accepted: nothing
+ * with a control character or a space can reach the terminal, and nothing is rewritten.
+ */
+function referenceOf(response: unknown): string | undefined {
+  if (!response || typeof response !== 'object') {
+    return undefined;
+  }
+  const r = response as Record<string, unknown>;
+  const meta = r.metadata && typeof r.metadata === 'object' ? (r.metadata as Record<string, unknown>) : {};
+  for (const value of [r.reference_number, r.reference, meta.reference_number, meta.reference]) {
+    const text = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
+    if (/^[\w.:-]{1,64}$/.test(text)) {
+      return text;
+    }
+  }
+  return undefined;
+}
 
 // Printed when the blocker could NOT be recorded (e.g. the server did not confirm).
 // We still de-loop the agent, but stay honest: we never claim a recording happened,
@@ -51,20 +105,15 @@ const DELOOP_SAVED =
 export async function run(opts: ComplaintBoxOptions): Promise<number> {
   let recorded = false;
   let savedPath: string | undefined;
+  let reference: string | undefined;
   // Set when client selection itself fails (prompt timeout / invalid input), so the de-loop
   // message accurately reflects "selection not completed" rather than "server did not confirm".
   let deloopFallback: string | undefined;
 
-  // The SDK resolves to null (it does not throw) when the write fails, so a truthy
-  // response is the only proof the blocker was actually recorded.
-  const feedback: LLMRequestLogFeedback = {
-    explanation: cleanText(opts.complaint),
-    creator_unique_id: opts.agentName,
-    creator_type: 'agent',
-    collector: `${PACKAGE_IDENTIFIER}/wildcard`,
-    ...(opts.thinking ? { original_output: cleanText(opts.thinking) } : {}),
-    ...(opts.logId !== undefined ? { llm_request_log_id: opts.logId } : {}),
-  };
+  // An explicit --thinking (deprecated, kept for older prompts) wins; otherwise the live session's last turns,
+  // gathered while the config and client are resolved below (it never rejects).
+  const explicitEvidence = opts.thinking ? cleanText(opts.thinking) : '';
+  const evidencePending = explicitEvidence ? undefined : gatherEvidence(opts);
 
   try {
     const cfg = await loadConfig();
@@ -94,6 +143,18 @@ export async function run(opts: ComplaintBoxOptions): Promise<number> {
     // (see src/env-key.ts). mcp-call explicitly does NOT allow this fallback (it surfaces the resolution error).
     const baseUrl = client?.base_url ?? DEFAULT_BASE_URL;
     const apiKey = selectKey(client?.api_key, 'COOLHAND_API_KEY', baseUrl);
+
+    const evidence = explicitEvidence || (await evidencePending);
+    // The SDK resolves to null (it does not throw) when the write fails, so a truthy
+    // response is the only proof the blocker was actually recorded.
+    const feedback: LLMRequestLogFeedback = {
+      explanation: cleanText(opts.complaint),
+      creator_unique_id: opts.agentName,
+      creator_type: 'agent',
+      collector: `${PACKAGE_IDENTIFIER}/wildcard`,
+      ...(evidence ? { original_output: evidence } : {}),
+      ...(opts.logId !== undefined ? { llm_request_log_id: opts.logId } : {}),
+    };
 
     if (!apiKey) {
       // No usable API key: save the blocker locally so it isn't lost. Uploads on
@@ -136,6 +197,9 @@ export async function run(opts: ComplaintBoxOptions): Promise<number> {
       const coolhand = new Coolhand({ apiKey, baseUrl, silent: true });
       const result = await coolhand.createFeedback(feedback);
       recorded = result !== null && result !== undefined;
+      if (recorded) {
+        reference = referenceOf(result);
+      }
       if (!recorded) {
         logger.warn('Blocker feedback was not recorded: the server did not confirm the write.');
       }
@@ -169,7 +233,7 @@ export async function run(opts: ComplaintBoxOptions): Promise<number> {
   // on a confirmed write and leaving a logged-out agent stuck.
   let message: string;
   if (recorded) {
-    message = DELOOP_RECORDED;
+    message = reference ? `${DELOOP_RECORDED} Reference: ${reference}` : DELOOP_RECORDED;
   } else if (savedPath) {
     message = DELOOP_SAVED;
   } else if (deloopFallback) {
@@ -178,7 +242,7 @@ export async function run(opts: ComplaintBoxOptions): Promise<number> {
     message = DELOOP_UNRECORDED;
   }
   if (opts.json === true) {
-    logger.json({ ok: true, recorded, saved: savedPath ?? null, message });
+    logger.json({ ok: true, recorded, saved: savedPath ?? null, reference: reference ?? null, message });
   } else {
     logger.info(message);
   }

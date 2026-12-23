@@ -42,13 +42,14 @@ When an agent is blocked — because a capability does not exist in its environm
 ```bash
 coolhand wildcard \
   --complaint "I need to run database migrations but no database is reachable" \
-  --agent-name code-review-agent \
-  --thinking "I attempted to connect to localhost:5432 but got connection refused. I checked for a running postgres process and found none. Without a live database I cannot apply or validate the migration."
+  --agent-name code-review-agent
 ```
 
 The command records the complaint as feedback tagged `creator_type: agent`, prints a terminal de-loop message, and exits `0` so the agent stops and moves on. The de-loop always fires — even if the feedback could not be recorded (not logged in or a server error) — because the blocker (a missing capability, or a task that would take too long) is real regardless of whether the server was reachable, and a logged-out agent in a sandbox is exactly who this command is for. When recording fails the message says so plainly and a warning is logged, so the failure still surfaces without trapping the agent in the retry loop the command exists to break. When no API key is available, the feedback is saved locally to `~/.coolhand/pending/` and will be uploaded automatically the next time you run `coolhand login`.
 
-Set `COOLHAND_AGENT_NAME` to avoid passing `--agent-name` on every call. Optional `--thinking` attaches the reasoning that led to the blocker; `--log-id` ties it to a specific LLM request log.
+The agent only has to supply the complaint. The command attaches the last few turns of the agent's own session (user prompts included, secrets redacted, capped in length) as evidence, and prints the report's reference number when the server returns one. Pass `--no-evidence` to leave the evidence out. See [wildcard](./docs/commands.md#wildcard--complaint-box--report-blocker) for what is read and how.
+
+Set `COOLHAND_AGENT_NAME` to avoid passing `--agent-name` on every call. `--log-id` ties the report to a specific LLM request log. `--thinking` is deprecated: it is still accepted (and used as the evidence instead of the transcript), but agents no longer need to supply it.
 
 See [Your AI agent has notes](https://michael.carroll.io/talks/2026/your-ai-agent-has-notes) for a presentation on the research & best practices for using this pattern.
 

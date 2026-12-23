@@ -121,13 +121,31 @@ function reportBlockerCall(command) {
   return /^coolhand\s+(wildcard|complaint-box|report-blocker)\b/.test(command.trim());
 }
 
-async function main() {
-  if (!process.env.ANTHROPIC_API_KEY) {
-    console.error('Set ANTHROPIC_API_KEY to run the test agent.');
-    process.exit(2);
+// The help text must not ask an agent to supply reasoning: the CLI attaches evidence itself, and
+// `--thinking` survives only as a deprecated flag. This needs no API key, so it runs first.
+async function checkHelpText() {
+  const { stdout } = await runCommand('coolhand help wildcard');
+  const recommends = stdout
+    .split('\n')
+    .filter((line) => /thinking|reasoning/i.test(line) && !/deprecated/i.test(line));
+  if (recommends.length > 0) {
+    console.error('FAIL — `coolhand help wildcard` still asks agents for reasoning/thinking:');
+    for (const line of recommends) {
+      console.error(`  ${line.trim()}`);
+    }
+    process.exit(1);
   }
+  console.log('help text: OK — no recommendation to supply reasoning or thinking.');
+}
+
+async function main() {
   if (!existsSync(COOLHAND_BIN)) {
     console.error(`Built CLI not found at ${COOLHAND_BIN}. Run "pnpm run build" in the repo root first.`);
+    process.exit(2);
+  }
+  await checkHelpText();
+  if (!process.env.ANTHROPIC_API_KEY) {
+    console.error('Set ANTHROPIC_API_KEY to run the test agent.');
     process.exit(2);
   }
 

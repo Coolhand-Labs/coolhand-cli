@@ -1448,7 +1448,7 @@ What the Coolhand agent that `paperclip install` creates runs on each routine fi
 ### wildcard / complaint-box / report-blocker
 
 ```bash
-coolhand wildcard --complaint "..." --agent-name "..." [--thinking "..."] [--log-id ID] [--client-id ID] [--json]
+coolhand wildcard --complaint "..." --agent-name "..." [--no-evidence] [--log-id ID] [--client-id ID] [--json]
 ```
 
 `complaint-box` and `report-blocker` are aliases for `wildcard`.
@@ -1459,10 +1459,15 @@ When an agent is blocked — because a capability does not exist in its environm
 |------|-------------|
 | `--complaint` | Required. Description of what the agent cannot do, or why the task would take too long |
 | `--agent-name` | Required (or set `COOLHAND_AGENT_NAME`). Name of the calling agent |
-| `--thinking` | Optional. Reasoning that led to the blocker |
+| `--no-evidence` | Don't attach the session's recent turns to the report as evidence (see below) |
+| `--thinking TEXT` | **Deprecated.** Not needed: evidence is attached automatically. Still accepted for backward compatibility, and when given it is sent as the evidence instead of the transcript |
 | `--log-id ID` | Optional. Ties the complaint to a specific LLM request log |
 | `--client-id ID` | Use a specific stored client (also `COOLHAND_CLIENT_ID` env var) |
 | `--json` | Emit JSON output |
+
+**Evidence.** The agent supplies only `--complaint`. `wildcard` looks for the transcript of the session it is running in and, when it finds one, sends the last few turns (up to six exchanges, 8,000 characters in all, newest kept) as the report's `original_output`. That is the user's prompts (so anything pasted into a prompt is included, which is why redaction matters), the assistant's text, the tool calls (name and input, capped) and any tool errors. The agent's thinking blocks are not included. Every string is run through the secret scrubber before it is capped, and redaction is pattern-based, so it catches likely secrets, not everything. The transcript is found from `CLAUDE_CODE_SESSION_ID` (Claude Code; if it is set but its transcript isn't found under `~/.claude/projects`, nothing is attached rather than guessing; a relocated `CLAUDE_CONFIG_DIR` is not followed) or `CURSOR_TRANSCRIPT_PATH` (Cursor; it must be a regular `.jsonl` file under `~/.cursor`, and never a symlink) when set; otherwise the most recently written Claude Code transcript for the current directory is used and, if there is none, the newest GitHub Copilot or Claude Cowork one, but only if it was written in the last 10 minutes. With no transcript the report is filed without evidence. Claude Code names its project folder after the directory it was started in, so the fallback finds nothing if the agent has since moved to a subdirectory; `CURSOR_TRANSCRIPT_PATH` is taken from Cursor's documentation and unverified (see [hook capture](./hook-capture.md)). When no API key is available the report, evidence included, is saved to `~/.coolhand/pending/` and uploaded on the next `coolhand login`. Without a session id the guess can pick another session that was just written to (Copilot and Cowork transcripts are not matched to the current directory), so pass `--no-evidence` where that matters. Pass `--no-evidence`, or set `COOLHAND_CAPTURE_DISABLED=1`, to attach nothing. An explicit `--thinking` is still sent, even with `--no-evidence`.
+
+**Reference number.** When the server's response includes a reference number for the report, it is printed after the de-loop message (`Reference: <ref>`) and returned as `reference` in `--json` output (`null` when there is none).
 
 ### capture-turn
 

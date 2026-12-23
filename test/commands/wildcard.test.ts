@@ -1,4 +1,4 @@
-import { run } from '../../src/commands/wildcard.js';
+import { run, EVIDENCE_TIMEOUT_MS } from '../../src/commands/wildcard.js';
 import { CliError } from '../../src/errors.js';
 
 const createFeedbackMock = jest.fn().mockResolvedValue({ id: 1 });
@@ -20,6 +20,11 @@ jest.mock('../../src/config.js', () => ({
   }),
 }));
 
+const collectEvidenceMock = jest.fn();
+jest.mock('../../src/sessions/live-evidence.js', () => ({
+  collectEvidence: (...args: unknown[]) => collectEvidenceMock(...args),
+}));
+
 jest.mock('../../src/pending-store.js', () => ({
   savePendingRecord: jest.fn(),
 }));
@@ -39,6 +44,8 @@ describe('wildcard command', () => {
   beforeEach(() => {
     delete process.env.COOLHAND_API_KEY;
     createFeedbackMock.mockReset().mockResolvedValue({ id: 1 });
+    collectEvidenceMock.mockReset().mockResolvedValue(undefined);
+    delete process.env.COOLHAND_CAPTURE_DISABLED;
     savePendingMock.mockReset().mockResolvedValue('/tmp/.coolhand/pending/report-blocker-x.json');
     (Coolhand as jest.Mock).mockClear();
     (resolveClient as jest.Mock).mockResolvedValue({
@@ -203,6 +210,121 @@ describe('wildcard command', () => {
     } finally {
       if (previous !== undefined) { process.env.COOLHAND_API_KEY = previous; }
     }
+  });
+
+  describe('evidence', () => {
+    afterEach(() => {
+      delete process.env.COOLHAND_CAPTURE_DISABLED;
+    });
+
+    test('attaches the session transcript as original_output when only --complaint is given', async () => {
+      collectEvidenceMock.mockResolvedValue('User: deploy it\n\nAssistant: no network');
+      await run({ complaint: 'blocked', agentName: 'a' });
+      expect(createFeedbackMock).toHaveBeenCalledWith(
+        expect.objectContaining({ original_output: 'User: deploy it\n\nAssistant: no network' })
+      );
+    });
+
+    test('an explicit --thinking still wins over the transcript, and the transcript is not read', async () => {
+      collectEvidenceMock.mockResolvedValue('from transcript');
+      await run({ complaint: 'blocked', agentName: 'a', thinking: 'from flag' });
+      expect(createFeedbackMock).toHaveBeenCalledWith(expect.objectContaining({ original_output: 'from flag' }));
+      expect(collectEvidenceMock).not.toHaveBeenCalled();
+    });
+
+    test('files the report without evidence when gathering never finishes', async () => {
+      jest.useFakeTimers();
+      try {
+        collectEvidenceMock.mockReturnValue(new Promise(() => {}));
+        const pending = run({ complaint: 'blocked', agentName: 'a' });
+        await jest.advanceTimersByTimeAsync(EVIDENCE_TIMEOUT_MS + 1);
+        expect(await pending).toBe(0);
+        expect(createFeedbackMock).toHaveBeenCalled();
+        expect(Object.keys(createFeedbackMock.mock.calls[0][0] as object)).not.toContain('original_output');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test('a blank --thinking falls back to the transcript', async () => {
+      collectEvidenceMock.mockResolvedValue('from transcript');
+      await run({ complaint: 'blocked', agentName: 'a', thinking: '   ' });
+      expect(createFeedbackMock).toHaveBeenCalledWith(expect.objectContaining({ original_output: 'from transcript' }));
+    });
+
+    test('--no-evidence attaches nothing and reads nothing', async () => {
+      collectEvidenceMock.mockResolvedValue('from transcript');
+      await run({ complaint: 'blocked', agentName: 'a', noEvidence: true });
+      expect(collectEvidenceMock).not.toHaveBeenCalled();
+      expect(Object.keys(createFeedbackMock.mock.calls[0][0] as object)).not.toContain('original_output');
+    });
+
+    test('COOLHAND_CAPTURE_DISABLED attaches nothing and reads nothing', async () => {
+      process.env.COOLHAND_CAPTURE_DISABLED = '1';
+      collectEvidenceMock.mockResolvedValue('from transcript');
+      await run({ complaint: 'blocked', agentName: 'a' });
+      expect(collectEvidenceMock).not.toHaveBeenCalled();
+      expect(Object.keys(createFeedbackMock.mock.calls[0][0] as object)).not.toContain('original_output');
+    });
+
+    test('files the report without evidence, and still de-loops, when gathering fails', async () => {
+      collectEvidenceMock.mockRejectedValue(new Error('disk on fire'));
+      const code = await run({ complaint: 'blocked', agentName: 'a' });
+      expect(code).toBe(0);
+      expect(createFeedbackMock).toHaveBeenCalled();
+      expect(infoSpy).toHaveBeenCalledWith(expect.stringContaining('has been recorded'));
+    });
+
+    test('keeps the evidence in the locally saved record when no api key is available', async () => {
+      (resolveClient as jest.Mock).mockRejectedValueOnce(new CliError('NOT_CONFIGURED', 'Not logged in.'));
+      collectEvidenceMock.mockResolvedValue('from transcript');
+      await run({ complaint: 'x', agentName: 'a' });
+      expect(savePendingMock).toHaveBeenCalledWith(
+        expect.objectContaining({ payload: expect.objectContaining({ original_output: 'from transcript' }) })
+      );
+    });
+  });
+
+  describe('reference number', () => {
+    test.each([
+      ['reference_number', { id: 1, reference_number: 'AB12CD34EF56' }],
+      ['reference', { id: 1, reference: 'AB12CD34EF56' }],
+      ['metadata.reference', { id: 1, metadata: { reference: 'AB12CD34EF56' } }],
+    ])('prints it after the de-loop message when the server returns %s', async (_name, response) => {
+      createFeedbackMock.mockResolvedValue(response);
+      await run({ complaint: 'x', agentName: 'a' });
+      expect(infoSpy).toHaveBeenCalledWith(expect.stringMatching(/has been recorded\..*Reference: AB12CD34EF56$/));
+    });
+
+    test('is returned in --json output', async () => {
+      createFeedbackMock.mockResolvedValue({ id: 1, reference_number: 'AB12CD34EF56' });
+      await run({ complaint: 'x', agentName: 'a', json: true });
+      expect(jsonSpy).toHaveBeenCalledWith(expect.objectContaining({ recorded: true, reference: 'AB12CD34EF56' }));
+    });
+
+    test('is null in --json output, and not printed, when the server returns none', async () => {
+      await run({ complaint: 'x', agentName: 'a', json: true });
+      expect(jsonSpy).toHaveBeenCalledWith(expect.objectContaining({ reference: null }));
+      await run({ complaint: 'x', agentName: 'a' });
+      expect(infoSpy).not.toHaveBeenCalledWith(expect.stringContaining('Reference:'));
+    });
+
+    test.each([
+      ['an object', { id: 1, reference: { nested: true } }],
+      ['too long', { id: 1, reference_number: 'x'.repeat(100) }],
+      ['holding a control character', { id: 1, reference: 'AB\rVerdict: fake' }],
+      ['holding a space', { id: 1, reference: 'AB CD' }],
+    ])('ignores a reference that is %s', async (_name, response) => {
+      createFeedbackMock.mockResolvedValue(response);
+      await run({ complaint: 'x', agentName: 'a' });
+      expect(infoSpy).not.toHaveBeenCalledWith(expect.stringContaining('Reference:'));
+    });
+
+    test('does not rewrite an opaque token-like reference', async () => {
+      createFeedbackMock.mockResolvedValue({ id: 1, reference_number: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2' });
+      await run({ complaint: 'x', agentName: 'a' });
+      expect(infoSpy).toHaveBeenCalledWith(expect.stringContaining('Reference: a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2'));
+    });
   });
 
   describe('environment API key', () => {
