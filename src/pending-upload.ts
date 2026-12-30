@@ -1,4 +1,5 @@
 import { Coolhand, type DeclaredContext, type LLMRequestLogFeedback } from 'coolhand-node';
+import { createWildcardFeedbackService } from './api/wildcard-feedback.js';
 import { logTurn } from './hooks/log-turn.js';
 import { loadConfig, getClient } from './config.js';
 import { selectKey } from './env-key.js';
@@ -32,7 +33,13 @@ export async function uploadRecord(record: PendingRecord, opts: { timeoutMs?: nu
   }
 
   if (record.kind === 'feedback') {
-    const result = await coolhand.createFeedback(record.payload as LLMRequestLogFeedback);
+    const feedback = record.payload as LLMRequestLogFeedback;
+    // A saved wildcard report must keep its wildcard collector, as in `coolhand wildcard`.
+    const sender =
+      record.command === 'report-blocker'
+        ? createWildcardFeedbackService({ apiKey, baseUrl, ...(opts.timeoutMs ? { requestTimeoutMs: opts.timeoutMs } : {}) })
+        : coolhand;
+    const result = await sender.createFeedback(feedback);
     return result !== null && result !== undefined;
   }
   if (record.kind === 'turn') {

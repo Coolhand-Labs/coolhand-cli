@@ -4,6 +4,9 @@ jest.mock('coolhand-node', () => ({
   Coolhand: jest.fn().mockImplementation(() => ({
     createFeedback: createFeedbackMock,
   })),
+  FeedbackService: jest.fn().mockImplementation(() => ({
+    createFeedback: createFeedbackMock,
+  })),
 }));
 
 import { flushPending, spawnBackgroundFlush } from '../../src/commands/flush-pending.js';

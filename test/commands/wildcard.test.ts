@@ -4,7 +4,7 @@ import { CliError } from '../../src/errors.js';
 const createFeedbackMock = jest.fn().mockResolvedValue({ id: 1 });
 
 jest.mock('coolhand-node', () => ({
-  Coolhand: jest.fn().mockImplementation(() => ({
+  FeedbackService: jest.fn().mockImplementation(() => ({
     createFeedback: createFeedbackMock,
   })),
 }));
@@ -24,7 +24,7 @@ jest.mock('../../src/pending-store.js', () => ({
   savePendingRecord: jest.fn(),
 }));
 
-import { Coolhand } from 'coolhand-node';
+import { FeedbackService } from 'coolhand-node';
 import { loadConfig, resolveClient } from '../../src/config.js';
 import { savePendingRecord } from '../../src/pending-store.js';
 import { logger } from '../../src/logger.js';
@@ -40,7 +40,7 @@ describe('wildcard command', () => {
     delete process.env.COOLHAND_API_KEY;
     createFeedbackMock.mockReset().mockResolvedValue({ id: 1 });
     savePendingMock.mockReset().mockResolvedValue('/tmp/.coolhand/pending/report-blocker-x.json');
-    (Coolhand as jest.Mock).mockClear();
+    (FeedbackService as unknown as jest.Mock).mockClear();
     (resolveClient as jest.Mock).mockResolvedValue({
       client_id: 'acme',
       client_name: 'Acme',
@@ -90,7 +90,7 @@ describe('wildcard command', () => {
 
   test('passes the stored public api_key and base_url to the SDK', async () => {
     await run({ complaint: 'blocked', agentName: 'a' });
-    expect(Coolhand).toHaveBeenCalledWith(
+    expect(FeedbackService).toHaveBeenCalledWith(
       expect.objectContaining({ apiKey: 'pub_key', baseUrl: 'https://coolhandlabs.com', silent: true })
     );
   });
@@ -231,7 +231,7 @@ describe('wildcard command', () => {
       });
       const code = await run({ complaint: 'x', agentName: 'a' });
       expect(code).toBe(0);
-      expect(Coolhand).not.toHaveBeenCalled();
+      expect(FeedbackService).not.toHaveBeenCalled();
       expect(createFeedbackMock).not.toHaveBeenCalled();
       expect(savePendingMock).toHaveBeenCalled();
     });
@@ -245,13 +245,13 @@ describe('wildcard command', () => {
         saved_at: 'now',
       });
       await run({ complaint: 'x', agentName: 'a' });
-      expect(Coolhand).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'env_key', baseUrl: 'https://coolhandlabs.com' }));
+      expect(FeedbackService).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'env_key', baseUrl: 'https://coolhandlabs.com' }));
     });
 
     test('is still used when no client resolves', async () => {
       (resolveClient as jest.Mock).mockRejectedValueOnce(new CliError('NOT_CONFIGURED', 'Not logged in.'));
       await run({ complaint: 'x', agentName: 'a' });
-      expect(Coolhand).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'env_key', baseUrl: 'https://coolhandlabs.com' }));
+      expect(FeedbackService).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'env_key', baseUrl: 'https://coolhandlabs.com' }));
     });
 
     test('does not replace the stored key of a custom-host client', async () => {
@@ -263,7 +263,7 @@ describe('wildcard command', () => {
         saved_at: 'now',
       });
       await run({ complaint: 'x', agentName: 'a' });
-      expect(Coolhand).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'stored_pub', baseUrl: 'https://staging.example.com' }));
+      expect(FeedbackService).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'stored_pub', baseUrl: 'https://staging.example.com' }));
     });
   });
 
