@@ -383,6 +383,12 @@ describe('run', () => {
     expect(code).toBe(1);
   });
 
+  test('search-optimizations no longer reads --from or --to', async () => {
+    const code = await run(['search-optimizations', '--from', '2024-01-01', '--to', '2024-02-01', '--days-back', '7']);
+    expect(code).toBe(0);
+    expect(runSearchOptimizationsCommand).toHaveBeenLastCalledWith({ daysBack: 7 });
+  });
+
   test('close-optimization without id returns exit 1', async () => {
     const code = await run(['close-optimization']);
     expect(code).toBe(1);
