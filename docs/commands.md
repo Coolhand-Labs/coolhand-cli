@@ -762,7 +762,7 @@ coolhand search-optimizations [--status V] [--type V] [--category V] [--query V]
 
 | Flag | Description |
 |------|-------------|
-| `--status V` | Filter by status (e.g. `open`, `closed`) |
+| `--status V` | Filter by status: `draft`, `proposed`, `queued`, `completed` or `dismissed` |
 | `--type V` | Filter by optimization type |
 | `--category V` | Filter by category |
 | `--query V` | Free-text search |

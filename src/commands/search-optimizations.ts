@@ -1,22 +1,9 @@
 import { CliError, ExitCode } from '../errors.js';
 import { logger, redact } from '../logger.js';
 import { mcpCall } from './mcp-call.js';
+import { paginationLine } from '../format-pagination.js';
+import { isRecord } from '../is-record.js';
 import type { SearchOptimizationsOptions } from '../types.js';
-
-// The server replies { optimizations, pagination: { current_page, per_page, total_count, total_pages, ... } }.
-function paginationHint(result: unknown): string | undefined {
-  const pagination = (result as { pagination?: unknown } | null | undefined)?.pagination;
-  if (!pagination || typeof pagination !== 'object') {
-    return undefined;
-  }
-  const p = pagination as Record<string, unknown>;
-  if (typeof p.current_page !== 'number' || typeof p.total_count !== 'number') {
-    return undefined;
-  }
-  const perPage = typeof p.per_page === 'number' && p.per_page > 0 ? p.per_page : 20;
-  const totalPages = typeof p.total_pages === 'number' ? p.total_pages : Math.ceil(p.total_count / perPage);
-  return `Page ${p.current_page} of ${totalPages} (${p.total_count} total) — use --page N to navigate`;
-}
 
 export async function run(opts: SearchOptimizationsOptions): Promise<number> {
   try {
@@ -57,9 +44,8 @@ export async function run(opts: SearchOptimizationsOptions): Promise<number> {
     if (opts.json) {
       logger.json({ ok: true, result });
     } else {
-      const hint = paginationHint(result);
-      if (hint) {
-        logger.info(hint);
+      if (isRecord(result) && isRecord(result.pagination)) {
+        logger.info(paginationLine(result.pagination));
       }
       logger.info(JSON.stringify(result, null, 2));
     }

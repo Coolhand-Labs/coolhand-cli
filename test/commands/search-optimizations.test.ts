@@ -17,10 +17,10 @@ describe('search-optimizations command', () => {
   });
 
   test('passes provided filter flags as args', async () => {
-    const code = await run({ status: 'open', query: 'latency', json: true });
+    const code = await run({ status: 'proposed', query: 'latency', json: true });
     expect(code).toBe(0);
     expect(mcpCall).toHaveBeenCalledWith('search_optimizations', {
-      status: 'open',
+      status: 'proposed',
       query: 'latency',
     }, { clientId: undefined });
   });
@@ -47,7 +47,7 @@ describe('search-optimizations command', () => {
       'search', 'query', 'days_back', 'sort_by', 'page', 'per_page',
     ];
     await run({
-      status: 'open',
+      status: 'proposed',
       type: 'prompt',
       category: 'cost',
       query: 'latency',
@@ -105,15 +105,6 @@ describe('search-optimizations command', () => {
     const spy = jest.spyOn(logger, 'info');
     await run({});
     expect(spy).toHaveBeenCalledWith(expect.stringContaining('Page 2 of 7 (135 total)'));
-    spy.mockRestore();
-  });
-
-  test('computes total pages from total_count and per_page when total_pages is absent', async () => {
-    (mcpCall as jest.Mock).mockResolvedValue({ optimizations: [], pagination: { current_page: 1, per_page: 50, total_count: 51 } });
-    const { logger } = await import('../../src/logger.js');
-    const spy = jest.spyOn(logger, 'info');
-    await run({});
-    expect(spy).toHaveBeenCalledWith(expect.stringContaining('Page 1 of 2 (51 total)'));
     spy.mockRestore();
   });
 

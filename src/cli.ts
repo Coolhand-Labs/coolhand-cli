@@ -222,7 +222,7 @@ const COMMANDS: CommandMeta[] = [
     oneLiner: 'List and filter optimizations',
     usage: 'coolhand search-optimizations [options]',
     options: [
-      { flag: '--status VALUE', description: 'Filter by status' },
+      { flag: '--status VALUE', description: 'Filter by status: draft, proposed, queued, completed, or dismissed' },
       { flag: '--type VALUE', description: 'Filter by type' },
       { flag: '--category VALUE', description: 'Filter by category' },
       { flag: '--query VALUE', description: 'Search query string' },
