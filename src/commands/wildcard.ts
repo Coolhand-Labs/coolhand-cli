@@ -1,4 +1,5 @@
-import { Coolhand, type LLMRequestLogFeedback } from 'coolhand-node';
+import type { LLMRequestLogFeedback } from 'coolhand-node';
+import { createWildcardFeedbackService } from '../api/wildcard-feedback.js';
 import { ExitCode, CliError } from '../errors.js';
 import { PACKAGE_IDENTIFIER } from '../version.js';
 import { logger, redact } from '../logger.js';
@@ -133,8 +134,7 @@ export async function run(opts: ComplaintBoxOptions): Promise<number> {
         );
       }
     } else {
-      const coolhand = new Coolhand({ apiKey, baseUrl, silent: true });
-      const result = await coolhand.createFeedback(feedback);
+      const result = await createWildcardFeedbackService({ apiKey, baseUrl }).createFeedback(feedback);
       recorded = result !== null && result !== undefined;
       if (!recorded) {
         logger.warn('Blocker feedback was not recorded: the server did not confirm the write.');
