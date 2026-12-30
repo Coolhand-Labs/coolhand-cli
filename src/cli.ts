@@ -222,12 +222,10 @@ const COMMANDS: CommandMeta[] = [
     oneLiner: 'List and filter optimizations',
     usage: 'coolhand search-optimizations [options]',
     options: [
-      { flag: '--status VALUE', description: 'Filter by status' },
+      { flag: '--status VALUE', description: 'Filter by status: draft, proposed, queued, completed, or dismissed' },
       { flag: '--type VALUE', description: 'Filter by type' },
       { flag: '--category VALUE', description: 'Filter by category' },
       { flag: '--query VALUE', description: 'Search query string' },
-      { flag: '--from DATE', description: 'Start of date range' },
-      { flag: '--to DATE', description: 'End of date range' },
       { flag: '--page N', description: 'Page number (default: 1)' },
       { flag: '--per-page N', description: 'Results per page (default: 20, max: 50)' },
       { flag: '--template-id ID', description: 'Filter to a specific template' },
@@ -1220,12 +1218,6 @@ function searchOptimizationsOptions(parsed: ParsedArgs): SearchOptimizationsOpti
   }
   if (typeof parsed.flags.query === 'string') {
     opts.query = parsed.flags.query;
-  }
-  if (typeof parsed.flags.from === 'string') {
-    opts.from = parsed.flags.from;
-  }
-  if (typeof parsed.flags.to === 'string') {
-    opts.to = parsed.flags.to;
   }
   if (typeof parsed.flags['page'] === 'string') {
     const raw = parsed.flags['page'];

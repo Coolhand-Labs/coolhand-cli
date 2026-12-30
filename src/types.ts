@@ -286,8 +286,6 @@ export interface SearchOptimizationsOptions {
   type?: string;
   category?: string;
   query?: string;
-  from?: string;
-  to?: string;
   page?: number;
   perPage?: number;
   templateId?: string;

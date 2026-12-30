@@ -754,7 +754,7 @@ Coolhand stores LLM-generated optimization suggestions as structured records. Th
 
 ```bash
 coolhand search-optimizations [--status V] [--type V] [--category V] [--query V]
-                               [--from DATE] [--to DATE] [--days-back N]
+                               [--days-back N]
                                [--template-id ID] [--workload-id ID]
                                [--sort-by impact_desc|complexity_asc|created_at_desc]
                                [--page N] [--per-page N] [--client-id ID] [--json]
@@ -762,12 +762,10 @@ coolhand search-optimizations [--status V] [--type V] [--category V] [--query V]
 
 | Flag | Description |
 |------|-------------|
-| `--status V` | Filter by status (e.g. `open`, `closed`) |
+| `--status V` | Filter by status: `draft`, `proposed`, `queued`, `completed` or `dismissed` |
 | `--type V` | Filter by optimization type |
 | `--category V` | Filter by category |
 | `--query V` | Free-text search |
-| `--from DATE` | Start of date range |
-| `--to DATE` | End of date range |
 | `--days-back N` | Only show optimizations from the last N days |
 | `--template-id ID` | Filter to a specific template |
 | `--workload-id ID` | Filter to a specific workload |
