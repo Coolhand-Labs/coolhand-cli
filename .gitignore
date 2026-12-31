@@ -16,6 +16,9 @@ dist/
 # Generated from package.json — do not commit
 src/version.ts
 
+# Generated from pnpm-lock.yaml at publish time (scripts/generate-shrinkwrap.mjs) — do not commit
+/npm-shrinkwrap.json
+
 # TypeScript cache
 *.tsbuildinfo
 

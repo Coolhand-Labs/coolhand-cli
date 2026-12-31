@@ -166,3 +166,11 @@ jobs:
 
       - name: Verify packaging
         run: npm pack --dry-run
+
+      # The published package pins its dependency tree with an npm-shrinkwrap.json built from
+      # pnpm-lock.yaml at publish time; check on every PR that it can still be built and installed.
+      - name: Generate npm-shrinkwrap.json from pnpm-lock.yaml
+        run: node scripts/generate-shrinkwrap.mjs
+
+      - name: Verify the shrinkwrap installs the pinned tree
+        run: node scripts/verify-shrinkwrap.mjs

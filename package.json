@@ -42,12 +42,14 @@
   "files": [
     "dist/",
     "scripts/postinstall.mjs",
+    "npm-shrinkwrap.json",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
     "postinstall": "node scripts/postinstall.mjs",
     "sync-version": "node scripts/sync-version.mjs",
+    "shrinkwrap": "node scripts/generate-shrinkwrap.mjs",
     "prepare": "node scripts/sync-version.mjs && tsc && chmod +x dist/bin.js",
     "build": "node scripts/sync-version.mjs && tsc && chmod +x dist/bin.js",
     "prepublishOnly": "pnpm run build && pnpm run lint && pnpm run typecheck && pnpm test",
