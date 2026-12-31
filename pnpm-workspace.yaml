@@ -3,6 +3,7 @@ overrides:
   get-port: ^5.1.1
   ip-address: ^10.4.0
   basic-ftp: ^6.2.4
+  ws: ^8.23.4
 
 # pnpm 11 fails an install that has unreviewed dependency build scripts. None of these needs to run:
 # they all ship prebuilt native binaries (as platform-specific optional dependencies, or in the

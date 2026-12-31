@@ -16,6 +16,15 @@ If that prints anything other than `[]`, stop: wait for the upstream release, ch
 to a `^x.y.z` range, run `pnpm install` to refresh `pnpm-lock.yaml`, and note the un-pin under
 `### Changed` in `CHANGELOG.md`.
 
+## Reproducible installs (npm-shrinkwrap.json)
+
+`npm install -g coolhand-cli@X` ignores ordinary lockfiles, so without help its dependencies would resolve from their semver ranges on install day and two installs of the same version could get different trees. The published package therefore ships an `npm-shrinkwrap.json`, the only lockfile npm honors for global installs.
+
+- It is **generated, not committed** (`/npm-shrinkwrap.json` is gitignored). `scripts/generate-shrinkwrap.mjs` builds it from `pnpm-lock.yaml`, production dependencies only, so the shipped tree is exactly the one CI tested, including the `overrides` in `pnpm-workspace.yaml`.
+- `publish.yml` generates it, checks it with `scripts/verify-shrinkwrap.mjs` (packs the package, runs `npm ci --omit=dev` on the tarball, compares every installed package to the shrinkwrap, runs `dist/bin.js --version`) and adds it to the published artifact. `ci.yml` runs the same two steps on every PR, so a lockfile the converter cannot handle (a git or tarball dependency, a package without an integrity hash) fails the PR rather than the release.
+- To try it locally: `pnpm run build && pnpm run shrinkwrap && node scripts/verify-shrinkwrap.mjs`.
+- Consequence: dependency and security updates reach users only in a new CLI release. Dependabot (weekly) keeps `pnpm-lock.yaml` current, and `/prep-release` picks the updates up like any other merged PR. For an urgent fix to a transitive dependency, cut a patch release.
+
 ## Live smoke test
 
 Before a release, run the live smoke test against a real configured client:

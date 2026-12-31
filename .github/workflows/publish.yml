@@ -63,6 +63,15 @@ jobs:
       - name: Smoke test
         run: node dist/bin.js --version
 
+      # npm ignores ordinary lockfiles for global installs, so the package ships an npm-shrinkwrap.json
+      # built from pnpm-lock.yaml: every install of this version gets the tree that was tested here.
+      # It is generated rather than committed, and it must be generated before the tarball is checked.
+      - name: Generate npm-shrinkwrap.json from pnpm-lock.yaml
+        run: node scripts/generate-shrinkwrap.mjs
+
+      - name: Verify the shrinkwrap installs the pinned tree
+        run: node scripts/verify-shrinkwrap.mjs
+
       - name: Verify tag matches package.json version
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
@@ -79,6 +88,7 @@ jobs:
           path: |
             dist/
             scripts/postinstall.mjs
+            npm-shrinkwrap.json
             package.json
             README.md
             LICENSE
